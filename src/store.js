@@ -6,6 +6,7 @@ import { importSchema } from './imports.js';
 import { continuitySchema } from './continuity.js';
 import { jobSchema } from './video.js';
 import { inventorySchema } from './inventory.js';
+import { alertSchema } from './alerts.js';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -113,7 +114,7 @@ export class Store {
     try {
       this.db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;');
       const v = this.get('PRAGMA user_version').user_version;
-      check(v <= 8, '数据版本高于当前程序，请使用匹配版本');
+      check(v <= 9, '数据版本高于当前程序，请使用匹配版本');
       this.tx(() => {
         this.db.exec(schema);
         if (v===1 && !this.all('PRAGMA table_info(requests)').some(c=>c.name==='outcome')) {
@@ -148,7 +149,8 @@ export class Store {
         this.db.exec(continuitySchema);
         this.db.exec(jobSchema);
         this.db.exec(inventorySchema);
-        this.db.exec('PRAGMA user_version=8');
+        this.db.exec(alertSchema);
+        this.db.exec('PRAGMA user_version=9');
       });
     } catch (error) { this.close(); throw error; }
   }

@@ -19,6 +19,7 @@ export function options(env=process.env) {
     dir:resolve(env.NICEAPI_DATA||'.data'),zone:env.NICEAPI_TIMEZONE||'Asia/Shanghai',
     master:env.NICEAPI_MASTER_KEY||undefined,setup:env.NICEAPI_SETUP_TOKEN,
     origin:env.NICEAPI_ORIGIN,metricsToken:env.NICEAPI_METRICS_TOKEN,
+    alertURL:env.NICEAPI_ALERT_URL,alertSecret:env.NICEAPI_ALERT_SECRET,
     allow:(env.NICEAPI_ALLOW_ORIGINS||'').split(',').map(s=>s.trim()).filter(Boolean),
     trusted:(env.NICEAPI_TRUSTED_PROXIES||'').split(',').map(s=>s.trim()).filter(Boolean),
     host,port:integer(Number(env.NICEAPI_PORT||4198),'NICEAPI_PORT',1,65535),

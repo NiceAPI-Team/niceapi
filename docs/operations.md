@@ -17,6 +17,8 @@
 | `NICEAPI_ALLOW_ORIGINS` | 空 | 额外允许的来源，逗号分隔，精确到协议、主机和端口 |
 | `NICEAPI_TRUSTED_PROXIES` | 空 | 可信反向代理的 IP 或 CIDR，逗号分隔。仅用于项目 API 来源检查 |
 | `NICEAPI_METRICS_TOKEN` | 关闭 | 至少 24 字符的独立凭证，启用受保护的 `GET /metrics` |
+| `NICEAPI_ALERT_URL` | 关闭 | 选填固定公共 HTTPS 接收端，不能带账号、密码、查询参数或片段 |
+| `NICEAPI_ALERT_SECRET` | 关闭 | 与接收地址同时设置，使用至少 32 字符的独立随机密钥 |
 | `NICEAPI_DEMO_PORT` | `4199` | 仅演示脚本使用 |
 
 例如，主机上的 Ollama 如监听本地 11434，可设置 `NICEAPI_ALLOW_ORIGINS=http://127.0.0.1:11434`，渠道地址仍填 `http://127.0.0.1:11434/v1`。容器里的回环地址指容器自身。只放行确实受信任且由你控制的来源。默认仅允许公共 HTTPS 地址，不自动跟随跳转。不要把上游密钥拼在路径中。
@@ -75,6 +77,34 @@ node scripts/backup.js restore ./backups/生成的目录 ./restored-data /安全
 首次成功建立基线，后续仅与已确认的快照比较。每个渠道保存最近 24 次检查结果、最后一次成功列表和确认列表。目录取响应中的前一批，去重排序并限制为 2000 个有效标识。返回失败保留旧目录。发现缺项时先核对分页、权限和模型别名，目录不会自动改价、删模型或中断正常推理。
 
 切换到第二条线路前，网关会复查密钥、项目权限、渠道版本、模型和隐私规则。调用期间临时撤销访问、调整模型或改变数据保护规则时，不再按旧配置向新账号发送请求。
+
+## 告警处理和签名通知
+
+「运行健康」展示当前故障、预算与套餐异常、待核对用量、过期和目录变更。检查使用本机状态，启动约 15 秒后开始，约每分钟一次，打开页面时也会重新检查。此过程不向推理服务发送探测请求。瞬时异常可能只出现在请求日志。只有一个候选的模型会合并成一条普通建议。
+
+同一对象的同类问题持续期间沿用一个事件编号。半开探测成功后才解除渠道冷却告警。管理员可认领、静默 1 / 8 / 24 小时或提前恢复提醒。认领和静默不会直接修改渠道。恢复后保留事件约 30 天，复发使用新编号。管理员在事件记录里能查看操作人、状态和投递情况。
+
+默认只保存在本机。启用 `NICEAPI_ALERT_URL` 和 `NICEAPI_ALERT_SECRET` 后，警告和故障的出现、静默到期后仍然存在、恢复会发送签名 POST。目录变化等信息级事件只在站内显示。演示环境禁止外发。通知接收端使用独立公共 HTTPS 限制，不继承推理渠道的内网放行，不跟随重定向。
+
+每条通知有固定的 `id`，同一故障的多次状态变化共享 `incident.id`。签名覆盖原始正文和发送时刻。正文只包含通知编号、类型、事件时间、告警编号、类别、严重度和首次出现时间。示例为虚构数据。
+
+```json
+{"id":"evt_example","type":"incident.opened","created_ms":1780000000000,"incident":{"id":"inc_example","category":"cooling","severity":"bad","opened_ms":1780000000000}}
+```
+
+接收端应使用原始字节核验签名，再解析 JSON，按通知编号幂等存储。以下为 Node.js 验签片段。原始字节和恒定时间比较的考虑参见 [GitHub 的 Webhook 验签指引](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)。
+
+```js
+import {createHmac,timingSafeEqual} from 'node:crypto';
+function accept(headers, raw, secret) {
+  const match=/^t=(\d+),v1=([0-9a-f]{64})$/.exec(headers['x-niceapi-signature']||'');
+  if(!match || Math.abs(Date.now()/1000-Number(match[1]))>300)return false;
+  const expected=createHmac('sha256',secret).update(match[1]+'.').update(raw).digest();
+  return timingSafeEqual(expected,Buffer.from(match[2],'hex'));
+}
+```
+
+接收端成功持久化后返回 2xx。单次投递上限 5 秒。网络错误、408、429 和 5xx 在约 30 秒、2 分钟、10 分钟、1 小时后重试，至多 5 次。故障状态按事件顺序发送，接收端可能收到重复通知。其他非 2xx 记为失败。重新部署若地址已改变，旧队列不会自动投递给新地址。更换密钥请同时更新接收端。
 
 ## 限制
 

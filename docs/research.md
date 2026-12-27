@@ -32,7 +32,7 @@
 - [续期与权限回退 #5561](https://github.com/QuantumNous/new-api/issues/5561)、[短周期额度 #5057](https://github.com/QuantumNous/new-api/issues/5057)和[按月订阅 #2598](https://github.com/QuantumNous/new-api/issues/2598)促成独立的套餐排期。订阅不改项目授权。可在到期后暂停或恢复原规则，退款只冲抵原单和原周期。详见[套餐示例](subscriptions.md)。
 
 - [动态吞吐量调度 #7863](https://github.com/QuantumNous/new-api/issues/7863)、[首包空帧 #8530](https://github.com/QuantumNous/new-api/issues/8530) 和 [逐帧延后 #7005](https://github.com/QuantumNous/new-api/issues/7005) 对应三个独立测量。记录真实首个内容块、完成整个调用的时间以及首尾内容块之间的生成速度。空角色帧不记为首字。用最近一段时间的慢尾部延迟和低分位生成速率做选择，避免只看单次最快值。
-- [Prometheus #2402](https://github.com/QuantumNous/new-api/issues/2402) 和 [重复提醒 #5984](https://github.com/QuantumNous/new-api/issues/5984) 使监控和通知分开设计。当前提供带独立令牌的指标和控制台状态提示，不主动向第三方发告警。
+- [Prometheus #2402](https://github.com/QuantumNous/new-api/issues/2402) 和 [重复提醒 #5984](https://github.com/QuantumNous/new-api/issues/5984) 影响监控和通知设计。指标有独立令牌，告警按类别和对象合并，认领和静默均保留历史。外部签名通知需由部署者启用。验收包含失败重试、送达顺序、变更接收方和重复告警合并。
 - [防刷和邀请 #6197](https://github.com/QuantumNous/new-api/issues/6197) 和 [自然日消费 #8828](https://github.com/QuantumNous/new-api/issues/8828) 影响团队默认值。成员凭限时一次性邀请入组，无公开注册奖励。预算按配置时区的自然日计算。
 - [复测停用密钥 #8515](https://github.com/QuantumNous/new-api/issues/8515) 和 [多密钥异步任务 #7789](https://github.com/QuantumNous/new-api/issues/7789) 提醒我们将凭据的生命周期与完整线路绑定。目前一个渠道对应一份加密凭据，相同端点的不同凭据可拆成独立渠道，分别计算健康度。
 - [过期请求覆盖编辑界面 #5174](https://github.com/QuantumNous/new-api/issues/5174) 和 [兑换码多选 #6481](https://github.com/QuantumNous/new-api/issues/6481) 用于复查控制台。重点关注切换编辑对象后迟到的数据、批量操作的对象范围和能否恢复。

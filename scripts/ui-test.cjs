@@ -429,8 +429,30 @@ async function accounts({page,ready,app,capture}) {
   assert.equal(await page.locator('.channel-card').count(),1);
   console.log('Multi-account expansion, weight split, directory checks and filtering OK');
 }
+async function alerts({page,app,ready,capture}){
+  const {act,title,modal,closed,field,nav}=controls(page);
+  await ready();await nav('health');await act('incident');
+  await title('告警详情');await modal.locator('[data-action=incident-set][data-value=ack]').click();
+  await modal.getByText('已认领',{exact:true}).waitFor();
+  await field('silence').selectOption('480');
+  await modal.locator('[data-action=incident-set][data-value=mute]').click();
+  await modal.getByText('静默中',{exact:true}).waitFor();
+  assert.equal(await modal.locator('.alert-events>div').count(),3);
+  await capture('incident',1280,920,false);
+  await act('incident-return',modal);await title('告警事件记录');
+  await field('incident-view').selectOption('quiet');
+  await modal.locator('tbody tr').getByText('静默中').waitFor();
+  await act('incident',modal);
+  await modal.locator('[data-action=incident-set][data-value=resume]').click();
+  await modal.getByText('待处理',{exact:true}).waitFor();
+  await act('close',modal);await closed();
+  assert.equal(app.ctx.db.get('SELECT count(*) n FROM incidents WHERE muted IS NOT NULL').n,0);
+  await page.locator('main:not([aria-busy=true]) [data-action=single-lanes]').click();await title('单线路模型');
+  await act('simulate',modal);await title('路由模拟');await modal.locator('.route-line').first().waitFor();
+  console.log('Incident ownership, mute, history, resume and grouped suggestions OK');
+}
 async function run() {
-  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}],[policies,{demo:true}],[media,{demo:true}],[accounts,{demo:true}]]) {
+  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}],[policies,{demo:true}],[media,{demo:true}],[accounts,{demo:true}],[alerts,{demo:true}]]) {
     if(process.argv[2]&&process.argv[2]!==fn.name)continue;
     await browserTest(async c=>{
       try {await fn(c);}

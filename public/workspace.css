@@ -245,3 +245,12 @@ dialog.simulator{width:min(1100px,calc(100% - 38px));max-height:min(960px,94dvh)
 .endpoint-path{border:0;padding:3px;color:var(--blue);background:transparent;text-align:left}
 .endpoint-path:hover{text-decoration:underline}.reference-table code{font-size:12.5px}
 @media(max-width:650px){.ref-search{padding:12px 16px}.ref-search .search-box{flex-basis:100%;max-width:none}.reference-table td:nth-child(3){white-space:normal;min-width:140px}}
+.alert-tools,.alert-caption,.calm{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.alert-caption{justify-content:space-between;min-height:35px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:8px}
+.alert-tools select{width:auto;font-size:13px;margin-left:auto;min-height:31px;height:32px;padding-block:4px}
+.alert-events>div{display:grid;position:relative;grid-template-columns:12px minmax(0,1fr) auto;align-items:start;gap:10px;padding-bottom:18px}
+.alert-events>div:not(:last-child):before{content:"";position:absolute;width:1px;top:14px;left:5px;background:var(--line2);height:calc(100% - 9px)}
+.alert-events i{border-radius:50%;height:11px;width:11px;border:2px solid var(--line2);margin-top:5px}
+.alert-events>div:first-child i{border-color:var(--blue);background:var(--blue);box-shadow:0 0 0 4px var(--blue-bg)}
+.calm{color:var(--green);font-size:13px;padding:13px 0;font-weight:600}
+@media(max-width:650px){.signal-row>.actions{grid-column:2}.alert-tools select{margin-left:0}.alert-caption{padding:10px 0}}

@@ -1,7 +1,9 @@
 import {$,$$,h,store,show,isAdmin,role,icon,pill,badge,button,square,heading,section,empty,table,select,optionMap,byId,field,input,note,dialog,form,foot,confirmAction,def,api,params,usd,time,ago,num,pct,ms,searchBox,policy,reason,toast,submit} from './ui.js';
 import {reference} from './reference.js';
+import { findings } from './incidents.js';
 
 const activity={
+  'alert.ack':'认领告警','alert.mute':'暂时静默','alert.resume':'重新提醒',
   'pool.add':'扩充上游账号','channel.monitor':'更新目录检查','key.retire':'调整密钥过渡期',
   'wallet.credit':'发放余额','wallet.debit':'扣回余额','wallet.voucher':'兑换入账','voucher.issue':'生成兑换码','voucher.revoke':'撤销兑换码',
   'invite.create':'邀请加入','invite.accept':'接受邀请','invite.revoke':'撤销邀请','backup.restore':'恢复备份',
@@ -42,13 +44,6 @@ function auditDetail(id) {
     </div><footer>${r.subject.startsWith('req_')?button('receipt','打开原始收据','receipt','',r.subject):''}${button('audit-object','查看此对象全部事件','audit','primary',r.subject)}</footer>`);
 }
 const stat=(label,n,symbol)=>h`<div class="panel op-stat"><small>${icon(symbol,17)}${label}</small><strong>${n}</strong></div>`;
-const actionLabel={'inventory':'查看目录','review-list':'去核对','simulate':'模拟路由','edit-channel':'配置渠道','edit-model':'编辑模型','project-logs':'查看用量','edit-key':'编辑密钥','channel-logs':'查看异常','key-logs':'查看用量'};
-function findings(d) {
-  if (!d.count) return h`<div class="panel-body">${note('暂未发现需要处理的问题。样本不足时仍需要主动验证上游。','good','check')}</div>`;
-  return h`<div class="signal-list">${d.signals.map(s=>h`<div class="signal-row ${s.level}"><div class="stat-icon">${icon(s.level==='neutral'?'info':'alert',16)}</div>
-    <div><b>${s.title}</b><p>${s.hint}</p></div>${button(s.action,actionLabel[s.action]||'查看','','small',s.value)}</div>`)}
-    ${d.signals.length<d.count?note('本次仅显示优先级最高的 100 项。'):''}</div>`;
-}
 function performance(d) {
   const rows=d.lines.map(r=>{
     const p=r.metrics;
@@ -68,7 +63,7 @@ async function health(signal) {
     <div class="stats">${stat('已完成请求',num(s.successes+s.failed),'network')}${stat('经切换恢复',num(s.rescued)+' / '+num(s.switched),'spark')}
     ${stat('用户取消',num(s.cancelled),'pause')}${stat('占用内存',num(r.memory/1048576,1)+' MiB','database')}</div>
     <div class="flow">
-      ${section('检查建议',findings(d),pill(d.count+' 项',d.count?'warn':'good'))}
+      ${findings(d)}
       ${section('线路实测',performance(d),button('simulate','路由模拟','network','text','',!store.data.models.length))}
       <p class="caption">每条线路最多取窗口内最近 40 次。P90 首字延迟越低越好，P10 持续速度越高越好。速度估算依赖上游最终 Token 数和有效片段间隔。没有样本时留空。</p>
       <div class="cols">

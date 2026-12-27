@@ -28,7 +28,7 @@ export function baseURL(input, allowed = new Set()) {
   }
   return url.href.replace(/\/+$/, '');
 }
-async function target(url, allowed, signal) {
+export async function target(url, allowed, signal) {
   const host = hostname(url);
   if (isIP(host)) return { address: host, family: isIP(host) };
   const addresses = await new Promise((resolve, reject) => {

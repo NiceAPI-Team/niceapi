@@ -18,7 +18,9 @@ import { requestPlan, priceCheck } from './capabilities.js';
 import { preferred, preferences } from './preferences.js';
 import { relay, sendJSON } from './relay.js';
 import { manage } from './manage.js';
-import { metrics } from './operations.js';
+import { metrics, inspect } from './operations.js';
+import { AlertCenter } from './alerts.js';
+import { destination } from './notify.js';
 import { permitted } from './teams.js';
 import { receipts } from './receipts.js';
 import { openapi } from './openapi.js';
@@ -240,6 +242,7 @@ export function createApp(opts={}) {
   check(!opts.demo || !origin,'演示模式仅支持本机访问');
   const setup=opts.setup ? str(opts.setup,'NICEAPI_SETUP_TOKEN',240,16) : rand();
   const metricsToken=opts.metricsToken?str(opts.metricsToken,'NICEAPI_METRICS_TOKEN',256,24):null;
+  const dest=destination(opts);
   const db=opts.db ?? new Store(opts);
   const ctx={db,allow,trusted,origin,secure:origin?.startsWith('https://') || false,
     setup:db.userCount()?null:setup,signins:new Map(),probes:new Set(),demo:!!opts.demo,metricsToken,
@@ -248,6 +251,7 @@ export function createApp(opts={}) {
   db.recover();
   ctx.jobs=new JobWorker(ctx,opts);
   ctx.checks=new InventoryChecks(ctx);
+  ctx.alerts=new AlertCenter(ctx,inspect,dest);
   ctx.router.observed.restore(db);
   const pending=new Set();
   const server = http.createServer({requestTimeout:60000,headersTimeout:15000,maxHeaderSize:16*1024},(req,res)=>{
@@ -270,12 +274,13 @@ export function createApp(opts={}) {
           server.removeListener('error',reject);
           ctx.jobs.schedule();
           ctx.checks.schedule();
+          ctx.alerts.start();
           resolve(origin||'http://'+(host.includes(':')?'['+host+']':host)+':'+server.address().port);
         });
       });
     },
     async close() {
-      await Promise.all([ctx.jobs.close(),ctx.checks.close()]);
+      await Promise.all([ctx.jobs.close(),ctx.checks.close(),ctx.alerts.close()]);
       if (server.listening) await new Promise(resolve=>server.close(resolve));
       await Promise.allSettled(pending);
       ctx.client.close();

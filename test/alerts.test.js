@@ -1,0 +1,126 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHmac} from 'node:crypto';
+import {lab,admin} from './helper.js';
+import {AlertCenter} from '../src/alerts.js';
+import {DeliveryQueue,destination,deliver} from '../src/notify.js';
+import {invite} from '../src/teams.js';
+import {now,day} from '../src/lib.js';
+import {reconcile} from '../src/ledger.js';
+
+const signal={code:'offline',subject:'hidden-upstream',level:'bad',title:'private-model',hint:'private-note',action:'simulate',value:'private-alias'};
+const secret='dedicated-test-key-material-longer-than-32';
+const destination1=destination({alertURL:'https://events.example.com/test',alertSecret:secret});
+
+test('同一事件折叠、认领、静默、到期恢复、关闭再复发，拒绝覆盖其他人的更新',async t=>{
+  const s=await lab(t),a=s.browser();await a.setup();
+  const center=s.ctx.alerts;
+  const ts=now();
+  const first=center.sync([signal,signal],ts);
+  assert.equal(first.length,1);
+  const i=first[0];
+  assert.equal(i.state,'open');
+  assert.equal(center.sync([{...signal,title:'updated'}],ts+1)[0].id,i.id);
+  const ack=await a.ok('alerts/change',{id:i.id,version:1,action:'ack'});
+  assert.equal(ack.state,'ack');assert.equal(ack.owner,admin.name);
+  assert.equal((await a.visit('alerts/change',{id:i.id,version:1,action:'mute',minutes:60})).status,409);
+  assert.equal((await a.visit('alerts/change',{id:i.id,version:2,action:'mute',minutes:3})).status,400);
+  const mute=await a.ok('alerts/change',{id:i.id,version:2,action:'mute',minutes:60});
+  assert.equal(mute.state,'muted');
+  assert.equal(center.sync([signal],mute.muted-1)[0].state,'muted');
+  const resumed=center.sync([signal],mute.muted)[0];
+  assert.equal(resumed.state,'open');assert.equal(resumed.owner,null);
+  assert.equal(resumed.version,4);
+  center.sync([],mute.muted+2);
+  const detail=await a.ok('alerts/'+i.id);
+  assert.equal(detail.state,'resolved');
+  assert.deepEqual(detail.events.map(e=>e.event),['resolved','resumed','muted','acknowledged','opened']);
+  assert.equal((await a.ok('alerts?state=resolved')).total,1);
+  assert.equal((await a.visit('alerts/change',{id:i.id,version:5,action:'ack'})).status,409);
+  assert.notEqual(center.sync([signal],mute.muted+3)[0].id,i.id);
+  center.prune(mute.muted+31*day);
+  assert.equal((await a.ok('alerts')).total,1);
+  assert.equal(s.db.get('SELECT count(*) n FROM incident_events').n,1);
+});
+test('核对用量后告警关闭，单线路提示合并，成员和未登录访问均受限',async t=>{
+  const s=await lab(t),a=s.browser();await a.setup();
+  const c=s.channel('missing');
+  for(const name of ['nice','b','c'])s.model([c],{name});
+  const r=await s.call();await r.text();
+  const first=await a.ok('health'),second=await a.ok('health');
+  assert.equal(first.signals.filter(v=>v.code==='single').length,1);
+  assert.equal(first.single.length,3);assert.equal(first.tracking.active,1);
+  const record=first.signals.find(v=>v.code==='review');
+  assert.equal(second.signals.find(v=>v.code==='review').id,record.id);
+  assert.equal((await a.ok('alerts?state=open')).total,1);
+  const other=s.browser();
+  assert.equal((await other.visit('alerts')).status,401);
+  const code=invite(s.db,admin.name,{name:'member invite',project:'default',role:'member',hours:3});
+  await other.ok('join',{token:code.token,name:'member',password:'test-user-password'});
+  for(const path of ['alerts','alerts/'+record.id,'health'])assert.equal((await other.visit(path)).status,403);
+  assert.equal((await other.visit('alerts/change',{action:'ack',id:record.id,version:1})).status,403);
+  reconcile(s.db,admin.name,s.read(r).id,{action:'release',note:'checked'});
+  assert.equal((await a.ok('health')).tracking.active,0);
+  assert.equal((await a.ok('alerts/'+record.id)).state,'resolved');
+});
+test('同名渠道告警按具体对象区分。半开时保持原故障，成功试探才解除',async t=>{
+  const s=await lab(t),a=s.browser();await a.setup();
+  const c=s.channel('rate');s.model([c]);
+  await (await s.call()).text();
+  const cooling=(await a.ok('health')).signals.find(i=>i.code==='cooling');
+  assert.ok(cooling?.id);
+  s.ctx.router.state(c).until=1;
+  const probe=(await a.ok('health')).signals.find(i=>i.code==='cooling');
+  assert.equal(probe.id,cooling.id);
+  assert.match(probe.title,/等待恢复/);
+  s.ctx.router.finish(c,'ok',100);
+  const restored=await a.ok('health');
+  assert.ok(!restored.signals.some(i=>i.code==='cooling'));
+  assert.equal((await a.ok('alerts/'+cooling.id)).state,'resolved');
+});
+test('本机接收器验证签名、事件顺序和重试标识，签名消息不包含业务信息',async t=>{
+  const captured=[];
+  const s=await lab(t,{fixture:{override:(call,res)=>{
+    captured.push(call);res.writeHead(captured.length===1?503:204);res.end();return true;
+  }}});
+  const dest={...destination1,url:new URL(s.fake.url+'/webhook')};
+  const center=new AlertCenter(s.ctx,null,dest,(...args)=>deliver(...args,new Set([s.fake.url])));
+  t.after(()=>center.close());
+  const alert=center.sync([signal])[0];
+  center.sync([signal]);center.sync([]);
+  await center.queue.flush();
+  assert.equal(captured.length,1);
+  await center.queue.flush();assert.equal(captured.length,1);
+  s.db.run("UPDATE incident_events SET due=0 WHERE event='opened'");
+  await center.queue.flush();await center.queue.flush();
+  assert.equal(captured.length,3);
+  assert.equal(captured[0].body.id,captured[1].body.id);
+  assert.equal(captured[2].body.type,'incident.resolved');
+  for(const req of captured){
+    assert.equal(req.body.incident.id,alert.id);
+    const payload=JSON.stringify(req.body),sig=req.headers['x-niceapi-signature'];
+    const [,stamp,digest]=sig.match(/^t=(\d+),v1=([0-9a-f]{64})$/);
+    assert.equal(digest,createHmac('sha256',secret).update(stamp+'.'+payload).digest('hex'));
+    assert.equal(req.headers['x-niceapi-event'],req.body.id);
+    for(const value of [signal.title,signal.hint,signal.subject,signal.value,secret,s.fake.url])assert.ok(!payload.includes(value));
+    assert.equal(req.headers['authorization'],undefined);
+  }
+  const statuses=center.detail(alert.id).events;
+  assert.deepEqual(statuses.map(v=>v.delivery),['done','done']);
+  assert.deepEqual(statuses.map(v=>v.attempts),[1,2]);
+});
+test('拒绝不完整配置，拒绝将未送达的通知发给更换后的地址，重定向不会被跟随',async t=>{
+  for(const url of ['http://example.com','https://127.0.0.1','https://example.com?secret=value','https://me@example.com'])
+    assert.throws(()=>destination({alertURL:url,alertSecret:secret}));
+  assert.throws(()=>destination({alertURL:'https://example.com',alertSecret:'short'}));
+  assert.throws(()=>destination({alertURL:'https://example.com',alertSecret:secret,demo:true}));
+  const s=await lab(t);
+  const center=new AlertCenter(s.ctx,null,destination1,async()=>302);
+  const i=center.sync([signal])[0];
+  await center.queue.flush();assert.equal(center.detail(i.id).events[0].delivery,'failed');
+  center.sync([]);await center.close();
+  const next=destination({alertURL:'https://example.org/next',alertSecret:secret});
+  const newQueue=new DeliveryQueue(s.db,next,async()=>assert.fail('may not resend to a new endpoint'));
+  newQueue.start();await newQueue.flush();await newQueue.close();
+  assert.equal(center.detail(i.id).events[0].delivery,'skipped');
+});

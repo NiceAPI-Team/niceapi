@@ -12,5 +12,6 @@ import * as migration from './migration.js';
 import * as pools from './pools.js';
 import * as simulator from './simulator.js';
 import * as reference from './reference.js';
+import * as incidents from './incidents.js';
 
-export const modules=[logs,access,channels,editor,models,operations,play,wallet,security,subscriptions,migration,pools,simulator,reference];
+export const modules=[logs,access,channels,editor,models,operations,play,wallet,security,subscriptions,migration,pools,simulator,reference,incidents];
