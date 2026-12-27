@@ -155,7 +155,8 @@ export async function runLab(f,d,headers,preview=false) {
       show(target,h`<div class="panel access-box">
         <div class="split"><h2>预检结果</h2>${pill(ok?'可发送':!data.route_available?'无可用线路':!data.limit_ok?'单次限额不足':'预算不足',ok?'good':'warn')}</div>
         ${note('未调用上游，未上传文件，未占用预算。厂商可能有额外的参数和文件格式限制。')}
-        <dl>${def('预留上限','$'+data.reserve)}${def('当前可用额度',data.available==null?'不限':'$'+data.available)}${def('生效价表','#'+data.price_version)}${def('模型',d.model)}</dl>
+        ${data.redactions?note('按项目规则，发送前将替换 '+Object.values(data.redactions).reduce((s,n)=>s+n,0)+' 处敏感信息。','warn'):''}
+        <dl>${def('预留上限','$'+data.reserve)}${def('当前可用额度',data.available==null?'不限':'$'+data.available)}${data.history_estimate?def('历史输入估计',num(data.history_estimate)+' Token'):''}${def('生效价表','#'+data.price_version)}${def('模型',d.model)}</dl>
       </div>`);
       return;
     }

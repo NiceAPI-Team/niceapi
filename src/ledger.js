@@ -2,6 +2,7 @@ import { Fault, check, id, integer, str, now, json, parse, periodStart, sha } fr
 import { counts, totalIn, invoice, ceiling, budget, usd } from './money.js';
 import { projectRules, permitted } from './teams.js';
 import { reserveCoverage } from './subscriptions.js';
+import { enforceSource } from './policy.js';
 
 // Admission, holds and settlement are synchronous transactions. No network I/O
 // is performed between checking a budget and making a reservation.
@@ -14,13 +15,21 @@ function checkCap(db, limit, clause, args, since, amount, name) {
   const s = spent(db, clause, args, since);
   if (amount > limit - s.spent - s.held) throw new Fault(402, 'budget_exceeded', name + '剩余预算不足以预留本次上限', { limit, available: Math.max(0, limit - s.spent - s.held), required: amount });
 }
-export function authorise(db, token) {
+export function authorise(db, token, address) {
   check(typeof token === 'string' && /^nk_[\w-]{30,90}$/.test(token), '缺少有效的访问密钥', 'invalid_api_key', 401);
-  const k = db.get('SELECT k.*,p.budget projectBudget,p.enabled projectActive FROM keys k JOIN projects p ON p.id=k.project WHERE hash=?', sha(token));
+  const digest=sha(token);
+  const base='SELECT k.*,p.budget projectBudget,p.enabled projectActive FROM keys k JOIN projects p ON p.id=k.project';
+  let k=db.get(base+' WHERE k.hash=?',digest);
+  let grace;
+  if(!k) {
+    grace=db.get('SELECT key,expires,prefix FROM key_grace WHERE hash=? AND expires>?',digest,now());
+    if(grace)k=db.get(base+' WHERE k.id=?',grace.key);
+  }
   check(k && k.enabled && !k.revoked && k.projectActive && (k.expires === null || k.expires > now()), '密钥无效、过期或已停用', 'invalid_api_key', 401);
   const rules=projectRules(db,k.project);
+  enforceSource(rules.protection,address);
   check(!rules.expires||rules.expires>now(),'项目服务已到期','project_expired',403);
-  return { ...k, models: parse(k.models), modelCaps: parse(k.modelCaps), projectModels:rules.models, rules };
+  return { ...k, models: parse(k.models), modelCaps: parse(k.modelCaps), projectModels:rules.models, rules,grace };
 }
 export function admit(db, { key, model, endpoint, stream, input, output, idem, requestId = id('req') }) {
   const ts = now();
@@ -48,6 +57,8 @@ export function admit(db, { key, model, endpoint, stream, input, output, idem, r
       requestId, ts, key.id, key.project, model.name, endpoint, +stream, amount, amount, model.priceId, json(model.rate), dedup,periodStart(ts,db.zone,'day'));
     reserveCoverage(db,key,requestId,amount,ts);
     db.run('UPDATE keys SET lastUsed=? WHERE id=?', ts, key.id);
+    if(key.grace)check(db.run('UPDATE key_grace SET lastUsed=?,accepted=accepted+1 WHERE key=? AND expires>? AND expires=?',ts,key.id,ts,key.grace.expires).changes===1,
+      '旧密钥过渡期已结束','invalid_api_key',401);
     return { requestId, ts, amount, rate: model.rate };
   });
 }

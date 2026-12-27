@@ -3,7 +3,7 @@ import { session, who, signIn, logout, users, account, updateSecurity } from './
 import { securityInfo, revokeDevice } from './security.js';
 import { plans, savePlan, timeline, assign, endSchedule } from './subscriptions.js';
 import { drafts, stage, discard } from './imports.js';
-import { admin, projects, saveProject, listKeys, saveKey, changeSecret } from './access.js';
+import { admin, projects, saveProject, listKeys, saveKey, changeSecret, retirePrevious } from './access.js';
 import {
   exists, current, saveChannel, archiveChannel, listChannels, models, getModel,
   visibleModels, expandLanes, batch, rollback, archiveModel
@@ -108,11 +108,12 @@ export async function manage(ctx,req,res,url,data) {
     }
     if (path==='quote') {
       const model = exists(getModel(db,modelName(data.name)),'模型');
-      check((model.enabled || user.role==='admin') && permitted(projectKey(db,user),model.name),'模型不可用','model_not_found',404);
+      check(user.role==='admin'||visibleModels(db,projectKey(db,user)).some(m=>m.name===model.name),'模型不可用','model_not_found',404);
       return { ...invoice(model.rate,counts(data.sample)), rate:model.rate, priceId:model.priceId };
     }
     if (group==='keys') {
       if (!action) return saveKey(db,user,data,item);
+      if(item&&action==='retire')return retirePrevious(db,user,item,data);
       if (item && ['rotate','revoke'].includes(action)) return changeSecret(db,user,item,data,action==='rotate');
     }
     if (path==='redeem') return redeem(db,user,data);

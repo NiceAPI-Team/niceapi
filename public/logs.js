@@ -72,6 +72,8 @@ function attempts(r) {
   return h`<div class="trace">${r.trail.map((a,i)=>h`<div class="trace-item">
     <span class="trace-index">${i+1}</span><div><div class="split"><b>${a.name}</b>${pill(({ok:'完成',retry:'切换备用',cancelled:'取消',stop:'停止'})[a.outcome]||a.outcome,a.outcome==='ok'?'good':a.outcome==='retry'?'warn':'bad')}</div>
     <p>${a.upstream} · ${policy[a.policy]||a.policy} · 优先级 ${a.priority}${a.exploring?' · 探索流量':''}</p>
+    ${a.retiring?pill('使用过渡期密钥','warn'):''}
+    ${a.redactions?pill('已替换 '+Object.values(a.redactions).reduce((n,v)=>n+v,0)+' 处敏感信息','blue'):''}
     <small>HTTP ${a.http||'—'} · ${ms(a.elapsed)}${a.ttft!=null?' · 首字 '+ms(a.ttft):''}${a.tps!=null?' · '+num(a.tps,2)+' t/s':''}${a.error?' · '+(title[a.error]||a.error):''}</small>
     ${a.flags?.length?h`<p>${a.flags.map(f=>pill(reason[f],'warn'))}</p>`:''}
     </div></div>`)}</div>`;

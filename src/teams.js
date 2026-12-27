@@ -1,5 +1,6 @@
 import {check, choice, integer, flag, modelName, now, day, str, rand, id, json, parse, sha, list, uniq} from './lib.js';
 import {budget,usd} from './money.js';
+import {validatePolicy} from './policy.js';
 
 export const teamsSchema=[
   "CREATE TABLE IF NOT EXISTS project_rules (project TEXT PRIMARY KEY REFERENCES projects(id), models TEXT NOT NULL, rpm INTEGER NOT NULL, parallel INTEGER NOT NULL, expires INTEGER, prepaid INTEGER NOT NULL) STRICT;",
@@ -15,7 +16,7 @@ export const teamsSchema=[
 
 export function projectRules(db,pid) {
   const row=db.get('SELECT models,rpm,parallel,expires,prepaid FROM project_rules WHERE project=?',pid);
-  return row?{...row,models:parse(row.models),prepaid:!!row.prepaid}:{models:[],rpm:0,parallel:0,expires:null,prepaid:false};
+  return row?{...row,models:parse(row.models),prepaid:!!row.prepaid,protection:db.setting('policy:'+pid)}:{models:[],rpm:0,parallel:0,expires:null,prepaid:false};
 }
 export function setRules(db,pid,data) {
   const merged={...projectRules(db,pid),...data};
@@ -25,15 +26,20 @@ export function setRules(db,pid,data) {
   const parallel=integer(merged.parallel,'项目并发',0,5000);
   const expires=merged.expires==null?null:integer(merged.expires,'服务到期时间',1,8640000000000000);
   const prepaid=flag(merged.prepaid,false);
+  const protection=validatePolicy(db,merged.protection??{});
+  db.set('policy:'+pid,protection);
+  if(protection.stateless)db.run('DELETE FROM response_links WHERE project=?',pid);
   db.run('INSERT INTO project_rules VALUES(?,?,?,?,?,?) ON CONFLICT(project) DO UPDATE SET models=excluded.models,rpm=excluded.rpm,parallel=excluded.parallel,expires=excluded.expires,prepaid=excluded.prepaid',pid,json(names),rpm,parallel,expires,+prepaid);
   if(prepaid) db.run('INSERT OR IGNORE INTO wallets(project) VALUES(?)',pid);
-  return {models:names,rpm,parallel,expires,prepaid};
+  return {models:names,rpm,parallel,expires,prepaid,protection};
 }
 export function permitted(key,name) {
   return (!key.models?.length||key.models.includes(name))&&(!key.projectModels?.length||key.projectModels.includes(name));
 }
 export function projectKey(db,user) {
-  return user.role==='admin'?{models:[]}:{models:[],projectModels:projectRules(db,user.project).models};
+  if(user.role==='admin')return {models:[]};
+  const rules=projectRules(db,user.project);
+  return {models:[],projectModels:rules.models,rules};
 }
 export function wallet(db,pid) {
   const row=db.get('SELECT * FROM wallets WHERE project=?',pid);

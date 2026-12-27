@@ -321,8 +321,30 @@ async function studio({page,ready,capture,provider}){
   assert.equal(await field('token',f).inputValue(),'');
   console.log('Local context, multipart preflight and send, mobile, SDKs and native counters OK');
 }
+async function policies({page,ready,app,capture}){
+  const {nav,act,modal,field,submit,closed,title}=controls(page);
+  await ready();await nav('projects');await act('edit-project');
+  await modal.locator('summary').filter({hasText:'渠道范围与来源'}).click();
+  await field('networks').fill('127.0.0.1\n2001:db8::/32');
+  await field('dedicated').check();await field('allowChannel').check();
+  await modal.locator('summary').filter({hasText:'数据保护'}).click();
+  await field('secrets').selectOption('block');await field('contact').selectOption('mask');
+  await field('stateless').check();
+  await capture('policy',1440,985,false);
+  await submit();await closed();
+  const p=app.ctx.db.setting('policy:default');
+  assert.ok(p.stateless&&p.networks.length===2&&p.channels.length===1&&p.contact==='mask');
+  await nav('keys');await act('key-more');await act('rotate',modal);await title('轮换密钥');
+  assert.equal(await field('graceMinutes').inputValue(),'0');
+  await field('graceMinutes').selectOption('30');await submit();await title('密钥已生成');
+  await modal.getByText(/旧密钥将在/).waitFor();await act('close',modal);
+  await page.getByText('轮换过渡中').waitFor();await act('key-more');await act('retire-previous',modal);
+  await title('结束过渡期');await submit();await closed();
+  assert.equal(app.ctx.db.get('SELECT count(*) n FROM key_grace').n,0);
+  console.log('IP, channel isolation and protection settings, key rollover and early retirement OK');
+}
 async function run() {
-  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}]]) {
+  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}],[policies,{demo:true}]]) {
     if(process.argv[2]&&process.argv[2]!==fn.name)continue;
     await browserTest(async c=>{
       try {await fn(c);}

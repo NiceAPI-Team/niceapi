@@ -20,6 +20,7 @@ export function options(env=process.env) {
     master:env.NICEAPI_MASTER_KEY||undefined,setup:env.NICEAPI_SETUP_TOKEN,
     origin:env.NICEAPI_ORIGIN,metricsToken:env.NICEAPI_METRICS_TOKEN,
     allow:(env.NICEAPI_ALLOW_ORIGINS||'').split(',').map(s=>s.trim()).filter(Boolean),
+    trusted:(env.NICEAPI_TRUSTED_PROXIES||'').split(',').map(s=>s.trim()).filter(Boolean),
     host,port:integer(Number(env.NICEAPI_PORT||4198),'NICEAPI_PORT',1,65535),
     maxBody:integer(Number(env.NICEAPI_MAX_BODY_MB||8),'NICEAPI_MAX_BODY_MB',1,64)*1024*1024
   };

@@ -3,6 +3,8 @@ import { getModel, expandLanes } from './catalog.js';
 import { admit, complete, authorise } from './ledger.js';
 import { incoming, outgoing, prepare, rated } from './protocol.js';
 import { transcriptText } from './uploads.js';
+import { bindContext, mapResponse, remember } from './continuity.js';
+import { protect,allowedLanes } from './policy.js';
 import { requestPlan, priceCheck } from './capabilities.js';
 import { upstreamJSON } from './transport.js';
 import { streamReply, streamFailure } from './stream.js';
@@ -46,15 +48,23 @@ function errorForStatus(code) {
 function reserve(ctx, request, res, input, token) {
   const { db, router } = ctx;
   check(!res.destroyed,'客户端已断开','client_cancelled',499);
-  const key=authorise(db,token);
+  const key=authorise(db,token,request.nicePeer);
+  if(key.grace)res.setHeader('x-niceapi-key-retire-at',new Date(key.grace.expires).toISOString());
   const { endpoint, body } = input;
   const alias = modelName(input.alias ?? body.model);
   const config=getModel(db,alias);
   check(config?.enabled && permitted(key,alias), '该模型不可用或未授权', 'model_not_found', 404);
+  const redactions=protect(key,endpoint,body);
   const req=prepare(config,endpoint,body,input.stream);
+  if(redactions){
+    req.redactions=redactions;
+    res.setHeader('x-niceapi-redactions',String(Object.values(redactions).reduce((a,b)=>a+b,0)));
+  }
+  req.retiring=!!key.grace;
   if(input.entries)req.entries=input.entries;
   const model=rated(config,req);
-  const lanes = expandLanes(db, model);
+  const lanes = bindContext(db,key,model,req,allowedLanes(key,expandLanes(db,model)));
+  check(lanes.length,'该模型不可用或未授权','model_not_found',404);
   const session = request.headers['x-niceapi-session'];
   const seed = key.id + ':' + (session ? str(session,'会话标识',160) : '');
   priceCheck(request.headers,model,req);
@@ -95,6 +105,8 @@ export async function relay(ctx, request, res, input, token) {
       const attempt = { id:channel.id, name:channel.name, version:channel.version, priority:option.priority, upstream:lane.upstream,
         policy:model.policy, share:option.share, flags:option.flags, exploring:option.exploring, cold:option.cold, rank:option.rank };
       trail.push(attempt);
+      if(req.retiring)attempt.retiring=true;
+      if(req.redactions)attempt.redactions=req.redactions;
       const shared = { channel, upstream:lane.upstream, wholesale:req.counting?null:lane.cost, trail };
       let health = 'ignore', retryAfter = 0, responseStream, dispatched = false;
       try {
@@ -124,6 +136,7 @@ export async function relay(ctx, request, res, input, token) {
           response = { type:mime, body:await binary(responseStream) };
         } else {
           const answer = incoming(req,channel,await upstreamJSON(responseStream),rid);
+          mapResponse(req,state,answer.payload);
           state.usage = answer.usage;
           state.returned = answer.returned;
           response = { body:answer.payload };
@@ -131,7 +144,7 @@ export async function relay(ctx, request, res, input, token) {
         signal.throwIfAborted();
         health = req.counting?'ignore':'ok';
         attempt.outcome = 'ok';
-        final = { ...shared, status:'ok', code:200, usage:state.usage, returned:state.returned, ttft:state.ttft ?? null };
+        final = { ...shared, status:'ok', code:200, usage:state.usage, returned:state.returned, ttft:state.ttft ?? null,remoteId:state.remoteId,tail:state.tail };
         break;
       } catch (error) {
         const canceled = ctrl.signal.aborted;
@@ -169,7 +182,10 @@ export async function relay(ctx, request, res, input, token) {
   } finally {
     if (trail.at(-1)?.outcome==='retry') trail.at(-1).outcome='stop';
     res.off('close', close);
-    const result = await db.write(()=>complete(db,ticket,final));
+    const result = await db.write(()=>{
+      remember(db,req,final);
+      return complete(db,ticket,final);
+    });
     if (!res.headersSent && !res.destroyed) {
       res.setHeader('x-niceapi-charge-nano-usd', String(result.charged));
       res.setHeader('x-niceapi-status', result.status);
@@ -180,7 +196,7 @@ export async function relay(ctx, request, res, input, token) {
     if (res.headersSent) { res.end(streamFailure(endpoint, lastError.code, rid)); return; }
     throw lastError;
   }
-  if (req.stream) res.end();
+  if (req.stream) res.end(final.tail);
   else if (response.type) {
     res.writeHead(200, { 'content-type':response.type, 'content-length':response.body.length });
     res.end(response.body);

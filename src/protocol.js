@@ -171,6 +171,7 @@ export function outgoing(req, lane) {
   if (uploads.has(endpoint)) return {path:paths[endpoint],body:buildUpload(req.entries,upstream),converted:false};
   const converted = endpoint === 'chat' && provider !== 'openai';
   const body = converted ? fromChat(req, provider) : { ...req.body };
+  if(req.chain?.remote)body.previous_response_id=req.chain.remote;
   let path = paths[endpoint];
   if (provider === 'gemini') {
     delete body.model;

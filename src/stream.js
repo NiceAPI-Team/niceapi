@@ -3,6 +3,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { check, Fault, id, now } from './lib.js';
 import { readUsage } from './money.js';
 import { chatUsage, convertAnswer, stopReason } from './protocol.js';
+import { mapResponse } from './continuity.js';
 
 const LIMIT = 4 * 1024 * 1024;
 export async function* events(source) {
@@ -176,6 +177,19 @@ export async function streamReply(req, channel, upstream, downstream, ticket, si
       if (data.modelVersion != null) data.modelVersion = req.alias;
       if (data.message?.model != null) data.message.model = req.alias;
       if (data.response?.model != null) data.response.model = req.alias;
+      if(req.endpoint==='responses'&&req.chain) {
+        if(data.response)mapResponse(req,state,data.response);
+        if(req.chain.store&&data.response_id!=null)data.response_id=req.chain.handle;
+        if(req.chain.store&&terminal) {
+          check(data.response&&state.remoteId,'上游缺少最终会话标识','invalid_response',502);
+          state.tail=eventText(frame.event,data);
+          if(!state.started){
+            downstream.writeHead(200,{'content-type':'text/event-stream; charset=utf-8','cache-control':'no-cache, no-transform','x-accel-buffering':'no'});
+            state.started=true;
+          }
+          break;
+        }
+      }
       if (chat) {
         check(Array.isArray(data.choices),'无效 Chat 流式事件','invalid_stream',502);
         if (data.choices.length) sawChoice = true;

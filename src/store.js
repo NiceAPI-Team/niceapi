@@ -3,6 +3,7 @@ import { teamsSchema } from './teams.js';
 import { securitySchema } from './security.js';
 import { subscriptionSchema } from './subscriptions.js';
 import { importSchema } from './imports.js';
+import { continuitySchema } from './continuity.js';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -49,6 +50,11 @@ CREATE TABLE IF NOT EXISTS keys (
   version INTEGER NOT NULL, created INTEGER NOT NULL, revoked INTEGER, lastUsed INTEGER
 ) STRICT;
 CREATE INDEX IF NOT EXISTS keys_by_project ON keys(project);
+CREATE TABLE IF NOT EXISTS key_grace (
+  key TEXT PRIMARY KEY REFERENCES keys(id), hash TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL,
+  expires INTEGER NOT NULL, lastUsed INTEGER, accepted INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX IF NOT EXISTS grace_expiry ON key_grace(expires);
 CREATE TABLE IF NOT EXISTS requests (
   id TEXT PRIMARY KEY, started INTEGER NOT NULL, ended INTEGER, key TEXT NOT NULL REFERENCES keys(id),
   project TEXT NOT NULL REFERENCES projects(id), model TEXT NOT NULL, provider TEXT, channel TEXT,
@@ -105,7 +111,7 @@ export class Store {
     try {
       this.db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;');
       const v = this.get('PRAGMA user_version').user_version;
-      check(v <= 5, '数据版本高于当前程序，请使用匹配版本');
+      check(v <= 6, '数据版本高于当前程序，请使用匹配版本');
       this.tx(() => {
         this.db.exec(schema);
         if (v===1 && !this.all('PRAGMA table_info(requests)').some(c=>c.name==='outcome')) {
@@ -137,7 +143,8 @@ export class Store {
         if (v<5) this.db.exec('DROP TRIGGER IF EXISTS prepaid_move');
         this.db.exec(subscriptionSchema);
         this.db.exec(importSchema);
-        this.db.exec('PRAGMA user_version=5');
+        this.db.exec(continuitySchema);
+        this.db.exec('PRAGMA user_version=6');
       });
     } catch (error) { this.close(); throw error; }
   }
@@ -212,6 +219,8 @@ export class Store {
       const changed = this.run("UPDATE requests SET status='review', ended=?,elapsed=?-started,error='restart_unknown' WHERE status='pending'", ts, ts).changes;
       if (changed) this.log('system', 'recover', 'requests', { count: changed });
       this.run('DELETE FROM sessions WHERE expires <= ?', ts);
+      this.run('DELETE FROM response_links WHERE expires <= ?',ts);
+      this.run('DELETE FROM key_grace WHERE expires<=?',ts);
       this.run('DELETE FROM enrollments');
     });
   }

@@ -78,6 +78,28 @@ curl http://127.0.0.1:4198/v1/audio/transcriptions \
 
 三种厂商计数会把请求实际发往上游，需管理员为对话或 Responses 模型勾选「开放厂商 Token 计数」。该选项默认关闭。计数仍校验授权、限流和并发，按单独的免费记录记账，计数结果不会重复累加到推理用量中。请先确认上游价格和支持情况。独立计数时的采购成本记为未知。体验台多轮对话只在当前表单内暂存，每个模型最近 6 轮，最多 12 个模型。切换密钥、清空、刷新、切换体验模式或离开页面会清空上下文。重新发送的上下文会计入下一次费用。
 
+### Responses 会话续接
+
+`/v1/responses` 默认发送 `store: false`。管理员可在对话或 Responses 模型的「Responses 续接有效期」中设置 1 到 720 小时，默认 0 小时。启用后，调用方仍要显式传 `store: true` 才会创建可用的本地续接标识。项目无状态规则优先。[OpenAI 的会话说明](https://developers.openai.com/api/docs/guides/conversation-state)指出保存的响应默认可保留 30 天，续接时历史输入仍按输入计费。实际保留期、处理和费用取决于使用的上游和账号。
+
+```js
+const first = await post('/responses', {model:'my-model', input:'我在杭州。', store:true})
+const next = {model:'my-model', input:'为我推荐附近的博物馆。', previous_response_id:first.id}
+const quote = await post('/estimate', {endpoint:'responses', request:next})
+if (quote.budget_ok && quote.route_available) console.log(await post('/responses', next))
+await post('/responses/forget', {id:first.id})
+```
+
+网关把本地随机标识绑定到项目、密钥记录、对外模型名、原上游渠道、账号版本与上游模型。数据库里仅记录本地标识的摘要、加密的供应商标识、路由与用量元数据。轮换同一把项目密钥后仍可续接。首次未选择保存、其他密钥或别名、已过期、渠道账号发生变更均不能用此标识续接。原线路不可用时不会自动切到另一个账号。流式调用请等待完成事件再发下一轮。
+
+`history_estimate` 是预留费用时额外计入的历史 Token 估计，优先按上一轮报告的输入加输出计，缺失时沿用保守上限。实际结算仍依据上游用量。`POST /v1/responses/forget` 仅移除本地续接关联，不向上游发起删除。Responses 后台任务、外部 Conversation、存储模板、直接引用上游文件、向量库或其他未绑定资源暂不开放。
+
+### 密钥切换与数据保护
+
+过渡期的旧密钥会收到 `X-NiceAPI-Key-Retire-At` UTC 截止时间。`GET /v1/usage` 的 `rotated` 为 true 时应更新应用配置。新旧密钥共享相同的权限、账单、并发与幂等标识。
+
+管理员可以按项目限制来源网段和上游渠道。文本保护启用后，预检的 `redactions` 仅包含匹配类型与替换数量，调用时 `X-NiceAPI-Redactions` 表示替换总数。`source_denied`、`sensitive_input`、`stateless_required` 和 `uninspectable_input` 均表示请求已在本地被拒绝，不能通过重试切换渠道。
+
 ### 费用保护和请求能力
 
 在 `POST /v1/estimate` 和推理调用时可选用以下两个请求头。预检只返回是否符合约束。实际调用会在请求入账和转发前重新检查，账号预算与可用余额仍同时生效。

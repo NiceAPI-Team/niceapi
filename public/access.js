@@ -11,7 +11,7 @@ function list() {
   const rows=d.keys.filter(k=>(k.name+' '+k.prefix+' '+byId(d.projects,k.project)?.name).toLowerCase().includes(q)&&(!store.keyProject||k.project===store.keyProject)&&(!k.revoked||store.revoked));
   if (!rows.length) return empty('key','没有匹配的密钥','请调整筛选条件。');
   return table(['名称与前缀','项目','状态','已用 / 预算','调用限制','最后使用','操作'],rows.map(k=>h`<tr>
-    <td><b>${k.name}</b><code class="sub">${k.prefix}…</code></td>
+    <td><b>${k.name}</b><code class="sub">${k.prefix}…</code>${k.grace?pill('轮换过渡中','warn'):''}</td>
     <td>${byId(d.projects,k.project)?.name}</td>
     <td>${pill(keyStatus(k),keyStatus(k)==='可用'?'good':'neutral',true)}<span class="sub">${k.expires?time(k.expires,'date')+' 到期':'长期有效'}</span></td>
     <td>${budgetText(k)}<small class="sub">${periods[k.period]}</small></td>
@@ -57,9 +57,10 @@ function editKey(id='',project='') {
   store.capNames=names;
   dialog(k?'编辑密钥':'创建访问密钥',form('key',body,foot(k?'保存更改':'创建并显示密钥')),'drawer',k?'更改会立即影响新请求。':'密钥原文只在创建后显示一次。');
 }
-function reveal(token) {
+function reveal(token,until) {
   dialog('密钥已生成',h`<div class="dialog-body">${note('请立即保存。关掉此窗口后，只能查看密钥前缀。','warn','alert')}
     <div class="secret"><code id="one-key">${token}</code>${square('copy-once','copy','复制密钥')}</div>
+    ${until?note('旧密钥将在 '+time(until,'long')+' 停止接受请求，可在密钥菜单中查看使用情况并提前结束。'):''}
     <p>接口地址 <code>${location.origin}/v1</code></p>
     </div><footer>${button('close','我已保存')}${button('try-once','带到体验台','terminal','primary')}</footer>`,'compact');
 }
@@ -81,15 +82,23 @@ async function save(f,d) {
 function keyMore(id) {
   const k=byId(store.data.keys,id);
   dialog(k.name,h`<div class="dialog-body"><dl>${def('密钥前缀',k.prefix+'…')}${def('创建于',time(k.created,'long'))}${def('密钥可用范围',k.models.join('、')||'全部模型及以后新增')}</dl>
+    ${k.grace?h`<section class="info-block"><h3>轮换过渡期</h3><dl>${def('旧前缀',k.grace.prefix+'…')}${def('旧密钥到期',time(k.grace.expires,'long'))}${def('过渡期调用',k.grace.accepted+' 次')}${def('上次使用',k.grace.lastUsed?time(k.grace.lastUsed,'long'):'无')}</dl>
+      ${button('retire-previous','立即停用旧密钥','stop','red',id)}</section>`:''}
     ${button('rotate','轮换密钥','refresh','',id)}
     ${button('revoke','撤销密钥','trash','red',id)}</div>`,'compact');
 }
-function secret(id,rotate) {
+function rotate(id) {
   const k=byId(store.data.keys,id);
-  confirmAction(rotate?'轮换密钥':'撤销密钥','「'+k.name+'」的现有密钥将立即停止接受新调用。'+(rotate?'新密钥只显示一次，预算和使用记录延续。':'此操作不可恢复，原有明细会保留。'),rotate?'确认轮换':'确认撤销',async()=>{
-    const out=await api('keys/'+id+'/'+(rotate?'rotate':'revoke'),{version:k.version});
-    if(out.token){reveal(out.token);await store.render(true);}
-    else await store.saved('已撤销密钥');
+  store.rotating=k;
+  dialog('轮换密钥',form('rotateKey',h`<p>为「${k.name}」生成新的访问密钥。过渡期间新旧密钥共用现有的权限、额度、限流与账单。</p>
+    ${field('当前密钥何时失效',select('graceMinutes',{0:'立即失效',5:'5 分钟后',30:'30 分钟后',60:'1 小时后',360:'6 小时后',1440:'24 小时后'},0))}
+    ${note(k.grace?'上一次轮换中的旧密钥将立即失效。如怀疑泄露，请选择立即失效。':'如怀疑密钥泄露，请选择立即失效。新密钥仅显示一次。','warn')}`,foot('确认轮换')),'compact');
+}
+function secret(id,retire=false) {
+  const k=byId(store.data.keys,id);
+  confirmAction(retire?'结束过渡期':'撤销密钥',retire?'「'+k.name+'」的旧密钥将立即失效，当前密钥不受影响。':'「'+k.name+'」的新旧密钥都将立即停止接受新调用。此操作不可恢复，原有明细会保留。',retire?'停用旧密钥':'确认撤销',async()=>{
+    await api('keys/'+id+'/'+(retire?'retire':'revoke'),{version:k.version});
+    await store.saved(retire?'旧密钥已停用':'已撤销密钥');
   },true);
 }
 function projects() {
@@ -107,6 +116,21 @@ function projects() {
     <td>${time(u.created,'date')}</td><td>${u.id!==store.me.user.id?square('edit-user','edit','修改成员',u.id):square('account','sliders','我的账户')}</td></tr>`)),h`<div class="actions">${button('invitations','邀请链接','mail','small')}${button('new-user','添加成员','plus','small')}</div>`):note('你的账号仅可查看所属项目。'+(canEdit()?'项目成员可管理本项目内的所有密钥。':'账号拥有只读权限。'));
   return h`${heading('项目与成员','以项目隔离用量、密钥和预算。成员共享项目的月度上限。',root?button('new-project','新建项目','plus','primary'):'')}<div class="cards">${cards}</div>${members}`;
 }
+function protection(p) {
+  const policy=p?.protection||{};
+  const modes={off:'不检查',block:'拒绝发送',mask:'替换后发送'};
+  const channels=store.data.channels;
+  return h`<details><summary>渠道范围与来源限制 ${policy.channels?.length||policy.networks?.length?'· 已限制':''}</summary>
+    ${field('允许的来源 IP 或 CIDR',h`<textarea rows="3" name="networks" placeholder="每行一个，如 192.0.2.0/24">${(policy.networks||[]).join('\n')}</textarea>`,'留空不限。只限制使用密钥的 API 请求。反向代理部署请先配置可信代理。')}
+    ${toggle('dedicated','只走指定渠道',!!policy.channels?.length,'自动切换也只能使用勾选的渠道。')}
+    <div id="channel-scope" ${policy.channels?.length?'':'hidden'}><div class="scope-list">${channels.map(c=>h`<label class="check-row"><input type="checkbox" name="allowChannel" value="${c.id}" ${policy.channels?.includes(c.id)?'checked':''}>${c.name}${c.enabled?'':' · 已停用'}</label>`)}${!channels.length?'请先添加上游渠道。':''}</div></div>
+  </details>
+  <details><summary>数据保护 ${policy.stateless||policy.secrets&&policy.secrets!=='off'||policy.contact&&policy.contact!=='off'?'· 已启用':''}</summary>
+    ${toggle('stateless','仅允许无状态调用',!!policy.stateless,'关闭此项目的上游会话续接，清除现有的本地续接映射。')}
+    <div class="cols">${field('常见密钥与 Bearer 令牌',select('secrets',modes,policy.secrets||'off'))}${field('邮箱与中国大陆手机号',select('contact',modes,policy.contact||'off'))}</div>
+    ${note('文本检查按固定格式匹配，可能漏判或误判。开启任一项后，文件、媒体、上游会话续接等无法检查的输入会被拒绝。工具参数中的敏感内容会被拒绝，不会被自动修改。')}
+  </details>`;
+}
 function editProject(id) {
   const p=byId(store.data.projects,id);store.editProject=p;
   dialog(p?'配置项目':'创建项目',form('project',h`${field('项目名称',input('name',p?.name,'例如 客服团队','text',true))}
@@ -114,6 +138,7 @@ function editProject(id) {
     ${toggle('prepaid','要求预付余额',p?.prepaid??false,'启用后每次调用需同时满足月预算和可用余额。先在额度与流水中发放额度。')}
     <div class="cols">${field('项目共享 RPM',numeric('rpm',p?.rpm||0,0,1000000),'填 0 不限。')}${field('项目并发上限',numeric('parallel',p?.parallel||0,0,5000),'填 0 不限。')}</div>
     ${field('服务到期时间',input('expires',p?.expires?localDate(p.expires):'','','datetime-local'),'本机时间，留空长期有效。到期后暂停所有 API 调用。')}
+    ${protection(p)}
     <details><summary>指定可用模型 ${p?.models.length?'· 已限制 '+p.models.length+' 个':'· 当前不限'}</summary>
       <p>不勾选时允许全部已启用模型，密钥自身的白名单也会生效。</p>
       <div class="scope-list">${store.data.models.map(m=>h`<label class="check-row"><input type="checkbox" name="model" value="${m.name}" ${p?.models.includes(m.name)?'checked':''}>${m.name}</label>`)}</div>
@@ -131,7 +156,7 @@ function editUser(id) {
 }
 export const views={keys,projects};
 export const actions={
-  'new-key':()=>editKey(),'edit-key':v=>editKey(v),'key-more':keyMore,rotate:v=>secret(v,true),revoke:v=>secret(v,false),
+  'new-key':()=>editKey(),'edit-key':v=>editKey(v),'key-more':keyMore,rotate,revoke:v=>secret(v),'retire-previous':v=>secret(v,true),
   'copy-once':()=>copy($('#one-key').textContent),
   'try-once':()=>{store.playToken=$('#one-key').textContent;store.go('play');},
   'key-logs':v=>store.logs({key:v,project:'',range:'all'}),'project-logs':v=>store.logs({project:v}),
@@ -140,9 +165,18 @@ export const actions={
 };
 export const forms={
   key:save,
+  rotateKey:async(f,d)=>{
+    const k=store.rotating;
+    const out=await api('keys/'+k.id+'/rotate',{version:k.version,graceMinutes:+d.graceMinutes});
+    reveal(out.token,out.graceUntil);
+    await store.render(true);
+  },
   project:async(f,d)=>{
     const p=store.editProject;
+    const channels=checkOf(f,'dedicated')?new FormData(f).getAll('allowChannel'):[];
+    if(checkOf(f,'dedicated')&&!channels.length)throw new Error('请勾选至少一个项目允许的渠道。');
     await api('projects'+(p?'/'+p.id:''),{version:p?.version,name:d.name,budget:d.budget,enabled:checkOf(f,'enabled'),prepaid:checkOf(f,'prepaid'),
+      protection:{channels,networks:d.networks.split(/[\s,，]+/).filter(Boolean),secrets:d.secrets,contact:d.contact,stateless:checkOf(f,'stateless')},
       models:new FormData(f).getAll('model'),rpm:+d.rpm,parallel:+d.parallel,expires:d.expires?new Date(d.expires).getTime():null});
     return store.saved();
   },
@@ -153,6 +187,7 @@ export const forms={
   }
 };
 export function change(el) {
+  if(el.name==='dedicated')$('#channel-scope').hidden=!el.checked;
   if(el.name==='key-project'){store.keyProject=el.value;show($('#key-list'),list());}
   if(el.name==='revoked'){store.revoked=el.checked;show($('#key-list'),list());}
   if(el.name==='all'&&el.closest('[data-form=key]')) {

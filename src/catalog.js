@@ -5,6 +5,7 @@ import { thresholds } from './performance.js';
 import { modelKinds, flatKinds } from './protocol.js';
 import { permitted } from './teams.js';
 import { constraints } from './capabilities.js';
+import { allowedChannel } from './policy.js';
 
 export function exists(row, name = '记录') {
   check(row, name + '不存在', 'not_found', 404);
@@ -46,6 +47,7 @@ export function saveChannel(ctx, actor, data, cid) {
     db.log(actor, old ? 'channel.update' : 'channel.create', channel, { name, enabled: !!enabled, provider, credentialsChanged: secret !== old?.secret });
     if (old && (old.url!==url || old.secret!==secret || old.provider!==provider || !old.enabled && enabled)) {
       db.set('channel_epoch:'+channel,old.version+1);
+      db.run('DELETE FROM response_links WHERE channel=?',channel);
       ctx.router.clear(channel);
     }
     return { id: channel };
@@ -148,6 +150,7 @@ export function batch(db, actor, input, preview = false) {
         else db.run('INSERT INTO models(name,kind,policy,attempts,maxOutput,lanes,enabled,version,created) VALUES(?,?,?,?,?,?,?,1,?)',
           name, kind, policy, attempts, maxOutput, json(lanes), +enabled, now());
         db.run('UPDATE models SET tuning=? WHERE name=?',json(model.tuning),name);
+        if(!model.tuning.continuationHours)db.run('DELETE FROM response_links WHERE model=?',name);
         if (!old) db.run('DELETE FROM model_drafts WHERE name=?',name);
         if (priceChanged) db.run('INSERT INTO prices(model,rate,at,actor,reason) VALUES(?,?,?,?,?)', name, json(rate), now(), actor, reason);
         db.run('INSERT INTO model_versions VALUES(?,?,?,?,?,?)',name,(old?.version??0)+1,json(model),now(),actor,reason);
@@ -170,6 +173,7 @@ export function archiveModel(db, actor, data) {
   current(model, data);
   db.tx(() => {
     db.run('UPDATE models SET archived=1,enabled=0,version=version+1 WHERE name=?', model.name);
+    db.run('DELETE FROM response_links WHERE model=?',model.name);
     db.log(actor, 'model.archive', model.name);
   });
 }
@@ -187,5 +191,5 @@ export function expandLanes(db, model) {
 }
 export function visibleModels(db, key) {
   const live = new Set(db.all('SELECT id FROM channels WHERE enabled=1 AND archived=0').map(c => c.id));
-  return models(db).filter(m => m.enabled && permitted(key,m.name) && m.lanes.some(l => l.weight > 0 && live.has(l.channel)));
+  return models(db).filter(m => m.enabled && permitted(key,m.name) && m.lanes.some(l => l.weight > 0 && live.has(l.channel)&&allowedChannel(key,l.channel)));
 }

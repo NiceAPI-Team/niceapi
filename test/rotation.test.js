@@ -1,0 +1,47 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {lab,chat,admin} from './helper.js';
+import {listKeys,changeSecret,retirePrevious,saveKey} from '../src/access.js';
+const auth=k=>({authorization:'Bearer '+k.token});
+
+test('可选过渡期共享幂等、预算和限流，旧密钥有截止提示和用量计数，能提前停用',async t=>{
+  const s=await lab(t,{key:{budget:'0.01'}});
+  s.model([s.channel()],{rate:{mode:'request',each:'0.01'}});
+  const key=changeSecret(s.db,admin,s.k1.id,{version:1,graceMinutes:15},true);
+  const r=await s.call(chat,undefined,{'idempotency-key':'step'});
+  assert.equal(r.status,200);
+  assert.equal(r.headers.get('x-niceapi-key-retire-at'),new Date(key.graceUntil).toISOString());
+  assert.equal(JSON.parse(s.read(r).trail)[0].retiring,true);
+  assert.equal((await s.call(chat,undefined,{...auth(key),'idempotency-key':'step'})).status,409);
+  assert.equal((await s.call(chat,undefined,auth(key))).status,402);
+  const info=await (await s.call(null,'/v1/usage')).json();
+  assert.equal(info.rotated,true);assert.equal(info.prefix,s.k1.token.slice(0,10));
+  const row=listKeys(s.db,admin)[0];
+  assert.equal(row.grace.accepted,1);assert.ok(row.grace.lastUsed);
+  assert.equal(row.grace.hash,undefined);assert.equal(row.spent,10000000);
+  assert.throws(()=>retirePrevious(s.db,{name:'visitor',role:'viewer',project:'default'},row.id,{version:2}),{status:403});
+  retirePrevious(s.db,admin,row.id,{version:2});
+  assert.equal((await s.call(null,'/v1/models')).status,401);
+  assert.equal((await s.call(null,'/v1/models',auth(key))).status,200);
+});
+test('再次轮换只允许前一代，权限和过期时间重新验证，吊销立即停止两把密钥',async t=>{
+  const s=await lab(t);
+  s.model([s.channel()]);
+  const id=s.k1.id;
+  const rotate=(version,graceMinutes=10)=>changeSecret(s.db,admin,id,{version,graceMinutes},true);
+  assert.throws(()=>rotate(1,1441),{status:400});
+  const second=rotate(1);
+  const third=rotate(2);
+  assert.equal((await s.call()).status,401);
+  assert.equal((await s.call(chat,undefined,auth(second))).status,200);
+  saveKey(s.db,admin,{name:'disabled',version:3,enabled:false},id);
+  assert.equal((await s.call(chat,undefined,auth(second))).status,401);
+  saveKey(s.db,admin,{name:'enabled',version:4},id);
+  s.db.run('UPDATE key_grace SET expires=0');
+  assert.equal((await s.call(chat,undefined,auth(second))).status,401);
+  const last=rotate(5);
+  assert.equal((await s.call(chat,undefined,auth(third))).status,200);
+  changeSecret(s.db,admin,id,{version:6},false);
+  for(const key of [third,last])assert.equal((await s.call(chat,undefined,auth(key))).status,401);
+  assert.equal(s.db.get('SELECT count(*) n FROM key_grace').n,0);
+});
