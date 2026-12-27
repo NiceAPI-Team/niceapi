@@ -28,8 +28,10 @@ jobs:
           docker build --tag niceapi:ci .
           docker run --name niceapi-check --rm -d -p 127.0.0.1:4198:4198 --read-only --cap-drop ALL niceapi:ci
           trap 'docker stop niceapi-check >/dev/null' EXIT
-          curl --retry-connrefused --retry 8 --retry-delay 1 -fsS http://127.0.0.1:4198/healthz
+          curl --retry-all-errors --retry 12 --retry-delay 1 --max-time 4 -fsS http://127.0.0.1:4198/healthz
           docker exec niceapi-check node scripts/check.js
           curl -fsS http://127.0.0.1:4198/ | grep -q 'NiceAPI'
           docker exec niceapi-check node scripts/backup.js create /data/backups
           docker exec niceapi-check node scripts/backup.js verify /data
+          docker exec niceapi-check sh -c 'node scripts/backup.js restore /data/backups/* /data/recovered /data/master.key'
+          docker exec niceapi-check node scripts/backup.js verify /data/recovered

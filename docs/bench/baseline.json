@@ -1,0 +1,146 @@
+{
+  "date": "2026-12-27T09:18:41.776Z",
+  "platform": "win32",
+  "node": "v24.19.0",
+  "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+  "config": {
+    "n": 500,
+    "concurrency": 8,
+    "stream": false
+  },
+  "release": "v1.0.0-rc.53",
+  "results": [
+    {
+      "round": 1,
+      "direct": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": false,
+        "errors": 0,
+        "rps": 1467.71,
+        "p50": 5.21,
+        "p95": 7.75,
+        "p99": 9,
+        "elapsed": 340.67,
+        "bytes": 486
+      },
+      "niceapi": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": false,
+        "errors": 0,
+        "rps": 330.2,
+        "p50": 24.04,
+        "p95": 35.46,
+        "p99": 39.67,
+        "elapsed": 1514.24,
+        "bytes": 486,
+        "initialMiB": 63.66,
+        "finalMiB": 75.27,
+        "rows": 550
+      },
+      "reference": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": false,
+        "errors": 0,
+        "rps": 79.72,
+        "p50": 15.93,
+        "p95": 529.89,
+        "p99": 1440.29,
+        "elapsed": 6272.16,
+        "bytes": 486,
+        "initialMiB": 100.47,
+        "finalMiB": 92.41
+      }
+    },
+    {
+      "round": 2,
+      "direct": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": false,
+        "errors": 0,
+        "rps": 1453.57,
+        "p50": 5.21,
+        "p95": 7.63,
+        "p99": 8.2,
+        "elapsed": 343.98,
+        "bytes": 486
+      },
+      "reference": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": false,
+        "errors": 0,
+        "rps": 76.3,
+        "p50": 16.98,
+        "p95": 540.77,
+        "p99": 1166.48,
+        "elapsed": 6552.79,
+        "bytes": 486,
+        "initialMiB": 95.57,
+        "finalMiB": 91.26
+      },
+      "niceapi": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": false,
+        "errors": 0,
+        "rps": 266.19,
+        "p50": 30.58,
+        "p95": 40.22,
+        "p99": 43.59,
+        "elapsed": 1878.37,
+        "bytes": 486,
+        "initialMiB": 63.49,
+        "finalMiB": 75.38,
+        "rows": 550
+      }
+    },
+    {
+      "round": 3,
+      "direct": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": false,
+        "errors": 0,
+        "rps": 1483.2,
+        "p50": 5.19,
+        "p95": 7.58,
+        "p99": 10.5,
+        "elapsed": 337.11,
+        "bytes": 486
+      },
+      "niceapi": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": false,
+        "errors": 0,
+        "rps": 312.41,
+        "p50": 24.59,
+        "p95": 32.23,
+        "p99": 37.69,
+        "elapsed": 1600.47,
+        "bytes": 486,
+        "initialMiB": 63.51,
+        "finalMiB": 75.93,
+        "rows": 550
+      },
+      "reference": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": false,
+        "errors": 0,
+        "rps": 77.13,
+        "p50": 16.63,
+        "p95": 532.33,
+        "p99": 1267.41,
+        "elapsed": 6482.28,
+        "bytes": 486,
+        "initialMiB": 94.98,
+        "finalMiB": 90.62
+      }
+    }
+  ]
+}
