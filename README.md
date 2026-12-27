@@ -1,39 +1,68 @@
-<p align="center"><img src="brand/avatar.png" width="84" height="84" alt="NiceAPI"></p>
+<p align="center"><img src="public/mark.svg" width="76" height="76" alt="NiceAPI"></p>
 <h1 align="center">NiceAPI</h1>
-<p align="center">面向开发者与团队的轻量 AI 网关。让模型接入、智能调度和服务运营更简单。</p>
-<p align="center"><a href="https://github.com/NiceApi-Team/niceapi/releases">下载测试版</a> · <a href="#快速体验">快速体验</a> · <a href="#正式运行">正式运行</a> · <a href="docs/api.md">接口说明</a> · <a href="docs/operations.md">运维手册</a> · <a href="docs/research.md">设计依据</a></p>
+<p align="center"><strong>一个模型名，按需切换多条线路。</strong><br>为开发者和团队打造的轻量自托管 AI 网关</p>
+<p align="center">
+  <a href="https://github.com/NiceApi-Team/niceapi/releases/tag/v0.1.0-alpha.1"><strong>下载 v0.1.0-alpha.1</strong></a> &nbsp;·&nbsp;
+  <a href="#快速体验">本机演示</a> &nbsp;·&nbsp;
+  <a href="#接入自己的模型">接入模型</a> &nbsp;·&nbsp;
+  <a href="docs/api.md">接口手册</a> &nbsp;·&nbsp;
+  <a href="docs/migration.md">从 New API 迁移</a> &nbsp;·&nbsp;
+  <a href="README.en.md">English</a>
+</p>
 
-NiceAPI 将不同的上游整理成稳定的对外模型名。应用只持有网关密钥，运营人员可以在不修改应用代码的情况下切换上游、调整策略和管理预算。单进程、SQLite 和浏览器原生界面，生产运行不需要额外的 npm 包、Redis 或单独的前端构建。
+接入 OpenAI、Anthropic 或 Gemini 后，让应用一直使用同一个模型名。你可以在控制台切换供应商、模拟故障、调整价格、限制支出，再按请求编号查清每一笔费用。
 
-![NiceAPI 用量概览，本地模拟数据](brand/console.png)
+<picture>
+  <source media="(max-width: 540px) and (prefers-color-scheme: dark)" srcset="brand/cover-mobile-dark.png">
+  <source media="(max-width: 540px)" srcset="brand/cover-mobile.png">
+  <source media="(prefers-color-scheme: dark)" srcset="brand/cover-dark.png">
+  <img src="brand/cover-light.png" width="100%" alt="NiceAPI 用量概览，演示数据展示费用、成功率、首字时间和缓存命中">
+</picture>
+
+<p align="center"><a href="brand/simulator.png">路由模拟</a> &nbsp;·&nbsp; <a href="brand/price-board.png">定价台</a> &nbsp;·&nbsp; <a href="brand/insights.png">用量分析</a> &nbsp;·&nbsp; <a href="brand/status.png">访客状态页</a></p>
+
+> **Alpha 测试版** · 单进程、内置 SQLite，运行时无需安装 npm 包、前端构建工具或 Redis。适合单机试用和团队内测。请使用独立目录和测试数据，接入真实上游前阅读[运行限制](#运行限制)。
 
 ## 快速体验
 
-当前为 **v0.1.0-alpha.1 测试版**，建议用隔离的数据目录进行验证。前往 [GitHub Releases](https://github.com/NiceApi-Team/niceapi/releases/tag/v0.1.0-alpha.1) 下载对应系统和架构的免安装包，核对 SHA-256 后再解压。参见[下载和启动说明](docs/releases.md)。
+**免安装包**附带 Node.js 运行时。先在 [Releases](https://github.com/NiceApi-Team/niceapi/releases/tag/v0.1.0-alpha.1) 选择对应平台，按[校验说明](docs/releases.md)核对 `SHA256SUMS`，再完整解压。
 
-Windows 双击 `NiceAPI-Demo.cmd` 体验，`NiceAPI.cmd` 启动正式实例。Linux 和 macOS 在解压后的目录运行 `./niceapi demo` 或 `./niceapi start`。演示和实际数据隔离。
+| 平台 | 选哪个包 | 本机演示 | 使用自己的数据 |
+| --- | --- | --- | --- |
+| [Windows](docs/windows.md) | x64 或 ARM64，`.zip` | 双击 `NiceAPI-Demo.cmd` | 双击 `NiceAPI.cmd` |
+| Linux（glibc） | x64 或 ARM64，`.tar.gz` | `./niceapi demo` | `./niceapi start` |
+| macOS | Apple 芯片选 ARM64，Intel 选 x64 | `./niceapi demo` | `./niceapi start` |
 
-使用源码时需要 **Node.js 24.14 或更新的 24.x**。克隆仓库后在项目根目录运行以下命令。
+**从源码体验**需要 Node.js 24.14 或更新的 24.x，运行以下命令即可。
 
 ```sh
+git clone https://github.com/NiceApi-Team/niceapi.git
+cd niceapi
 node scripts/demo.js
 ```
 
-打开 [本机体验台](http://127.0.0.1:4199/)，或在 Windows 双击 `NiceAPI-Demo.cmd`。演示通过回环地址连接本机模拟服务，使用合成数据，关闭进程后清空。不要输入实际密钥或个人信息。演示进程只绑定本机，知晓地址的本机用户可以进入演示管理员账号。
+打开终端显示的地址，默认是 [127.0.0.1:4199](http://127.0.0.1:4199/)。无需注册或厂商密钥。示例请求只发往本机模拟上游，退出后数据清空。本机用户能以演示管理员身份进入，请勿输入真实凭据或对外开放演示端口。
 
-建议先试以下功能。
+### 从一次请求开始
 
-1. 在「模型与定价」点击线路数量，勾选模拟停用，观察候选顺序、首选概率和采购估算的变化。
-2. 编辑一个模型的缓存价格，预览最近 7 天真实记录中的相同用量在新旧价表下分别需要多少钱。演示库里的记录均为模拟数据。
-3. 到「体验台」生成演示密钥，选择第二个模型。先预检，再同时发送两条流式请求。打开收据核对每一行费用。
-4. 在「接口调试」选择 `sample/transcription`，从本地选择一段测试音频。预检不上传文件，点击发送后可下载模拟返回值。也可以选择 `sample/respond` 的输入计数接口。
-5. 在「项目与成员」启用预付余额，到「额度与流水」发放或兑换额度，观察余额与月度支出上限如何分别生效。
-6. 在「体验台 → 批处理」生成演示密钥、填入示例、上传并预览。确认三条请求后下载 JSONL，按每行请求编号核对收据。
-7. 在「用量概览 → 用量分析」对比本期和前期，把分组切到渠道，查看速度、错误和缓存表现。打开「退款流水」切换日期依据，点开任意一笔查看原始收据。
+1. **先发一条消息。** 在「体验台」生成演示密钥，勾选另一个模型，预检费用后同时发送两条流式请求。点开收据查看输入、输出和缓存分别花了多少。
+2. **让一条线路离线。** 进入「模型与定价」，点击线路数量，模拟停用当前首选。尝试缩短首字目标或提高生成速度要求，观察候选顺序与估算成本。模拟不影响在线请求。
+3. **试一份新价表。** 修改模型的缓存单价，在发布前回放最近 7 天的相同用量。切到「用量分析」，比较费用、响应速度、缓存与错误分布。
 
-## 正式运行
+<details>
+<summary>继续试用媒体、批处理和团队额度</summary>
+
+- 在「接口调试」选择 `sample/transcription`，从本地选择一段测试音频。预检不会上传文件，点击发送会获得模拟结果。
+- 在「体验台 → 批处理」生成演示密钥，填入示例后上传。预览金额，确认三条请求，再下载 JSONL，按每行请求编号核对收据。
+- 在「项目与成员」启用预付余额，在「额度与流水」发放或兑换额度，观察余额和月度支出上限如何分别生效。
+
+</details>
+
+## 接入自己的模型
 
 已有 New API 站点可以先阅读[只读迁移指南](docs/migration.md)。可从 SQLite 备份或 JSON 整理渠道、模型映射和待核对的价格建议。迁入的渠道默认停用，模型保留为草稿。
+
+从源码运行时，在项目根目录执行以下命令。
 
 ```sh
 node src/main.js
@@ -44,7 +73,7 @@ node src/main.js
 1. 在「上游渠道」选择预设或填入兼容服务的 Base URL 和 API Key。只读取模型列表的检测不代表模型推理成功。
 2. 在「模型与定价」填写别名、上游模型和售价。可按百万 Token、按请求、按规格或明确免费。只有成本优先策略必须填写每条线路的成本。
 3. 创建项目密钥，保存只出现一次的原文。把现有客户端的 Base URL 设为 `http://127.0.0.1:4198/v1`，模型改为上一步的别名。
-4. 通过体验台或 SDK 验证实际返回内容、用量与账单。连接真实厂商后，推理请求会产生实际费用。
+4. 通过体验台或 [SDK](docs/api.md#最小示例) 验证实际返回内容、用量与账单。连接真实厂商后，推理请求会产生实际费用。
 
 ```sh
 # 将 NICEAPI_KEY 设置为新建的访问密钥，替换模型名
@@ -56,7 +85,7 @@ curl http://127.0.0.1:4198/v1/chat/completions \
 
 数据默认位于 `.data/`。**数据库与主密钥缺一不可。** 首次部署先备份 `master.key`，或在首次启动前用独立密钥管理系统提供 `NICEAPI_MASTER_KEY`。外网访问需要显式设置 `NICEAPI_ORIGIN`，并在可信反向代理上启用 HTTPS。详见[运维手册](docs/operations.md)。
 
-### 容器运行
+### 从源码构建容器
 
 ```sh
 docker compose up -d --build
@@ -65,7 +94,17 @@ docker compose logs gateway
 
 默认只向本机开放 4198 端口。初始化口令属于敏感信息，限制容器日志访问。容器卷为 `niceapi-data`，请勿将同一数据目录挂载到两个在线写入实例。
 
-## 能做什么
+## 网关如何处理请求
+
+| 环节 | 行为 |
+| --- | --- |
+| 接入 | 同一个对外模型名下可绑定多个上游账号，按线路选择原生协议，或者在 [Chat 与 Responses 之间转换](docs/api.md#chat-与-responses-双向转换)。 |
+| 选路 | 先核对模型能力、授权和可用容量，再按首字时间、生成速度、负载或采购成本选择线路。可在客户端[按次指定偏好](docs/api.md#按次选择路由偏好)。 |
+| 预算 | 预检会指出是哪条日、周、月或累计上限生效。请求可绑定[价表版本和费用上限](docs/api.md#费用保护和请求能力)。切换供应商不会临时改掉用户单价。 |
+| 结算 | 查看每次尝试和最终用量。断线时凭[请求编号或幂等标识](docs/api.md#断线后查收据)找回收据。缺少最终用量的记录会进入人工核对。 |
+
+<details>
+<summary>按角色查看完整功能与文档</summary>
 
 | 参与者 | 任务 | 实际行为 |
 | --- | --- | --- |
@@ -85,6 +124,8 @@ docker compose logs gateway
 | 服务运营者 | [访客状态页](docs/operations.md#访客状态页) | 自选对外名称，展示日成功率、首字 P90、计划维护和故障更新。支持网页、JSON 和 Atom 订阅。 |
 | 所有成员 | 保护账号 | 验证器扫码绑定、一次性恢复码、查看并退出其他登录设备。 |
 
+</details>
+
 ### 为什么会选中这条线路
 
 ![路由模拟，基于本地演示库](brand/simulator.png)
@@ -97,13 +138,21 @@ docker compose logs gateway
 
 一次请求只尝试同一渠道一次。已输出的流不会接入另一条回答。连接超时或响应中断时，如果供应商是否实际消耗不明确，保留可核对的预留。真实用量缺失时不直接拿预估值扣款。
 
-## 交付边界
+## 运行限制
 
 这是独立开发的早期版本，适合在单机和受控团队中试用。多协议转换只覆盖[文档列明的范围](docs/api.md)。上游服务随账号、地域和版本变化，上线前请用自己有权使用的模型执行小额验证。站内余额是内部额度台账，不处理银行卡或第三方支付。项目尚未通过独立安全审计，也不提供多机共享写入能力。
 
 [设计依据](docs/research.md)给出 New API 源码位置和用户反馈样本。[本机对照记录](docs/benchmark.md)列出相同输入下的串行、并发和流式测量，包括原始数据与局限。
 
+## 测试反馈
+
+- 查看[版本变更](CHANGELOG.md)和[已知反馈](https://github.com/NiceApi-Team/niceapi/issues)。报告问题时请注明版本、平台、接口和最小复现步骤，使用合成数据，参见[反馈指南](CONTRIBUTING.md)。
+- 涉及凭据、越权或用户数据的情况，请使用[私密报告渠道](SECURITY.md)。请勿在公开 Issue 上传真实请求、账单、密钥、备份或完整日志。
+
 ## 开发与验证
+
+<details>
+<summary>查看测试命令、浏览器检查和 SDK 兼容性验证</summary>
 
 ```sh
 npm test
@@ -119,4 +168,6 @@ node scripts/backup.js verify
 
 `test/contract.test.js` 对下载到的每个 OpenAPI 操作实际发起本机 HTTP 调用。若独立测试环境能加载 `@apidevtools/swagger-parser@12` 和 `ajv@8`，设置 `NICEAPI_VALIDATE_OAS=1` 可额外验证规范与请求响应样本。
 
-核心代码位于 [src](src)，控制台位于 [public](public)，[品牌文件](brand/README.md)包含标志、矢量版本和使用说明。验证器设置页面按需加载本地的 [MIT 二维码组件](THIRD_PARTY_NOTICES.md)。
+核心代码位于 [src](https://github.com/NiceApi-Team/niceapi/tree/main/src)，控制台位于 [public](https://github.com/NiceApi-Team/niceapi/tree/main/public)，[品牌文件](brand/README.md)包含标志、矢量版本和使用说明。验证器设置页面按需加载本地的 [MIT 二维码组件](THIRD_PARTY_NOTICES.md)。
+
+</details>

@@ -25,6 +25,7 @@ LICENSE = "148eacf7863ef4329224a29398623077200a27194aa075569faf4a0a85566ca5"
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "NiceAPI/"
 INCLUDE = ("src", "public", "docs", "brand", "package.json", ".env.example", "README.md", "CHANGELOG.md",
+           "README.en.md", "CONTRIBUTING.md", "SECURITY.md",
            "THIRD_PARTY_NOTICES.md", "NiceAPI.cmd", "NiceAPI-Demo.cmd", "scripts/demo.js",
            "scripts/demo-data.js", "scripts/provider.js", "scripts/backup.js", "scripts/migrate.js",
            "scripts/smoke.js", "scripts/check.js")

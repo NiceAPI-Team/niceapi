@@ -1,0 +1,50 @@
+name: "问题反馈 · Bug report"
+description: "报告安装、请求、账单或交互中的异常 / Report unexpected behavior"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请只填写模拟数据。涉及密钥、权限或隐私的问题请[私密提交](https://github.com/NiceApi-Team/niceapi/security/advisories/new)。
+        Use synthetic data. Do not include secrets, private URLs, real requests or full logs.
+  - type: input
+    id: version
+    attributes:
+      label: "版本号或提交 / Version or commit"
+      placeholder: "v0.1.0-alpha.1"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: "系统、架构和安装方式 / System and installation"
+      placeholder: "Windows 11 x64 · ZIP / Linux ARM64 · Docker"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: "位置 / Area"
+      options:
+        - "启动与运维 / Setup and operations"
+        - "中转与接口 / Gateway and SDKs"
+        - "线路调度 / Routing"
+        - "定价与账单 / Pricing and billing"
+        - "控制台 / Console"
+        - "其他 / Other"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "复现步骤 / Steps to reproduce"
+      description: "尽量从本机演示开始。Include the endpoint and SDK version when applicable."
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: "预期和实际结果 / Expected and observed results"
+      description: "可附脱敏后的错误代码。Use redacted error codes only."
+    validations:
+      required: true
