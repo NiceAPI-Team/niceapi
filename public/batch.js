@@ -1,3 +1,4 @@
+import {constraintInfo} from './windows.js';
 import {$,h,store,show,button,icon,pill,select,input,field,note,submit,empty,def,num,saveFile,copy,canEdit,
   kinds,modelByName,tabs,dialog,close,time,table,square,confirmAction,toast,params} from './ui.js';
 
@@ -123,7 +124,7 @@ function review(file,q){
     <div class="batch-metrics batch-cost"><div><small>请求数</small><strong>${q.total}</strong></div>
       <div><small>当前有可用线路</small><strong>${q.route_ready} / ${q.total}</strong></div>
       <div><small>整批预留上限</small><strong>$${q.reserve_usd}</strong></div></div>
-    <dl>${def('可用预算',q.available_usd==null?'不限':'$'+q.available_usd)}
+    <dl>${def('可用预算',q.available_usd==null?'不限':'$'+q.available_usd)}${constraintInfo(q.constraint)}
       ${def('锁定价表','#'+q.price_version)}${def('任务截止时间',time(q.expires_at*1000,'long'))}</dl>
     ${file.niceapi.redactions?note('已按项目规则替换 '+file.niceapi.redactions+' 处敏感信息。','warn'):''}
     ${!q.budget_ok?note('预算可能不足。超出可用额度的请求不会被受理。','warn'):''}

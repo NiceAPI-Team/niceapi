@@ -1,4 +1,5 @@
-import {$,$$,h,store,show,isAdmin,canEdit,role,periods,icon,pill,button,square,heading,section,empty,table,select,optionMap,byId,field,amount,numeric,input,note,close,dialog,form,foot,confirmAction,def,api,usd,decimal,time,ago,keyStatus,budgetText,progress,searchBox,toggle,checkOf,choices,copy} from './ui.js';
+import {activeBudget,windowForm,windowFields,keyPolicy,capsText} from './windows.js';
+import {$,$$,h,store,show,isAdmin,canEdit,role,periods,icon,pill,button,square,heading,section,empty,table,select,optionMap,byId,field,amount,numeric,input,note,close,dialog,form,foot,confirmAction,def,api,usd,decimal,time,ago,keyStatus,progress,searchBox,toggle,checkOf,choices,copy} from './ui.js';
 
 function keyActions(k) {
   return h`<div class="actions">
@@ -14,7 +15,7 @@ function list() {
     <td><b>${k.name}</b><code class="sub">${k.prefix}…</code>${k.grace?pill('轮换过渡中','warn'):''}</td>
     <td>${byId(d.projects,k.project)?.name}</td>
     <td>${pill(keyStatus(k),keyStatus(k)==='可用'?'good':'neutral',true)}<span class="sub">${k.expires?time(k.expires,'date')+' 到期':'长期有效'}</span></td>
-    <td>${budgetText(k)}<small class="sub">${periods[k.period]}</small></td>
+    <td>${activeBudget(k)}</td>
     <td>${k.rpm} RPM · ${k.parallel} 并发<small class="sub">${k.models.length?k.models.length+' 个指定模型':'全部可用模型'}</small></td>
     <td title="${time(k.lastUsed,'long')}">${ago(k.lastUsed)}</td>
     <td>${keyActions(k)}</td></tr>`),'key-table');
@@ -38,18 +39,21 @@ function editKey(id='',project='') {
   if(!d.projects.some(p=>p.enabled)) throw new Error('请先启用一个项目。');
   const names=[...new Set([...d.models.map(m=>m.name),...(k?.models||[]),...Object.keys(k?.modelCaps||{})])];
   store.editKey=k;
+  const caps=k?{...k.windows,[k.period]:k.budget}:{};
   const body=h`<div class="cols">
     ${field('密钥名称',input('name',k?.name,'例如 文档助手','text',true,h`maxlength="80"`))}
     ${field('所属项目',k?input('projectName',byId(d.projects,current)?.name,'','text',false,'readonly'):select('project',optionMap(d.projects.filter(p=>p.enabled)),current))}
-    ${field('密钥预算 · USD',amount('budget',decimal(k?.budget)),'留空不限额，填 0 只允许免费调用。')}
-    ${field('预算周期',select('period',periods,k?.period||'month'),'周期按 '+d.zone+' 计算。')}
+    <div class="span-all" id="key-policy">${keyPolicy(byId(d.projects,current))}</div>
+    ${field('密钥月预算 · USD',amount('budget',decimal(caps.month)),'留空不限额，填 0 只允许免费调用。')}
+    ${field('模型子预算周期',select('period',periods,k?.period||'month'),'周期按 '+d.zone+' 计算。')}
     ${field('每分钟请求上限',numeric('rpm',k?.rpm||60,1,100000))}
     ${field('同时进行的请求上限',numeric('parallel',k?.parallel||8,1,256))}
   </div>
+  ${windowFields('key','日、周和累计预算',caps,'extra')}
   ${field('有效期至',input('expires',k?.expires?localDate(k.expires):'','','datetime-local'),'使用此设备本地时间，留空长期有效。')}
   <section class="info-block">
     <div class="split"><h3>可用模型与子预算</h3>${toggle('all','全部模型及以后新增',!k?.models.length)}</div>
-    <p>子预算和密钥共用同一周期。总额与子预算同时生效。</p>
+    <p>每个模型单独计算子预算。密钥和项目的各项上限仍会生效。</p>
     <div class="scope-list">${names.length?names.map((n,i)=>h`<div class="scope-row">
       <label class="check-row"><input type="checkbox" name="allowed" value="${n}" ${k?.models.includes(n)||!k?.models.length?'checked':''} ${!k?.models.length?'disabled':''}><code>${n}</code></label>
       ${amount('cap'+i,decimal(k?.modelCaps?.[n]),'无子预算')}</div>`):note('当前还没有模型，可先创建密钥，随后配置模型。')}</div>
@@ -70,8 +74,9 @@ async function save(f,d) {
   if (!checkOf(f,'all')&&!models.length) throw new Error('请至少选择一个模型，或明确允许全部模型。');
   const caps={};
   for(const [i,n] of store.capNames.entries()) if(d['cap'+i]) caps[n]=d['cap'+i];
+  const {[d.period]:budget,...windows}={...windowForm(d,'key'),month:d.budget};
   const out=await api('keys'+(k?'/'+k.id:''),{
-    version:k?.version,project:k?.project||d.project,name:d.name,models,budget:d.budget,modelCaps:caps,period:d.period,
+    version:k?.version,project:k?.project||d.project,name:d.name,models,budget:budget??null,windows,modelCaps:caps,period:d.period,
     parallel:+d.parallel,rpm:+d.rpm,expires:d.expires?new Date(d.expires).getTime():null,enabled:checkOf(f,'enabled')
   });
   if (out.token) {
@@ -106,7 +111,8 @@ function projects() {
   const cards=d.projects.map(p=>{
     const count=d.keys.filter(k=>k.project===p.id&&!k.revoked).length;
     return h`<article class="panel project-card"><div class="split"><div class="with-icon">${icon('folder')}<h3>${p.name}</h3></div>${pill(p.enabled?'已启用':'已停用',p.enabled?'good':'neutral',true)}</div>
-    <div><small>本月使用 / 项目预算</small>${budgetText(p)}<small class="sub">${p.models.length?p.models.length+' 个模型':'全部模型'} · ${p.prepaid?'预付可用 '+usd(p.wallet?.available):'按使用量记录'}${p.expires?' · '+time(p.expires,'date')+' 到期':''}</small></div>
+    <div><small>用量 / 项目预算</small>${activeBudget(p)}<small class="sub">${p.models.length?p.models.length+' 个模型':'全部模型'} · ${p.prepaid?'预付可用 '+usd(p.wallet?.available):'按使用量记录'}${p.expires?' · '+time(p.expires,'date')+' 到期':''}</small></div>
+    ${capsText(p.perKey)?h`<small>每个密钥另限 ${capsText(p.perKey)}</small>`:''}
     <div class="split"><span class="sub">${count} 个密钥</span><div class="actions">${square('project-logs','receipt','查看项目请求',p.id)}
       ${canEdit()&&p.enabled?square('project-key','key','为项目创建密钥',p.id):''}${root?square('edit-project','edit','配置项目',p.id):''}</div></div></article>`;
   });
@@ -114,7 +120,7 @@ function projects() {
     <td><span class="with-icon"><span class="avatar">${u.name.slice(0,1).toUpperCase()}</span><b>${u.name}</b>${u.id===store.me.user.id?pill('我','blue'):''}</span></td>
     <td>${role[u.role]}</td><td>${byId(d.projects,u.project)?.name||'所有项目'}</td><td>${pill(u.enabled?'已启用':'已停用',u.enabled?'good':'neutral')}</td>
     <td>${time(u.created,'date')}</td><td>${u.id!==store.me.user.id?square('edit-user','edit','修改成员',u.id):square('account','sliders','我的账户')}</td></tr>`)),h`<div class="actions">${button('invitations','邀请链接','mail','small')}${button('new-user','添加成员','plus','small')}</div>`):note('你的账号仅可查看所属项目。'+(canEdit()?'项目成员可管理本项目内的所有密钥。':'账号拥有只读权限。'));
-  return h`${heading('项目与成员','以项目隔离用量、密钥和预算。成员共享项目的月度上限。',root?button('new-project','新建项目','plus','primary'):'')}<div class="cards">${cards}</div>${members}`;
+  return h`${heading('项目与成员','以项目隔离用量、密钥和预算。成员共享项目的消费上限。',root?button('new-project','新建项目','plus','primary'):'')}<div class="cards">${cards}</div>${members}`;
 }
 function protection(p) {
   const policy=p?.protection||{};
@@ -136,7 +142,9 @@ function editProject(id) {
   const p=byId(store.data.projects,id);store.editProject=p;
   dialog(p?'配置项目':'创建项目',form('project',h`${field('项目名称',input('name',p?.name,'例如 客服团队','text',true))}
     ${field('共享月预算 · USD',amount('budget',decimal(p?.budget)),'含所有项目密钥的实际支出与未结预留。')}
-    ${toggle('prepaid','要求预付余额',p?.prepaid??false,'启用后每次调用需同时满足月预算和可用余额。先在额度与流水中发放额度。')}
+    ${windowFields('project','共享日、周和累计预算',p?.windows,'extra')}
+    ${windowFields('each','限制每个密钥的消费',p?.perKey)}
+    ${toggle('prepaid','要求预付余额',p?.prepaid??false,'启用后每次调用需同时满足各项预算和可用余额。先在额度与流水中发放额度。')}
     <div class="cols">${field('项目共享 RPM',numeric('rpm',p?.rpm||0,0,1000000),'填 0 不限。')}${field('项目并发上限',numeric('parallel',p?.parallel||0,0,5000),'填 0 不限。')}</div>
     ${field('服务到期时间',input('expires',p?.expires?localDate(p.expires):'','','datetime-local'),'本机时间，留空长期有效。到期后暂停所有 API 调用。')}
     ${protection(p)}
@@ -177,6 +185,7 @@ export const forms={
     const channels=checkOf(f,'dedicated')?new FormData(f).getAll('allowChannel'):[];
     if(checkOf(f,'dedicated')&&!channels.length)throw new Error('请勾选至少一个项目允许的渠道。');
     await api('projects'+(p?'/'+p.id:''),{version:p?.version,name:d.name,budget:d.budget,enabled:checkOf(f,'enabled'),prepaid:checkOf(f,'prepaid'),
+      windows:windowForm(d,'project'),perKey:windowForm(d,'each'),
       protection:{channels,networks:d.networks.split(/[\s,，]+/).filter(Boolean),secrets:d.secrets,contact:d.contact,stateless:checkOf(f,'stateless'),batches:checkOf(f,'batches')},
       models:new FormData(f).getAll('model'),rpm:+d.rpm,parallel:+d.parallel,expires:d.expires?new Date(d.expires).getTime():null});
     return store.saved();
@@ -188,6 +197,7 @@ export const forms={
   }
 };
 export function change(el) {
+  if(el.name==='project'&&el.closest('[data-form=key]'))show($('#key-policy'),keyPolicy(byId(store.data.projects,el.value)));
   if(el.name==='dedicated')$('#channel-scope').hidden=!el.checked;
   if(el.name==='stateless'&&el.checked)el.form.elements.batches.checked=false;
   if(el.name==='batches'&&el.checked)el.form.elements.stateless.checked=false;

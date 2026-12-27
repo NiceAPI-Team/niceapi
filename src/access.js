@@ -1,7 +1,7 @@
 import { check, str, integer, flag, choice, uniq, list, record, now, rand, sha, id, json, parse, modelName, periodStart } from './lib.js';
 import { budget, usd } from './money.js';
 import { current, exists } from './catalog.js';
-import { spent } from './ledger.js';
+import {spent,parseWindows,periods,keyWindows,projectWindows} from './windows.js';
 import { projectRules, setRules, wallet } from './teams.js';
 import { subscription } from './subscriptions.js';
 
@@ -13,7 +13,7 @@ export function canEditKeys(user) {
   check(user.role !== 'viewer', '只读成员无法管理密钥', 'forbidden', 403);
 }
 export function projects(db, user) {
-  const from = periodStart(now(), db.zone);
+  const ts=now(),from=periodStart(ts,db.zone);
   const rows = user.role === 'admin' ? db.all('SELECT * FROM projects ORDER BY created') : db.all('SELECT * FROM projects WHERE id=?', user.project);
   return rows.map(p => {
     const rules=projectRules(db,p.id);
@@ -21,7 +21,7 @@ export function projects(db, user) {
       const {contact,secrets,stateless,batches}=rules.protection;
       rules.protection={contact,secrets,stateless,batches};
     }
-    return {...p,enabled:!!p.enabled,...spent(db,'project=?',[p.id],from),...rules,wallet:wallet(db,p.id),subscription:subscription(db,p.id)};
+    return {...p,enabled:!!p.enabled,...spent(db,'project=?',[p.id],from),...rules,budgets:projectWindows(db,p.id,p.budget,rules,ts),wallet:wallet(db,p.id),subscription:subscription(db,p.id)};
   });
 }
 export function saveProject(db, user, data, pid) {
@@ -43,12 +43,17 @@ export function saveProject(db, user, data, pid) {
 
 export function listKeys(db, user) {
   const cond = user.role === 'admin' ? '' : ' WHERE project=?';
-  const rows = db.all('SELECT id,name,project,prefix,models,budget,period,modelCaps,rpm,parallel,expires,enabled,version,created,revoked,lastUsed FROM keys' + cond + ' ORDER BY created DESC', ...(cond ? [user.project] : []));
+  const rows = db.all('SELECT id,name,project,prefix,models,budget,period,modelCaps,windows,rpm,parallel,expires,enabled,version,created,revoked,lastUsed FROM keys' + cond + ' ORDER BY created DESC', ...(cond ? [user.project] : []));
   const ts = now();
-  const starts = { lifetime: 0, month: periodStart(ts, db.zone), day: periodStart(ts, db.zone, 'day') };
-  return rows.map(k => ({ ...k, models: parse(k.models), modelCaps: parse(k.modelCaps), enabled: !!k.enabled,
-    grace:db.get('SELECT prefix,expires,lastUsed,accepted FROM key_grace WHERE key=? AND expires>?',k.id,ts),
-    ...spent(db, 'key=?', [k.id], starts[k.period]) }));
+  const rules=new Map();
+  return rows.map(k=>{
+    if(!rules.has(k.project))rules.set(k.project,projectRules(db,k.project));
+    const windows=parse(k.windows);
+    return { ...k, windows,models:parse(k.models),modelCaps:parse(k.modelCaps),enabled:!!k.enabled,
+      budgets:keyWindows(db,{...k,windows,rules:rules.get(k.project)},ts),
+      grace:db.get('SELECT prefix,expires,lastUsed,accepted FROM key_grace WHERE key=? AND expires>?',k.id,ts),
+      ...spent(db,'key=?',[k.id],periodStart(ts,db.zone,k.period)) };
+  });
 }
 export function saveKey(db, user, data, kid) {
   canEditKeys(user);
@@ -70,8 +75,10 @@ export function saveKey(db, user, data, kid) {
     check(!allowed.length || allowed.includes(m),'模型不在该项目的授权范围内');
     exists(db.get('SELECT name FROM models WHERE name=? AND archived=0', m), '模型 ' + m);
   }
-  const period = choice(data.period ?? 'month', ['month','day','lifetime'], '预算周期');
+  const period = choice(data.period ?? 'month',periods,'预算周期');
   const limit = budget(data.budget);
+  const windows=data.windows===undefined?(old?parse(old.windows):{}):parseWindows(data.windows);
+  check(!Object.hasOwn(windows,period),'主预算周期不能与附加预算重复');
   const parallel = integer(data.parallel ?? 8, '并发上限', 1, 256);
   const rpm = integer(data.rpm ?? 60, '每分钟请求数', 1, 100000);
   const expires = data.expires == null ? null : integer(data.expires, '有效期', 1, 8640000000000000);
@@ -79,11 +86,11 @@ export function saveKey(db, user, data, kid) {
   const key = kid ?? id('k');
   const plain = old ? null : 'nk_' + rand(32);
   return db.tx(() => {
-    if (old) db.run('UPDATE keys SET name=?,models=?,budget=?,period=?,modelCaps=?,rpm=?,parallel=?,expires=?,enabled=?,version=version+1 WHERE id=?',
-      name, json(models), limit, period, json(caps), rpm, parallel, expires, enabled, key);
-    else db.run('INSERT INTO keys(id,name,project,hash,prefix,models,budget,period,modelCaps,rpm,parallel,expires,enabled,version,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)',
-      key, name, project, sha(plain), plain.slice(0, 10), json(models), limit, period, json(caps), rpm, parallel, expires, enabled, now());
-    db.log(user.name, old ? 'key.update' : 'key.create', key, { project, name, enabled: !!enabled, budget: usd(limit), period, models });
+    if (old) db.run('UPDATE keys SET name=?,models=?,budget=?,period=?,modelCaps=?,windows=?,rpm=?,parallel=?,expires=?,enabled=?,version=version+1 WHERE id=?',
+      name, json(models), limit, period, json(caps), json(windows), rpm, parallel, expires, enabled, key);
+    else db.run('INSERT INTO keys(id,name,project,hash,prefix,models,budget,period,modelCaps,windows,rpm,parallel,expires,enabled,version,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)',
+      key, name, project, sha(plain), plain.slice(0, 10), json(models), limit, period, json(caps), json(windows), rpm, parallel, expires, enabled, now());
+    db.log(user.name, old ? 'key.update' : 'key.create', key, { project, name, enabled: !!enabled, budget: usd(limit), period, windows, models });
     return { id: key, token: plain };
   });
 }

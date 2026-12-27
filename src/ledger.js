@@ -1,19 +1,39 @@
 import { Fault, check, id, integer, str, now, json, parse, periodStart, sha } from './lib.js';
 import { counts, totalIn, invoice, ceiling, budget, usd } from './money.js';
 import { projectRules, permitted } from './teams.js';
-import { reserveCoverage } from './subscriptions.js';
+import {funding,reserveCoverage} from './subscriptions.js';
+import {accountWindows,captions,narrowest} from './windows.js';
+export {spent} from './windows.js';
 import { enforceSource } from './policy.js';
 
-// Admission, holds and settlement are synchronous transactions. No network I/O
-// is performed between checking a budget and making a reservation.
-export function spent(db, where, params, since = 0) {
-  const row = db.get('SELECT COALESCE(SUM(charged),0) spent,COALESCE(SUM(hold),0) held FROM usage_daily WHERE ' + where + ' AND accountDay>=?', ...params, since);
-  return { spent: row.spent, held: row.held };
+// One read path for admission, the sandbox, API estimates and batch previews.
+// A subscription hard limit counts the whole request including wallet money.
+const origin={project:'项目',project_key:'项目规定的单密钥',key:'密钥',model:'模型',subscription:'套餐'};
+export function budgetForecast(db,key,name,ts=now()){
+  const funds=funding(db,key,ts);
+  const limits=accountWindows(db,key,name,ts);
+  if(funds.s?.active)limits.push(...funds.s.windows);
+  const hard=narrowest(limits);
+  let binding=hard;
+  if(funds.available!=null&&(!hard||funds.available<hard.remaining)){
+    binding={source:funds.paused?'expired':funds.s?.active?(funds.wallet?'plan_wallet':'plan'):'wallet',
+      remaining:funds.available,period:funds.s?.terms?.cycle??null,until:funds.s?.end??null};
+  }
+  const constraint=binding?{scope:binding.source,period:binding.period,reset_ms:binding.until}:null;
+  return {funds,hard,available:binding?.remaining??null,constraint};
 }
-function checkCap(db, limit, clause, args, since, amount, name) {
-  if (limit == null) return;
-  const s = spent(db, clause, args, since);
-  if (amount > limit - s.spent - s.held) throw new Fault(402, 'budget_exceeded', name + '剩余预算不足以预留本次上限', { limit, available: Math.max(0, limit - s.spent - s.held), required: amount });
+function allowBudget(report,amount){
+  const {hard,funds,constraint}=report;
+  check(!funds.paused,'项目套餐已到期，服务暂停','subscription_expired',403);
+  if(hard&&amount>hard.remaining&&(funds.available==null||hard.remaining<=funds.available)){
+    const name=origin[hard.source]+(hard.period==='lifetime'&&hard.source==='subscription'?'整期':captions[hard.period]);
+    throw new Fault(402,'budget_exceeded',name+'预算不足以预留本次上限',
+      {limit:hard.limit,available:hard.remaining,required:amount,constraint});
+  }
+  if(funds.available!=null&&amount>funds.available)
+    throw new Fault(402,funds.s?.active?'subscription_limit':'insufficient_balance',
+      funds.s?.active?'本期套餐与可用补差额度不足':'项目余额不足以预留本次请求上限',
+      {available:funds.available,required:amount,constraint});
 }
 export function authorise(db, token, address) {
   check(typeof token === 'string' && /^nk_[\w-]{30,90}$/.test(token), '缺少有效的访问密钥', 'invalid_api_key', 401);
@@ -32,7 +52,7 @@ export function authoriseDigest(db,digest,address) {
   const rules=projectRules(db,k.project);
   enforceSource(rules.protection,address);
   check(!rules.expires||rules.expires>now(),'项目服务已到期','project_expired',403);
-  return { ...k, models: parse(k.models), modelCaps: parse(k.modelCaps), projectModels:rules.models, rules,grace };
+  return { ...k, windows:parse(k.windows), models: parse(k.models), modelCaps: parse(k.modelCaps), projectModels:rules.models, rules,grace };
 }
 export function admit(db, { key, model, endpoint, stream, input, output, idem, requestId = id('req') }) {
   const ts = now();
@@ -50,15 +70,11 @@ export function admit(db, { key, model, endpoint, stream, input, output, idem, r
     check(load.n < key.parallel, '密钥并发数已达上限', 'concurrency_limit', 429);
     const recent = db.get('SELECT count(*) n FROM requests WHERE key=? AND started>?', key.id, ts - 60000);
     check(recent.n < key.rpm, '每分钟请求次数已达上限', 'rate_limit', 429);
-    const month = periodStart(ts, db.zone);
-    const start = key.period === 'month' ? month : periodStart(ts, db.zone, key.period);
-    checkCap(db, key.projectBudget, 'project=?', [key.project], month, amount, '项目');
-    checkCap(db, key.budget, 'key=?', [key.id], start, amount, '密钥');
-    const cap = Object.hasOwn(key.modelCaps, model.name) ? key.modelCaps[model.name] : null;
-    checkCap(db, cap, 'key=? AND model=?', [key.id, model.name], start, amount, '模型');
+    const report=budgetForecast(db,key,model.name,ts);
+    allowBudget(report,amount);
     db.run("INSERT INTO requests(id,started,key,project,model,endpoint,stream,status,hold,reserved,price,rate,dedup,accountDay) VALUES(?,?,?,?,?,?,?,'pending',?,?,?,?,?,?)",
       requestId, ts, key.id, key.project, model.name, endpoint, +stream, amount, amount, model.priceId, json(model.rate), dedup,periodStart(ts,db.zone,'day'));
-    reserveCoverage(db,key,requestId,amount,ts);
+    reserveCoverage(db,key,requestId,amount,ts,report.funds);
     db.run('UPDATE keys SET lastUsed=? WHERE id=?', ts, key.id);
     if(key.grace)check(db.run('UPDATE key_grace SET lastUsed=?,accepted=accepted+1 WHERE key=? AND expires>? AND expires=?',ts,key.id,ts,key.grace.expires).changes===1,
       '旧密钥过渡期已结束','invalid_api_key',401);

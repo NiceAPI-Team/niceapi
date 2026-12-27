@@ -9,6 +9,7 @@ import {recoverBatches} from '../src/batch-store.js';
 import {verifyServiceDaily} from '../src/service-health.js';
 import {pauseMonitors} from '../src/check-plans.js';
 import {verifyRefunds} from '../src/refunds.js';
+import {verifyWindows} from '../src/windows.js';
 
 async function digest(path) {
   const hash=createHash('sha256');
@@ -30,6 +31,7 @@ export function verify(db) {
     check(version>=1,'无效的 NiceAPI 数据文件');
     if(version>=12)check(verifyServiceDaily(db),'每日服务表现与请求记录不一致');
     if(version>=13)check(verifyRefunds(db),'退款流水与请求收据不一致');
+    if(version>=15)check(verifyWindows(db),'套餐多周期支出与原始请求不一致');
     check(db.prepare("SELECT value FROM config WHERE key='check'").get(),'缺少密钥校验信息');
     if (version>=4) {
       const mismatch=db.prepare(

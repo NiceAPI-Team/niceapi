@@ -67,6 +67,12 @@ New API 的[任务调度](https://github.com/QuantumNous/new-api/blob/47c2452666
 
 [检查成本 #3454](https://github.com/QuantumNous/new-api/issues/3454)、[跳过自动测试 #5205](https://github.com/QuantumNous/new-api/issues/5205)、[并发控制 #5033](https://github.com/QuantumNous/new-api/issues/5033)及[流式渠道测试 #3298](https://github.com/QuantumNous/new-api/issues/3298)促使 NiceAPI 采用[逐模型逐渠道授权](operations.md#主动实测)。用户可以限制预算和次数，忙时让路，只在缺样本时补充选路数据，并能区分普通请求与实测的证据。
 
+## 同时限制多个周期
+
+[把日、周和月上限组合起来的需求 #4978](https://github.com/QuantumNous/new-api/issues/4978)和[并发预留争议 #8368](https://github.com/QuantumNous/new-api/issues/8368)涉及两个问题，哪些费用计入哪些周期，以及两个请求会不会同时花掉最后一笔钱。参照版本的[套餐周期计算](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/model/subscription.go#L359-L403)按一种重置方式求下次边界。[余额补差反馈 #8600](https://github.com/QuantumNous/new-api/issues/8600)也说明要区分额度发放与支付来源。以上链接用于确定需要验证的场景，不能据此断定发布版本仍有相同问题。
+
+NiceAPI 将周期发放额度、消费上限、补差授权分开。管理员能对所有密钥统一设限，成员可以进一步收紧。发放订单时冻结规则。逐笔受理只需一次事务，预检和实际受理共用预算计算。回归测试覆盖夏令时、按旧日历退回、并发竞争、余额补差、模板更新和备份汇总损坏。
+
 ## 补充参照
 
 - [OpenRouter 路由文档](https://openrouter.ai/docs/guides/routing/provider-selection)和 [LiteLLM 策略](https://docs.litellm.ai/docs/router/learn/strategies)帮助区分成本、延迟与回退策略。NiceAPI 只在管理员显式关联的候选中选择。

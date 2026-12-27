@@ -125,6 +125,11 @@ export function dateKey(time, zone) {
 export function periodStart(time, zone, mode = 'month') {
   if (mode === 'lifetime') return 0;
   const date = dateKey(time, zone);
+  if(mode==='week'){
+    const monday=new Date(date+'T00:00:00Z');
+    monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
+    return dateStart(monday.toISOString().slice(0,10),zone);
+  }
   const threshold = mode === 'month' ? date.slice(0, 8) + '01' : date;
   return dateStart(threshold, zone);
 }

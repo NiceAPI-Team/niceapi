@@ -5,7 +5,8 @@ import { check, Fault, record, id, parse, periodStart, now, rand, str, modelName
 import { Store } from './store.js';
 import { Router } from './router.js';
 import { client } from './transport.js';
-import { authorise, spent } from './ledger.js';
+import { authorise, spent, budgetForecast } from './ledger.js';
+import {keyWindows,externalWindow} from './windows.js';
 import { visibleModels, expandLanes, getModel } from './catalog.js';
 import { endpoints, prepare, rated } from './protocol.js';
 import { uploads, upload } from './uploads.js';
@@ -30,7 +31,7 @@ import { receipts } from './receipts.js';
 import {ReportRunner} from './report-runner.js';
 import {listRefunds} from './refunds.js';
 import { openapi } from './openapi.js';
-import { funding, publicCoverage } from './subscriptions.js';
+import { publicCoverage } from './subscriptions.js';
 import { same } from './lib.js';
 import { usd, ceiling } from './money.js';
 
@@ -48,14 +49,14 @@ function assets() {
 const keyFrom = req => req.headers.authorization?.match(/^Bearer (.+)$/i)?.[1] ?? req.headers['x-api-key'] ?? req.headers['x-goog-api-key'];
 
 function getUsage(db,key) {
-  const since = periodStart(now(),db.zone,key.period);
+  const ts=now(),since=periodStart(ts,db.zone,key.period);
   function format(limit,params=[]) {
     const {spent:charged,held} = spent(db,params.length?'key=? AND model=?':'key=?',[key.id,...params],since);
     return {limit:usd(limit),spent:usd(charged),held:usd(held),remaining:limit==null?null:usd(Math.max(0,limit-charged-held))};
   }
   return {id:key.id,name:key.name,prefix:key.grace?.prefix??key.prefix,currency:'USD',zone:db.zone,period:key.period,since,
     expires:key.grace?.expires??key.expires,rotated:!!key.grace,
-    ...format(key.budget),subscription:publicCoverage(db,key),models:Object.fromEntries(Object.entries(key.modelCaps).map(([name,cap])=>[name,format(cap,[name])]))};
+    ...format(key.budget),windows:keyWindows(db,key,ts).map(externalWindow),subscription:publicCoverage(db,key),models:Object.fromEntries(Object.entries(key.modelCaps).map(([name,cap])=>[name,format(cap,[name])]))};
 }
 function estimate(ctx,key,data,headers) {
   const body=record(data.request);
@@ -73,20 +74,8 @@ function estimate(ctx,key,data,headers) {
   const seed=key.id+':'+(session?str(session,'会话标识',160):'');
   const {candidates,required}=requestPlan(ctx.router,model,lanes,req,{preview:true,seed});
   const limit=ceiling(model.rate,req.input,req.output);
-  const balances=[];
-  const funds=funding(ctx.db,key);
-  if(funds.available!=null) balances.push(funds.available);
-  const since=periodStart(now(),ctx.db.zone,key.period);
-  function scope(cap,sql,args,start) {
-    if (cap==null) return;
-    const usage=spent(ctx.db,sql,args,start);
-    balances.push(Math.max(0,cap-usage.spent-usage.held));
-  }
-  scope(key.projectBudget,'project=?',[key.project],periodStart(now(),ctx.db.zone));
-  scope(key.budget,'key=?',[key.id],since);
-  if (Object.hasOwn(key.modelCaps,name)) scope(key.modelCaps[name],'key=? AND model=?',[key.id,name],since);
-  const available=balances.length?Math.min(...balances):null;
-  return {model:name,preference:headers['x-niceapi-preference']||'default',price_version:model.priceId,currency:'USD',reserve:usd(limit),available:usd(available),history_estimate:req.history??0,redactions,
+  const {funds,available,constraint}=budgetForecast(ctx.db,key,name);
+  return {model:name,preference:headers['x-niceapi-preference']||'default',price_version:model.priceId,currency:'USD',reserve:usd(limit),available:usd(available),constraint,history_estimate:req.history??0,redactions,
     selection:model.rate.mode==='variant'?model.rate:undefined,
     ...condition,required,budget_ok:!funds.paused&&(available==null||limit<=available),route_available:candidates.length>0,input_estimate:req.input,max_output:req.output,
     subscription_reserve:usd(funds.s?.active?Math.min(funds.s.available,limit):0),wallet_reserve:usd(funds.wallet?Math.max(0,limit-(funds.s?.available??0)):0)};
@@ -131,6 +120,7 @@ function errorResponse(res,e,path) {
   const error = { message:e.message, type:e.status===401?'authentication_error':e.status===429?'rate_limit_error':e.status<500?'invalid_request_error':'api_error',
     code:e.code,request_id:rid,original:e.original };
   if (e.required!=null) Object.assign(error,{currency:'USD',limit:usd(e.limit),available:usd(e.available),required:usd(e.required)});
+  if(e.constraint)error.constraint=e.constraint;
   if (path?.startsWith('/v1/messages')) return sendJSON(res,e.status,{type:'error',error,request_id:rid});
   if (path?.startsWith('/v1beta/')) return sendJSON(res,e.status,{error:{...error,reason:e.code,code:e.status,status:e.status===401?'UNAUTHENTICATED':e.status===429?'RESOURCE_EXHAUSTED':e.status>=500?'UNAVAILABLE':'INVALID_ARGUMENT'}});
   return sendJSON(res,e.status,{error});

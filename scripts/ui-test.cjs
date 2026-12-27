@@ -84,8 +84,13 @@ async function demo({page,ready,app,capture}) {
   await nav('keys');
   await act('new-key');
   await field('name').fill('UI workflow');await field('budget').fill('2');
+  await modal.getByText('日、周和累计预算',{exact:true}).click();
+  await field('key_day').fill('0.5');await field('period').selectOption('week');
   await submit();await title('密钥已生成');
   assert.match(await modal.locator('#one-key').innerText(),/^nk_/);
+  const edited=db.get("SELECT * FROM keys WHERE name='UI workflow'");
+  assert.equal(edited.period,'week');assert.equal(edited.budget,null);
+  assert.deepEqual(JSON.parse(edited.windows),{day:5e8,month:2e9});
   await act('try-once',modal);
   const f=page.locator('[data-form=prompt]');
   await f.waitFor();
@@ -94,6 +99,7 @@ async function demo({page,ready,app,capture}) {
   await field('model',f).selectOption('nova-chat');
   await field('preference',f).selectOption('latency');
   await act('estimate',f);await page.locator('#play-results').getByText('低延迟优先').waitFor();
+  await page.locator('#play-results').getByText('当前限制来源').waitFor();
   await field('model',f).selectOption('nova-mini');
   assert.equal(await f.locator('[name=preference]').count(),0);
   await field('second',f).selectOption('nova-chat');
@@ -249,7 +255,10 @@ async function migration({page,app,provider,ready,capture}) {
 async function team({page,app,ready,capture}) {
   const {act,nav,field,modal,closed,title,submit}=controls(page);
   await ready();await nav('projects');
-  await act('edit-project');await field('prepaid').check();await submit();await closed();
+  await act('edit-project');await field('prepaid').check();
+  await modal.getByText('共享日、周和累计预算').click();await field('project_week').fill('2500');
+  await modal.getByText('限制每个密钥的消费').click();await field('each_month').fill('400');
+  await submit();await closed();await page.getByText('每个密钥另限').first().waitFor();
   await nav('wallet');await act('adjust');
   await field('amount').fill('5');await field('note').fill('test deposit');await submit();await closed();
   await act('vouchers');await act('issue-code',modal);
@@ -265,6 +274,8 @@ async function team({page,app,ready,capture}) {
     await route.continue();
   });
   await field('cycle').selectOption('hours');await field('hours').fill('5');
+  await modal.getByText('设置套餐消费上限').click();
+  await field('plan_day').fill('5');await field('plan_week').fill('20');await field('plan_lifetime').fill('50');
   await field('overage').selectOption('wallet');await submit();await title('套餐模板');
   await modal.getByText('开发者月包',{exact:true}).first().waitFor();
   await act('close',modal);await closed();
@@ -276,6 +287,7 @@ async function team({page,app,ready,capture}) {
   await order();
   await act('close',modal);await closed();
   await page.locator('.plan-summary').getByText('开发者月包').waitFor();
+  assert.equal(await page.locator('.plan-summary .window-bars>div').count(),3);
   assert.ok(await page.locator('#toasts .toast.good').count()<=1);
   await page.locator('#toasts .toast').first().waitFor({state:'hidden'});
   await capture('wallet-active',1440,940,false);

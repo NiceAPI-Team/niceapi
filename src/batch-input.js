@@ -1,5 +1,5 @@
 import {check,choice,Fault,id,now,sha,json,parse,modelName,str,record,integer,day} from './lib.js';
-import {budget,usd} from './money.js';
+import {budget,usd,nanodollars} from './money.js';
 import {getModel} from './catalog.js';
 import {endpoints} from './protocol.js';
 import {protect} from './policy.js';
@@ -80,7 +80,7 @@ function metadata(key,value){
   return value;
 }
 function quote(ctx,key,file,endpoint,estimate){
-  let reserve=0n,ready=0,available=null,ok=true,model,version;
+  let reserve=0n,ready=0,available=null,constraint=null,ok=true,model,version;
   const rows=lines(ctx.db,file.id);
   for(const [i,line] of rows.entries()){
     try{
@@ -92,12 +92,12 @@ function quote(ctx,key,file,endpoint,estimate){
       check(reserve<=1000000000000000n,'整批预留估算超过 100 万美元');
       if(item.route_available)ready++;
       if(!item.budget_ok)ok=false;
-      available=item.available;
+      available=item.available;constraint=item.constraint;
     }catch(e){lineError(i,e);}
   }
-  const availableTotal=available==null||reserve<=BigInt(budget(available));
+  const availableTotal=available==null||reserve<=nanodollars(available);
   return {object:'batch.preview',input_file_id:file.id,endpoint,model,price_version:version,
-    total:rows.length,route_ready:ready,reserve_usd:usd(reserve),available_usd:available,budget_ok:ok&&availableTotal,
+    total:rows.length,route_ready:ready,reserve_usd:usd(reserve),available_usd:available,constraint,budget_ok:ok&&availableTotal,
     expires_at:Math.floor(file.expires/1000)};
 }
 

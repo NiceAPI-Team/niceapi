@@ -1,6 +1,7 @@
 import {check, choice, integer, flag, modelName, now, day, str, rand, id, json, parse, sha, list, uniq} from './lib.js';
 import {budget,usd} from './money.js';
 import {validatePolicy} from './policy.js';
+import {parseWindows} from './windows.js';
 
 export const teamsSchema=[
   "CREATE TABLE IF NOT EXISTS project_rules (project TEXT PRIMARY KEY REFERENCES projects(id), models TEXT NOT NULL, rpm INTEGER NOT NULL, parallel INTEGER NOT NULL, expires INTEGER, prepaid INTEGER NOT NULL) STRICT;",
@@ -15,11 +16,13 @@ export const teamsSchema=[
 ].join('\n');
 
 export function projectRules(db,pid) {
-  const row=db.get('SELECT models,rpm,parallel,expires,prepaid FROM project_rules WHERE project=?',pid);
-  return row?{...row,models:parse(row.models),prepaid:!!row.prepaid,protection:db.setting('policy:'+pid)}:{models:[],rpm:0,parallel:0,expires:null,prepaid:false};
+  const row=db.get('SELECT models,rpm,parallel,expires,prepaid,windows,perKey FROM project_rules WHERE project=?',pid);
+  return row?{...row,windows:parse(row.windows),perKey:parse(row.perKey),models:parse(row.models),prepaid:!!row.prepaid,protection:db.setting('policy:'+pid)}:{models:[],rpm:0,parallel:0,expires:null,prepaid:false};
 }
 export function setRules(db,pid,data) {
   const merged={...projectRules(db,pid),...data};
+  const windows=data.windows===undefined?merged.windows||{}:parseWindows(data.windows,['day','week','lifetime']);
+  const perKey=data.perKey===undefined?merged.perKey||{}:parseWindows(data.perKey);
   const names=uniq(list(merged.models,500,'项目允许模型').map(modelName),'模型');
   for(const name of names) check(db.get('SELECT 1 FROM models WHERE name=? AND archived=0',name),'未知模型 '+name);
   const rpm=integer(merged.rpm,'项目每分钟请求数',0,1000000);
@@ -30,9 +33,11 @@ export function setRules(db,pid,data) {
   db.set('policy:'+pid,protection);
   if(protection.stateless)db.run('DELETE FROM response_links WHERE project=?',pid);
   if(!protection.batches)db.run("UPDATE batches SET status='cancelling',cancelling=?,due=? WHERE project=? AND status='in_progress'",now(),now(),pid);
-  db.run('INSERT INTO project_rules VALUES(?,?,?,?,?,?) ON CONFLICT(project) DO UPDATE SET models=excluded.models,rpm=excluded.rpm,parallel=excluded.parallel,expires=excluded.expires,prepaid=excluded.prepaid',pid,json(names),rpm,parallel,expires,+prepaid);
+  db.run(`INSERT INTO project_rules(project,models,rpm,parallel,expires,prepaid,windows,perKey) VALUES(?,?,?,?,?,?,?,?)
+    ON CONFLICT(project) DO UPDATE SET models=excluded.models,rpm=excluded.rpm,parallel=excluded.parallel,expires=excluded.expires,
+      prepaid=excluded.prepaid,windows=excluded.windows,perKey=excluded.perKey`,pid,json(names),rpm,parallel,expires,+prepaid,json(windows),json(perKey));
   if(prepaid) db.run('INSERT OR IGNORE INTO wallets(project) VALUES(?)',pid);
-  return {models:names,rpm,parallel,expires,prepaid,protection};
+  return {models:names,rpm,parallel,expires,prepaid,protection,windows,perKey};
 }
 export function permitted(key,name) {
   return (!key.models?.length||key.models.includes(name))&&(!key.projectModels?.length||key.projectModels.includes(name));

@@ -43,7 +43,7 @@ if (preview.route_available && preview.budget_ok) {
 | `GET /v1/models` | 全部 | 当前授权模型、类型、输出上限、价表版本和费率 |
 | `GET /v1beta/models` | Gemini | 只列出绑定了启用的 Gemini 线路的别名 |
 | `GET /v1/models/{alias}` 或 `GET /v1beta/models/{alias}` | 授权范围内 | 单个模型详情。无权查看与不存在均返回 404 |
-| `GET /v1/usage` | 本机 | 当前密钥的周期、支出、预留、剩余预算和模型子预算，金额是美元十进制字符串 |
+| `GET /v1/usage` | 本机 | 当前密钥的主周期、各周期限额、支出、预留、剩余预算和模型子预算，金额是美元十进制字符串 |
 | `GET /v1/requests` | 本机 | 当前逻辑密钥的请求记录，按时间倒序，支持按模型和状态筛选 |
 | `GET /v1/requests/{id}` | 本机 | 原请求的状态、计费明细、资金来源与退款 |
 | `GET /v1/requests/by-idempotency-key` | 本机 | 在请求头提供原始 `Idempotency-Key`，查询同一操作 |
@@ -106,6 +106,10 @@ await post('/responses/forget', {id:first.id})
 ### 密钥切换与数据保护
 
 过渡期的旧密钥会收到 `X-NiceAPI-Key-Retire-At` UTC 截止时间。`GET /v1/usage` 的 `rotated` 为 true 时应更新应用配置。新旧密钥共享相同的权限、账单、并发与幂等标识。 批处理文件与队列不接受过渡期旧密钥。
+
+`GET /v1/usage` 保留原主周期字段。`windows` 按周期列出密钥预算与项目规定的单密钥预算中更严格的一项。`subscription.windows` 列出当前订单的消费上限，包含余额补差。每项返回 `scope`、`period`、`since_ms`、`reset_ms`、`limit`、`spent`、`held` 和 `remaining`。重置时间为 Unix 毫秒，累计不重置时为 `null`。站点时区的周一零点切换自然周。
+
+`POST /v1/estimate`、批次预检和预算不足的 402 响应分别在 `constraint` 或 `error.constraint` 标识当前可用金额最少的来源。`scope` 可为 `project`、`project_key`、`key`、`model`、`subscription`、`plan`、`plan_wallet`、`wallet` 或 `expired`。例如 `{"scope":"project_key","period":"week","reset_ms":1803830400000}` 表示项目为这把密钥设置的周上限。无金额上限时预检中的 `constraint` 为 `null`。周期结束后仍需检查其他上限，应用应重新预检。详见[多个周期如何同时生效](subscriptions.md)。
 
 管理员可以按项目限制来源网段和上游渠道。文本保护启用后，预检的 `redactions` 仅包含匹配类型与替换数量，调用时 `X-NiceAPI-Redactions` 表示替换总数。`source_denied`、`sensitive_input`、`stateless_required` 和 `uninspectable_input` 均表示请求已在本地被拒绝，不能通过重试切换渠道。
 

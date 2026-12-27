@@ -17,7 +17,8 @@ function safe(n) {
   check(n >= 0n && n <= MAX, '金额超过单笔上限', 'amount_out_of_range');
   return Number(n);
 }
-export const budget = value => value == null || value === '' ? null : safe(units(value, 9));
+export const nanodollars=value=>units(value,9);
+export const budget = value => value == null || value === '' ? null : safe(nanodollars(value));
 export function usd(n) {
   if (n == null) return null;
   const signed = BigInt(n);

@@ -1,12 +1,13 @@
+import {capsText,windowFields,windowForm,windowBars} from './windows.js';
 import {$,h,store,show,api,isAdmin,button,field,select,numeric,amount,input,toggle,note,pill,form,dialog,foot,table,empty,optionMap,byId,time,usd,decimal,params,def,progress,checkOf,submit} from './ui.js';
 
-const cycles={term:'整期共用',day:'每天零点',month:'每月 1 日',hours:'每隔指定小时'};
+const cycles={term:'整期共用',day:'每天零点',week:'每周一零点',month:'每月 1 日',hours:'每隔指定小时'};
 const expiry={pause:'暂停新增调用',base:'恢复项目原有规则'};
 const reset=t=>t.cycle==='hours'?'每 '+t.hours+' 小时':cycles[t.cycle];
 const term=t=>t.length+(t.unit==='months'?' 个月':' 天');
 const overage=t=>t.overage==='wallet'?'允许预付余额补差':'额度不足时暂停';
 const current=()=>byId(store.data.projects,store.walletProject)??store.data.projects[0];
-const terms=t=>h`${term(t)} · ${reset(t)} · ${usd(t.quota,true)} · ${overage(t)}`;
+const terms=t=>h`${term(t)} · ${reset(t)} · ${usd(t.quota,true)} · ${overage(t)}${capsText(t.windows,true)?' · 消费上限 '+capsText(t.windows,true):''}`;
 let panel,reading;
 
 export function subscriptionCard(p) {
@@ -23,12 +24,12 @@ export function subscriptionCard(p) {
       </div>
     </div>
     ${s?.active?h`<div class="plan-grid">
-      <div><small>本期可用</small><h2>${usd(s.available,true)} <small>/ ${usd(s.terms.quota,true)}</small></h2>
+      <div><small>本期待用额度</small><h2>${usd(s.available,true)} <small>/ ${usd(s.terms.quota,true)}</small></h2>
         ${progress(s.charged+s.held,s.terms.quota)}<small>已用 ${usd(s.charged,true)} · 预留 ${usd(s.held,true)}</small></div>
       <div><small>当前额度周期 · ${reset(s.terms)}</small><b>${time(s.start)} — ${time(s.end)}</b>
         <small>订单结束于 ${time(s.ends,'long')}</small></div>
       <div><small>结算顺序</small><b>先使用套餐额度</b>
-        <small>${s.terms.overage==='wallet'&&p.prepaid?'不足部分由预付余额补差':'不足时暂停调用，不扣余额'}</small></div></div>`:
+        <small>${s.terms.overage==='wallet'&&p.prepaid?'不足部分由预付余额补差':'不足时暂停调用，不扣余额'}</small></div></div>${windowBars(s.windows)}`:
       h`<p>${s?.paused?'套餐到期或已终止，当前项目暂停新增调用。请续期，或在周期记录中恢复项目原有规则。':
         '可以为项目发放定期重置的内部额度，保留原有预算与授权。续期会自动接在已排定的套餐之后。'}</p>`}
   </section>`;
@@ -45,7 +46,7 @@ async function templates() {
   if(!d)return;
   dialog('套餐模板',h`<div class="dialog-body">
     ${d.list.length?d.list.map(p=>h`<div class="revision"><div class="split"><div class="with-icon"><b>${p.name}</b>${pill(p.enabled?'可发放':'已停用',p.enabled?'good':'neutral')}</div>
-      ${button('edit-plan','编辑','edit','small',p.id)}</div><p>${terms(p.terms)}</p></div>`):empty('stack','还没有套餐','按小时、自然日、自然月或整期发放项目共享额度。')}
+      ${button('edit-plan','编辑','edit','small',p.id)}</div><p>${terms(p.terms)}</p></div>`):empty('stack','还没有套餐','按小时、自然日、自然周、自然月或整期发放项目共享额度。')}
     ${note('修改模板只影响后续发放。已发放和等待生效的订单继续使用原条款。')}
     </div><footer>${button('close','返回')}${button('edit-plan','新建模板','plus','primary')}</footer>`,'','模板定义有效期、每期额度和用尽后的处理方式。');
 }
@@ -58,6 +59,7 @@ function editPlan(id) {
     <div class="cols">${field('每期额度 · USD',amount('quota',decimal(t.quota),'例如 30',true))}
       ${field('重置方式',select('cycle',cycles,t.cycle||'term'))}</div>
     <div id="hour-window" ${t.cycle==='hours'?'':'hidden'}>${field('间隔小时',numeric('hours',t.hours||5,1,8760),'从生效时刻开始，每到间隔重置。')}</div>
+    ${windowFields('plan','设置套餐消费上限',t.windows,'term')}
     ${field('额度不足时',select('overage',{stop:'暂停调用',wallet:'优先套餐，再用预付余额补差'},t.overage||'stop'),'补差仅在项目已启用预付余额时可用。')}
     ${toggle('enabled','开放发放',prev?.enabled??true)}
     ${note('项目预算、密钥和模型的限额依然生效。剩余额度不跨期累积，发放套餐不会自动扣取外部资金。')}
@@ -65,7 +67,7 @@ function editPlan(id) {
 }
 async function savePlan(f,d) {
   const prev=byId(panel.list,d.id);
-  await api('plans'+(prev?'/'+prev.id:''),{...d,length:+d.length,hours:+d.hours,enabled:checkOf(f,'enabled'),version:prev?.version??0});
+  await api('plans'+(prev?'/'+prev.id:''),{...d,windows:windowForm(d,'plan'),length:+d.length,hours:+d.hours,enabled:checkOf(f,'enabled'),version:prev?.version??0});
   return store.saved('已保存套餐模板',templates);
 }
 async function assign(project) {
@@ -104,7 +106,7 @@ async function grant(f,d) {
   panel.preview=signature;
   show($('#order-preview',f),h`<div class="info-block"><h3>${result.name} · ${result.queued?'排队生效':'立即生效'}</h3>
     <dl>${def('预计开始',time(result.starts,'long'))}${def('首个周期结束',time(result.end,'long'))}${def('订单结束',time(result.ends,'long'))}
-    ${def('每期额度',usd(result.terms.quota,true))}${def('最后到期后',expiry[result.fallback])}</dl></div>`);
+    ${def('每期额度',usd(result.terms.quota,true))}${capsText(result.terms.windows,true)?def('消费上限',capsText(result.terms.windows,true)):''}${def('最后到期后',expiry[result.fallback])}</dl></div>`);
   show($('footer',f),h`${button('close','取消')}${submit('确认发放','check')}`);
   $('#order-preview',f).scrollIntoView({block:'center'});
 }

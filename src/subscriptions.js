@@ -1,6 +1,7 @@
 import {check,choice,flag,integer,now,str,json,parse,id,day,periodStart,dateKey,dateStart,Fault} from './lib.js';
 import {budget,usd} from './money.js';
 import {wallet,reserveFunds} from './teams.js';
+import {calendar,parseWindows,termWindows,externalWindow} from './windows.js';
 
 export const subscriptionSchema=`
 CREATE TABLE IF NOT EXISTS plans (
@@ -63,13 +64,14 @@ export function savePlan(db,actor,data,pid) {
   const name=str(data.name,'套餐名称');
   const unit=choice(data.unit??'months',['months','days'],'期限单位');
   const length=integer(data.length??1,'期限长度',1,unit==='months'?120:3650);
-  const cycle=choice(data.cycle??'term',['term','day','month','hours'],'额度重置方式');
+  const cycle=choice(data.cycle??'term',['term','day','week','month','hours'],'额度重置方式');
   const hours=cycle==='hours'?integer(data.hours,'重置小时数',1,8760):0;
   const quota=budget(data.quota);
   check(quota>0,'周期额度需大于零');
   const overage=choice(data.overage??'stop',['stop','wallet'],'额度不足时');
   const enabled=+flag(data.enabled);
-  const terms={unit,length,cycle,hours,quota,overage};
+  const windows=data.windows===undefined?(old?parse(old.terms).windows||{}:{}):parseWindows(data.windows);
+  const terms={unit,length,cycle,hours,quota,overage,windows};
   const key=old?.id||id('plan');
   return db.tx(()=>{
     if(old)db.run('UPDATE plans SET name=?,terms=?,enabled=?,version=version+1 WHERE id=?',name,json(terms),enabled,key);
@@ -110,8 +112,7 @@ export function cycleWindow(sub,ts,zone) {
     start=starts+Math.floor((ts-starts)/duration)*duration;
     end=Math.min(start+duration,ends);
   } else if (terms.cycle!=='term') {
-    const d=periodStart(ts,zone,terms.cycle);
-    const next=terms.cycle==='day'?dateStart(dateKey(d+36*hour,zone),zone):periodStart(d+35*day,zone,'month');
+    const {since:d,until:next}=calendar(ts,zone,terms.cycle);
     start=Math.max(starts,d);
     end=Math.min(ends,next);
   }
@@ -129,6 +130,7 @@ export function subscription(db,project,ts=now()) {
   const range=cycleWindow({...sub,terms},ts,db.zone);
   const usage=db.get('SELECT charged,held FROM cycles WHERE subscription=? AND start=?',sub.id,range.start) || {charged:0,held:0};
   return {...policy,id:sub.id,name,active:true,starts:sub.starts,ends:sub.ends,terms,...range,...usage,
+    windows:termWindows(db,sub,terms,ts),
     available:terms.quota-usage.charged-usage.held};
 }
 
@@ -199,8 +201,7 @@ export function funding(db,key,ts=now()) {
   const balance=useWallet?wallet(db,key.project)?.available??0:0;
   return {s,wallet:useWallet,available:s?.active?s.available+balance:prepaid?balance:null};
 }
-export function reserveCoverage(db,key,requestId,amount,ts) {
-  const f=funding(db,key,ts);
+export function reserveCoverage(db,key,requestId,amount,ts,f=funding(db,key,ts)) {
   check(!f.paused,'项目套餐已到期，服务暂停','subscription_expired',403);
   if (f.available!==null && amount>f.available) throw new Fault(402,
     f.s?.active?'subscription_limit':'insufficient_balance',f.s?.active?'本期套餐与可用补差额度不足':'项目余额不足以预留本次请求上限',{available:f.available,required:amount});
@@ -227,5 +228,5 @@ export function publicCoverage(db,key) {
   const s=subscription(db,key.project);
   if(!s?.active) return s?.paused ? {active:false,paused:true} : null;
   return {active:true,expires:s.ends,cycle_start:s.start,cycle_end:s.end,quota:usd(s.terms.quota),available:usd(s.available),
-    charged:usd(s.charged),held:usd(s.held),wallet_overage:!!key.rules?.prepaid&&s.terms.overage==='wallet'};
+    windows:s.windows.map(externalWindow),charged:usd(s.charged),held:usd(s.held),wallet_overage:!!key.rules?.prepaid&&s.terms.overage==='wallet'};
 }

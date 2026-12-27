@@ -357,3 +357,16 @@ dialog.status-dialog{width:min(990px,calc(100% - 22px))}
 .svc-service-list input:not([type=checkbox]){min-width:0;width:100%;padding:8px 10px;border-radius:8px}
 .svc-preview{background:var(--page);border:1px solid var(--line);border-radius:16px}
 @media(max-width:550px){.svc-service-list>div{grid-template-columns:minmax(0,1fr);gap:5px}.svc-service-list{max-height:42dvh}.status-dialog .form-body{padding-inline:9px}}
+/* Spending windows */
+#key-policy{grid-column:1/-1}
+#key-policy:empty{display:none}
+.window-policy{padding:12px;background:var(--soft);border-radius:10px;font-size:13px;line-height:1.7}
+.window-bars{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,202px),1fr));gap:10px;margin-top:12px}
+.window-bars>div{display:grid;gap:6px;background:var(--soft);border-radius:10px;padding:13px;font-variant-numeric:tabular-nums;white-space:normal;min-width:0}
+.window-bars .split{font-size:12px;gap:6px;flex-wrap:wrap}
+.window-bars progress{width:100%;height:6px;margin:2px 0}
+.window-bars small{color:var(--muted);font-size:11px}
+.window-others{font-size:12px;color:var(--ink);margin-top:4px}
+.window-others .window-bars{grid-template-columns:1fr}
+.window-others summary{color:var(--muted);cursor:pointer}
+.window-config p{margin:10px 0;line-height:1.65}

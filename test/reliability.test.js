@@ -129,7 +129,7 @@ test('schema migration reconstructs historical balances in the installation cale
   const dir=temp(t);
   const db=new Store({dir});
   const data=db.db;
-  data.exec("DROP TRIGGER service_insert; DROP TRIGGER service_add; DROP TRIGGER service_revert; DROP TABLE service_daily; DROP TRIGGER daily_insert; DROP TRIGGER daily_update; DROP TRIGGER request_identity; DROP TABLE usage_daily; ALTER TABLE requests DROP COLUMN accountDay; PRAGMA user_version=3;");
+  data.exec("DROP TRIGGER subscription_day_insert; DROP TRIGGER subscription_day_update; DROP TABLE subscription_daily; DROP TRIGGER service_insert; DROP TRIGGER service_add; DROP TRIGGER service_revert; DROP TABLE service_daily; DROP TRIGGER daily_insert; DROP TRIGGER daily_update; DROP TRIGGER request_identity; DROP TABLE usage_daily; ALTER TABLE requests DROP COLUMN accountDay; PRAGMA user_version=3;");
   data.exec("INSERT INTO keys(id,name,project,hash,prefix,models,period,modelCaps,rpm,parallel,enabled,version,created) VALUES('k','key','default','test','test','[]','day','{}',1,1,1,1,0);"+
     "INSERT INTO models(name,kind,policy,attempts,maxOutput,lanes,enabled,version,created) VALUES('m','chat','weighted',1,10,'[]',0,1,0);"+
     "INSERT INTO prices(model,rate,at,actor,reason) VALUES('m','{}',0,'test','test');"+
