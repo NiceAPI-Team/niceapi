@@ -36,7 +36,7 @@ const hints=[
 const rates=object({mode:options('free','tokens','request','variants','variant'),input:dollars,read:dollars,write:dollars,write1h:dollars,
   output:dollars,each:dollars,unit:string,tier:object(),values:{type:'object',additionalProperties:dollars}},['mode']);
 const bill=object({currency:options('USD'),price_version:positive,reserved:dollars,held:dollars,charged:dollars,
-  rate:rates,long_context:nullable(flag),before_credits:dollars,uncovered:dollars,
+  legacy_total_only:flag,rate:rates,long_context:nullable(flag),before_credits:dollars,uncovered:dollars,
   lines:array(object({kind:string,spec:string,quantity:integer,unit:dollars,amount:dollars},['kind','quantity','unit','amount'])),
   credits:array(object({at_ms:integer,amount:dollars},['at_ms','amount'])),
   funding:object({plan:dollars,wallet:dollars,standard:dollars,plan_held:dollars,wallet_held:dollars,standard_held:dollars})
@@ -76,6 +76,9 @@ const schemas={
     rotated:flag,subscription:nullable(object()),models:object()},['currency','spent','held','remaining']),
   Request:request,
   RequestPage:object({object:options('list'),data:array(ref('Request')),has_more:flag,next_before:nullable(string)},['object','data','has_more','next_before']),
+  RefundPage:object({object:options('list'),total_count:integer,total_amount:dollars,currency:options('USD'),has_more:flag,next_before:nullable(string),
+    data:array(object({object:options('refund'),id:string,request_id:string,at_ms:integer,started_ms:integer,model,endpoint:string,amount:dollars,currency:options('USD')},
+      ['object','id','request_id','at_ms','started_ms','model','endpoint','amount','currency']))},['object','data','has_more','next_before','total_count','total_amount','currency']),
   Chat:typedModel({...generation,messages,max_completion_tokens:positive,stream_options:object({include_usage:flag}),response_format:object(),n:{const:1}},['messages']),
   Messages:typedModel({...generation,messages,system:oneOf(string,array(object()))},['messages']),
   Responses:typedModel({input:oneOf(string,array(object())),prompt:object(),previous_response_id:string,store:flag,stream:flag,tools:array(object()),max_output_tokens:positive}),
@@ -147,6 +150,9 @@ export function openapi(){
   get('/v1beta/models/{alias}','getGeminiModel','发现','Gemini 单个模型详情',{params:[alias]});
   post('/v1/estimate','estimate','用量','预检预算、费用上限与线路',{body:ref('Estimate'),result:ref('EstimateResult'),params:hints,description:'不会访问上游，也不占用预算。'});
   get('/v1/usage','usage','用量','当前密钥的支出、预留和预算',{result:ref('Usage')});
+  get('/v1/refunds','listRefunds','用量','按退款到账时间查询当前密钥的退款流水及合计',{result:ref('RefundPage'),params:[
+    query('limit',{...positive,maximum:100,default:20},'每页条数'),query('before',string,'上一页的 next_before'),query('model',model,'限定模型'),
+    query('request_id',string,'指定原请求'),query('from_ms',integer,'最早退款时间，含此毫秒'),query('to_ms',integer,'最晚退款时间，不含此毫秒')]});
   get('/v1/requests','listRequests','用量','当前密钥的请求记录',{result:ref('RequestPage'),params:[
     query('limit',{...positive,maximum:100,default:20},'每页条数'),query('before',string,'上一页的 next_before'),query('model',model,'限定模型'),query('status',status,'按账务状态筛选')]});
   get('/v1/requests/by-idempotency-key','receiptByTag','用量','按幂等标识找回收据',{result:ref('Request'),params:[{...idem,required:true,description:'原推理调用使用的标识'}]});

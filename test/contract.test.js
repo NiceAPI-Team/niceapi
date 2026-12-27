@@ -4,6 +4,7 @@ import {createRequire} from 'node:module';
 import {lab,chat} from './helper.js';
 import {modelKinds} from '../src/protocol.js';
 import {setRules} from '../src/teams.js';
+import {refund} from '../src/ledger.js';
 
 const require=createRequire(import.meta.url);
 async function checker(doc){
@@ -69,12 +70,16 @@ test('下载的 OpenAPI 入口逐项发起实际 HTTP 请求，检查操作可�
   const contents=[{role:'user',parts:[{text:'hi'}]}];
   const idem={'Idempotency-Key':'request-1'};
   const input={model:'responses',input:'hi'};
-  for(const op of ['listModels','getModel','listGeminiModels','getGeminiModel','usage'])await run(op);
+  for(const op of ['listModels','getModel','listGeminiModels','getGeminiModel','usage','listRefunds'])await run(op);
   await run('estimate',{request:chat});
   await run('chat',chat,idem);
   await run('chat',chat,idem,{},409);
   await run('chat',{...chat,stream:true});
   const list=await run('listRequests');
+  const original=s.read(list.data[0].id);
+  refund(s.db,'owner',original.id,{amount:'0.000000001',expected:original.charged,note:'contract'});
+  const refunds=await run('listRefunds');
+  assert.equal(refunds.data[0].request_id,original.id);
   await run('getReceipt',null,{},list.data[0]);
   await run('receiptByTag',null,idem);
   await run('messages',chat);

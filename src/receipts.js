@@ -24,7 +24,7 @@ function receipt(db,row){
   const bill=row.receipt?parse(row.receipt):null,source=fundingReceipt(db,row);
   r.usage=row.usage?parse(row.usage):null;
   r.billing={
-    ...r.billing,rate:parse(row.rate),long_context:bill?.tier??null,
+    ...r.billing,legacy_total_only:!!bill?.legacy,rate:parse(row.rate),long_context:bill?.tier??null,
     lines:(bill?.lines??[]).map(({kind,spec,quantity,unit,amount})=>({kind,spec,quantity,unit,amount:usd(amount)})),
     before_credits:usd(bill?.amount??0),uncovered:usd(bill?.uncovered??0),
     credits:(bill?.credits??[]).map(({at,amount})=>({at_ms:at,amount:usd(amount)})),

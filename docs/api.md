@@ -47,6 +47,7 @@ if (preview.route_available && preview.budget_ok) {
 | `GET /v1/requests` | 本机 | 当前逻辑密钥的请求记录，按时间倒序，支持按模型和状态筛选 |
 | `GET /v1/requests/{id}` | 本机 | 原请求的状态、计费明细、资金来源与退款 |
 | `GET /v1/requests/by-idempotency-key` | 本机 | 在请求头提供原始 `Idempotency-Key`，查询同一操作 |
+| `GET /v1/refunds` | 本机 | 当前密钥的逐笔退款、按到账时间过滤的总额和条数 |
 | `POST /v1/estimate` | 本机 | 传入 `{ "endpoint": "chat", "request": { ... } }`。可用线路与预算仅为当前快照，无扣费或占用，也不会验证供应商账号 |
 | `POST /v1/chat/completions` | OpenAI 兼容、Anthropic、Gemini | 文本、流式 SSE、部分图像输入、函数工具调用。一次只生成一个回答 |
 | `POST /v1/messages` | Anthropic | 原生消息和 SSE，接受 `x-api-key` |
@@ -156,6 +157,19 @@ curl -sS "$NICEAPI_ORIGIN/v1/requests/$REQUEST_ID" -H "Authorization: Bearer $NI
 `status` 是账务状态。`pending` 仍在处理，`review` 表示等待核对，`confirmed` 与 `released` 分别为人工确认与释放。`outcome` 保留原执行结果，成功生成的回答也可能因为上游缺少用量而等待核对。金额以美元十进制字符串返回。`billing.lines` 是按原价表计算的项目，`uncovered` 是超出预留上限且由网关承担的部分。`before_credits` 减去 `credits` 等于 `charged`，`held` 是当前尚未结算的预留。`funding` 区分套餐、预付和常规预算。时间字段 `*_ms` 使用毫秒。
 
 列表接受 `model`、`status`、`limit`（默认 20，最大 100）和 `before`。将 `next_before` 作为下一页的 `before`，保持过滤条件一致。明细只允许同一逻辑密钥在同一项目内读取，轮换后保留历史，其他密钥和不存在的编号均返回 404。只有已创建预留记录的请求可以查到。查不到时请检查受理时间、凭据和幂等标识，不能据此断定上游已经终止。查询不返回内部备注、原始提示、实际回答或采购成本。
+
+旧版只记录实付总额时，明细中的 `billing.legacy_total_only` 为真，`lines` 为空。原价表和 Token 不会用来推测历史分项。
+
+### 按退款时间对账
+
+```sh
+curl -sS "$NICEAPI_ORIGIN/v1/refunds?limit=25&from_ms=1704067200000&to_ms=1735689600000" \
+  -H "Authorization: Bearer $NICEAPI_KEY"
+```
+
+时间条件使用 Unix 毫秒，包含开始时刻，不含结束时刻。只对本密钥在本项目下的退款按 `at_ms` 降序排列。可选 `model`、`request_id`、`limit`（默认 20，最大 100）与 `before`。同毫秒记录使用退款编号稳定排序。`total_count` 和 `total_amount` 对应所有匹配结果，翻页时金额无需相加。将 `next_before` 作为下一页的 `before` 并保持原过滤条件。跨页期间新退款仍会影响合计。
+
+`data[]` 包含退款编号 `id`、`request_id`、`at_ms`、原请求时间 `started_ms`、`model`、`endpoint`、`amount` 和 `currency`。金额是十进制美元字符串。预留释放没有扣过款，不列入退款。参考[跨日核对与导出](insights.md)。
 
 ### 常见错误
 

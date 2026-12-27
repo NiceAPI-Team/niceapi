@@ -57,6 +57,10 @@
 
 New API 的[官方概览](https://docs.newapi.pro/en/docs/guide/feature-guide/user/overview)和[访客路由](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/router/api-router.go#L28-L37)分别说明公告、Uptime Kuma 和站点状态。对照[流式请求的统计争议 #7637](https://github.com/QuantumNous/new-api/issues/7637)与[历史公告格式问题 #5900](https://github.com/QuantumNous/new-api/issues/5900)，NiceAPI 采用整次请求的最终结果、独立公开名称、纯文本进展和可选维护窗口。公开前展示访客预览。页面只能观察自身能够收到的请求，整站不可达仍需要站外探测。
 
+## 用量分析和退款
+
+[多维筛选 #5432](https://github.com/QuantumNous/new-api/issues/5432)、[退款核对 #3286](https://github.com/QuantumNous/new-api/issues/3286)、[缓存读取 #4963](https://github.com/QuantumNous/new-api/issues/4963) 和[写入量 #5069](https://github.com/QuantumNous/new-api/issues/5069)提出了不同的分析需求。[请求计数讨论 #5253](https://github.com/QuantumNous/new-api/issues/5253)也提示了“执行成功”和“费用已结算”的区别。NiceAPI 分开记录这两种状态，比较费用时用实付，估计响应表现时只看成功样本，单列原请求退款和到账流水。[实现口径](insights.md)给出了跨日对账示例。
+
 ## 补充参照
 
 - [OpenRouter 路由文档](https://openrouter.ai/docs/guides/routing/provider-selection)和 [LiteLLM 策略](https://docs.litellm.ai/docs/router/learn/strategies)帮助区分成本、延迟与回退策略。NiceAPI 只在管理员显式关联的候选中选择。

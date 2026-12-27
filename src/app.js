@@ -26,6 +26,8 @@ import {isStatusPath,serveStatus} from './status.js';
 import { BatchQueue, batchRoute, isBatchPath } from './batches.js';
 import { permitted } from './teams.js';
 import { receipts } from './receipts.js';
+import {ReportRunner} from './report-runner.js';
+import {listRefunds} from './refunds.js';
 import { openapi } from './openapi.js';
 import { funding, publicCoverage } from './subscriptions.js';
 import { same } from './lib.js';
@@ -205,6 +207,7 @@ async function serve(ctx,req,res) {
     }
     if (req.method==='GET') {
       if (path==='/v1/usage') return sendJSON(res,200,getUsage(ctx.db,key));
+      if (path==='/v1/refunds') return sendJSON(res,200,listRefunds(ctx.db,key,url.searchParams));
       if(path==='/v1/requests'||path.startsWith('/v1/requests/'))return sendJSON(res,200,receipts(ctx.db,key,path,url.searchParams,req.headers));
       if (path==='/v1/models' || path==='/v1beta/models' || path.startsWith('/v1/models/') || path.startsWith('/v1beta/models/')) {
         const available=visibleModels(ctx.db,key);
@@ -262,6 +265,7 @@ export function createApp(opts={}) {
   ctx.alerts=new AlertCenter(ctx,inspect,dest);
   ctx.calendar=new PriceCalendar(db);
   ctx.batches=new BatchQueue(ctx,opts);
+  ctx.reports=new ReportRunner(db);
   ctx.router.observed.restore(db);
   const pending=new Set();
   const server = http.createServer({requestTimeout:60000,headersTimeout:15000,maxHeaderSize:16*1024},(req,res)=>{
@@ -296,6 +300,7 @@ export function createApp(opts={}) {
       await Promise.all([ctx.batches.close(),ctx.jobs.close(),ctx.checks.close(),ctx.alerts.close()]);
       if (server.listening) await new Promise(resolve=>server.close(resolve));
       await Promise.allSettled(pending);
+      await ctx.reports.close();
       ctx.client.close();
       if (!opts.db) db.close();
     }

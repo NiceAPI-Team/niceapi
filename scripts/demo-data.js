@@ -1,6 +1,7 @@
 import { saveChannel, batch, models } from '../src/catalog.js';
 import { saveKey, saveProject } from '../src/access.js';
-import { invoice, totalIn, counts } from '../src/money.js';
+import { invoice, totalIn, counts, usd } from '../src/money.js';
+import {refund} from '../src/ledger.js';
 import { json, now, day, id, rand, check, periodStart } from '../src/lib.js';
 import {statusChange} from '../src/status.js';
 
@@ -60,7 +61,7 @@ export function seed(ctx,origin) {
       const live=channels.get(path.channel);
       const miss=i===7 || i===45,fail=!miss && (i===12||i>30 && random()<.012);
       const sse=m.kind==='chat' && (showcase||random()<.85);
-      const total=counts({input:100+int(1650),output:m.kind==='embedding'?0:20+int(640),read:random()>.35?int(640):0});
+      const total=counts({input:100+int(1650),output:m.kind==='embedding'?0:20+int(640),write:i%7===0?54:0,write1h:i%11===0?92:0,read:random()>.35?int(640):0});
       const bill=invoice(m.rate,total);
       const reserved=bill.amount+int(2500000);
       const ttft=showcase?[125,470,260][i%3]+int(70):120+int(450)+(live.id===w?210:0);
@@ -81,6 +82,10 @@ export function seed(ctx,origin) {
     db.run('UPDATE models SET created=?',t-30*day);
     db.run('UPDATE keys SET created=?',t-30*day);
   });
+  // Real credits against synthetic rows, using the same transaction as operators.
+  const examples=db.all("SELECT id,charged FROM requests WHERE status='ok' AND charged>100000 ORDER BY started DESC LIMIT 7 OFFSET 40");
+  for(const [i,row] of examples.entries())refund(db,actor.name,row.id,
+    {expected:row.charged,note:'本机退款示例',amount:usd(Math.floor(row.charged/(i%3+1)))});
   ctx.router.observed.restore(db);
   for(const [id] of channels) ctx.router.finish(id,'ok',230+int(260));
   const apply=change=>{

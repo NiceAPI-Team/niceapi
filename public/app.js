@@ -14,7 +14,8 @@ const nav=[
   ]]
 ];
 const pages=()=>nav.flatMap(([group,items])=>items.map(([route,name,symbol,root])=>({route,name,symbol,root,group}))).filter(p=>!p.root||isAdmin());
-const page=route=>pages().find(p=>p.route===route);
+const secondary={insights:{name:'用量分析',parent:'home'},refunds:{name:'退款流水',parent:'logs'}};
+const page=route=>Object.hasOwn(secondary,route)?{route,group:'工作区',...secondary[route]}:pages().find(p=>p.route===route);
 const merge=name=>Object.assign({},...modules.map(m=>m[name]));
 const views={home,...merge('views')};
 let controller;
@@ -53,7 +54,7 @@ function navList(p) {
   return nav.map(([group])=>{
     const rows=pages().filter(v=>v.group===group);
     if (!rows.length) return '';
-    return h`<div class="nav-label">${group}</div><div class="nav-list">${rows.map(v=>h`<a href="#${v.route}" class="nav-link ${p.route===v.route?'on':''}" ${p.route===v.route?h`aria-current="page"`:''}>${icon(v.symbol,18)}${v.name}</a>`)}</div>`;
+    return h`<div class="nav-label">${group}</div><div class="nav-list">${rows.map(v=>h`<a href="#${v.route}" class="nav-link ${(p.parent||p.route)===v.route?'on':''}" ${(p.parent||p.route)===v.route?h`aria-current="page"`:''}>${icon(v.symbol,18)}${v.name}</a>`)}</div>`;
   });
 }
 function topBar(p) {
@@ -89,6 +90,8 @@ function changePassword() {
 }
 function command() {
   const items=pages().map(p=>({title:p.name,category:p.group,action:'go',value:p.route,ico:p.symbol}));
+  items.push({title:'用量分析 · 费用与延迟',category:'工作区',action:'go',value:'insights',ico:'chart'},
+    {title:'退款流水',category:'工作区',action:'go',value:'refunds',ico:'audit'});
   if (canEdit()) items.unshift({title:'创建访问密钥',category:'快速操作',action:'new-key',ico:'key'});
   if (isAdmin()) items.push({title:'添加上游渠道',category:'快速操作',action:'new-channel',ico:'network'},{title:'创建模型',category:'快速操作',action:'new-model',ico:'stack'});
   if(isAdmin())items.push({title:'定价台 · 批量调价',category:'快速操作',action:'bulk-price',ico:'tag'},{title:'定价发布记录',category:'快速操作',action:'price-history',ico:'calendar'});

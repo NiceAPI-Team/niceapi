@@ -1,10 +1,10 @@
 import { $, h, store, show, role, isAdmin, icon, pill, badge, button, square, heading, section, empty, table, select, optionMap, ranges, status, num, pct, short, usd, decimal, time, ms, api, params, field, amount, numeric, input, note, dataOf, close, dialog, form, foot, confirmAction, rateNames, def, searchBox, submit, reason, policy } from './ui.js';
 
 import {taskPill} from './tasks.js';
-const endpointLabels={chat:'Chat',messages:'Messages',generate:'Gemini',responses:'Responses',embedding:'向量',speech:'语音',image:'图像',rerank:'重排',
+export const endpointLabels={chat:'Chat',messages:'Messages',generate:'Gemini',responses:'Responses',embedding:'向量',speech:'语音',image:'图像',rerank:'重排',
   completion:'文本补全',moderation:'内容审核',video:'视频任务',imageEdit:'图像编辑',transcription:'语音转写',translation:'语音翻译',countResponses:'Responses 计数',countMessages:'Messages 计数',countGenerate:'Gemini 计数'};
-const logStates=Object.fromEntries(['ok','failed','partial','pending','review','cancelled','confirmed','released'].map(k=>[k,status[k]]));
-const title={missing_usage:'上游缺少完整用量',upstream_timeout:'上游超时',upstream_429:'上游限流',upstream_503:'服务不可用',client_cancelled:'客户端主动取消',stream_error:'流式会话中断',truncated_stream:'流式响应未完整结束',restart_unknown:'进程重启后结果未知',upstream_io:'上游连接中断',error_envelope:'上游返回错误对象',bad_response:'上游响应不匹配',connection_failed:'无法连接上游'};
+export const logStates=Object.fromEntries(['ok','failed','partial','pending','review','cancelled','confirmed','released'].map(k=>[k,status[k]]));
+export const title={missing_usage:'上游缺少完整用量',upstream_timeout:'上游超时',upstream_429:'上游限流',upstream_503:'服务不可用',client_cancelled:'客户端主动取消',stream_error:'流式会话中断',truncated_stream:'流式响应未完整结束',restart_unknown:'进程重启后结果未知',upstream_io:'上游连接中断',error_envelope:'上游返回错误对象',bad_response:'上游响应不匹配',connection_failed:'无法连接上游'};
 export function unitPrice(rate,k) {
   const unit=rate?.[k];
   return unit==null?'—':'$'+unit;
@@ -29,13 +29,13 @@ function logRow(r) {
     ${isAdmin()?h`<td>${r.channelName||'—'}<span class="sub">${r.upstream}</span></td>`:''}
     <td>${num(r.input)} / ${num(r.output)}<span class="sub">命中 ${num(r.cached)}</span></td>
     <td>${ms(r.ttft)}<span class="sub">总计 ${ms(r.elapsed)}</span></td>
-    <td><b>${usd(r.charged,true)}</b><span class="sub">${r.hold?'预留 '+usd(r.hold,true):'价表 #'+r.price}</span></td>
+    <td><b>${usd(r.charged,true)}</b><span class="sub">${r.refunded?'已退 '+usd(r.refunded,true):r.hold?'预留 '+usd(r.hold,true):'价表 #'+r.price}</span></td>
     <td>${square('receipt','right','查看用量明细',r.id)}</td></tr>`;
 }
 function compactRow(r) {
   return h`<button type="button" class="mobile-record" data-action="receipt" data-value="${r.id}">
     <span><b>${r.model}</b> ${badge(r.status)}<strong>${usd(r.charged,true)}</strong></span>
-    <small>${time(r.started)} · ${r.keyName} · ${short(r.input+r.output)} tokens</small></button>`;
+    <small>${time(r.started)} · ${r.keyName} · ${short(r.input+r.output)} tokens${r.refunded?' · 已退 '+usd(r.refunded,true):''}</small></button>`;
 }
 async function logs(signal) {
   const d=store.data,f=store.log;
@@ -51,6 +51,10 @@ async function logs(signal) {
   const filters=h`<form class="toolbar filter-panel" data-form="filter">
     ${searchBox('q','模型、密钥名、请求编号或错误码',f.q)}${interval}
     ${select('status',stateOptions,f.status,'请求状态')}
+    ${select('charge',chargeOptions,f.charge,'账单条件')}
+    ${select('stream',streamOptions,f.stream,'输出模式')}
+    ${f.error?h`<label class="actions">错误码 ${input('error',f.error,'错误码')}</label>`:''}
+    ${f.missingChannel?h`<label><input type="checkbox" name="missingChannel" value="1" checked>无渠道</label>`:''}
     ${select('model',{'':'所有模型',...optionMap(d.models,'name')},f.model,'模型筛选')}
     ${d.projects.length>1?select('project',{'':'全部项目',...projects},f.project,'筛选项目'):''}
     ${select('key',{'':'所有密钥',...unique},f.key,'筛选密钥')}
@@ -59,8 +63,13 @@ async function logs(signal) {
     ${submit('查询','search')}${button('clear-log','重置','','ghost')}
   </form>`;
   const exportAction=button('export','导出 CSV','download','',query,!list.count||list.count>10000);
-  return h`${heading('请求记录','每一笔用量、计费依据和响应结果都可以单独核对。',exportAction)}
-    ${filters}<div class="panel">
+  const total=list.totals;
+  return h`${heading('请求记录','按实际响应与结算状态逐笔核对。',h`${button('analyze-log','用量分析','chart')}${button('open-refunds','退款流水','audit')}${exportAction}`)}
+    ${filters}<div class="ledger-totals" aria-label="筛选汇总">
+      <span>原计费 <b>${usd(total.charged+total.refunded,true)}</b></span>
+      <button type="button" data-action="open-refunds" data-value="original">累计退款 <b>${usd(total.refunded,true)}</b> ${icon('right',13)}</button>
+      <span>实付 <b>${usd(total.charged,true)}</b></span><span>预留 <b>${usd(total.held,true)}</b></span>
+    </div><div class="panel">
     ${list.rows.length?h`${table(['请求','状态','密钥与项目',...(isAdmin()?['上游渠道']:[]),'输入 / 输出','首字时间','实付费用',''],list.rows.map(logRow),'logs-table')}
       <div class="mobile-records">${list.rows.map(compactRow)}</div>`:empty('receipt','没有符合条件的记录','调整筛选条件，或者发起一次新的调用。',button('clear-log','清除筛选'))}
     <div class="pager"><small>共 ${num(list.count)} 笔${list.count>10000?' · 请缩小范围至一万条以内再导出':''}</small>
@@ -85,6 +94,7 @@ async function receipt(id) {
   const bill=h`<div class="split"><div class="price-result"><small>计费总额 · USD</small><strong>${usd(r.charged,true)}</strong></div>
     <div>${badge(r.status)} ${r.outcome && r.status!==r.outcome?pill('请求'+(status[r.outcome]||r.outcome)):''}</div></div>
     ${r.error?note((title[r.error]||r.error)+' · '+r.error,r.status==='review'?'warn':'neutral','info'):''}
+    ${r.receipt?.legacy?note('历史请求只有实付总额，旧数据未记录逐项费用。','warn'):''}
     ${r.task?block('异步任务',h`<dl>${def('任务状态',taskPill(r.task.phase))}${def('任务编号',r.task.id)}
       ${def('下单规格',r.task.spec.resolution+' · '+r.task.spec.duration+' 秒 · '+(r.task.spec.generate_audio?'有声':'无声'))}${def('状态更新',time(r.task.updated,'long'))}</dl>
       ${note('原密钥持有者可在体验台的接口调试中查看结果。此处仅展示状态和费用。')}`):''}
@@ -130,17 +140,20 @@ async function settle(kind,data) {
   await api('logs/'+r.id+'/'+kind,data);
   return store.saved('已更新账单',()=>receipt(r.id));
 }
+export const chargeOptions={'':'所有账单',charged:'有实付',refunded:'有退款',held:'有预留',uncovered:'超出预留',error:'有错误码'};
+export const streamOptions={'':'全部输出',1:'仅流式',0:'仅非流式'};
+export async function exportSheet(query,credits=false){
+  const res=await fetch('/api/'+(credits?'refunds':'export')+'.csv?'+query);
+  if (!res.ok) throw new Error((await res.json()).error?.message||'导出失败');
+  const a=document.createElement('a');a.href=URL.createObjectURL(await res.blob());a.download='NiceAPI-'+(credits?'refunds-':'')+store.data.date+'.csv';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
 export const views={logs};
 export const actions={
   receipt,review,refund,
   'log-page':v=>{store.log.page=+v;scrollTo(0,0);return store.render(false);},
   'clear-log':()=>{store.log={range:'all',page:1};return store.render(false);},
-  export:async query=>{
-    const res=await fetch('/api/export.csv?'+query);
-    if (!res.ok) throw new Error((await res.json()).error?.message||'导出失败');
-    const a=document.createElement('a');a.href=URL.createObjectURL(await res.blob());a.download='NiceAPI-'+store.data.date+'.csv';a.click();
-    setTimeout(()=>URL.revokeObjectURL(a.href),5000);
-  }
+  export:query=>exportSheet(query)
 };
 export const forms={
   filter:(f,d)=>{store.log={...d,page:1};return store.render(false);},

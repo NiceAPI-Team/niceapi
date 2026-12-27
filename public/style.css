@@ -1,4 +1,5 @@
 @import url('/views.css');
+@import url('/insights.css');
 :root{
   color-scheme:light;
   --page:#f7f8fc;--surface:#fff;--raise:#fff;--soft:#f5f6fa;--ink:#171d34;--text:#343d55;

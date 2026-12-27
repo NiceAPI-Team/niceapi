@@ -16,5 +16,6 @@ import * as incidents from './incidents.js';
 import * as pricing from './pricing.js';
 import * as batch from './batch.js';
 import * as statusAdmin from './status-admin.js';
+import * as insights from './insights.js';
 
-export const modules=[logs,access,channels,editor,models,operations,play,wallet,security,subscriptions,migration,pools,simulator,reference,incidents,pricing,batch,statusAdmin];
+export const modules=[logs,access,channels,editor,models,operations,play,wallet,security,subscriptions,migration,pools,simulator,reference,incidents,pricing,batch,statusAdmin,insights];

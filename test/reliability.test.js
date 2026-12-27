@@ -132,6 +132,9 @@ test('schema migration reconstructs historical balances in the installation cale
   const migrated=new Store({dir});
   try {
     assert.equal(verify(migrated.db).charged,87);
+    const receipt=JSON.parse(migrated.get("SELECT receipt FROM requests WHERE id='r'").receipt);
+    assert.equal(receipt.amount,87);assert.equal(receipt.legacy,true);
+    assert.deepEqual(receipt.lines,[]);
     assert.equal(migrated.get('SELECT accountDay FROM usage_daily').accountDay,Date.parse('2024-12-31T16:00:00Z'));
   } finally {migrated.close();}
 });

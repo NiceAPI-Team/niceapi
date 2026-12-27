@@ -19,7 +19,7 @@ function numbers(d,k) {
   const byIdx=new Map(d.points.map(row=>[row.idx,row]));
   return Array.from({length:24},(_,i)=>value(byIdx.get(i),k));
 }
-function line(points) {
+export function line(points) {
   // Monotone y at the knots. Horizontal tangents never invent an overshoot.
   return points.map(([x,y],i)=>{
     const prev=points[i-1];
@@ -54,7 +54,7 @@ function tick(t) {
   const shortRange=['today','24h'].includes(store.range);
   return shortRange ? date.toLocaleTimeString('zh-CN',{timeZone:store.me.zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):time(t,'day').replace('/','.');
 }
-function niceStep(max) {
+export function niceStep(max) {
   if(!max) return .25;
   const unit=10**Math.floor(Math.log10(max/4));
   return [1,1.5,2,2.5,3,4,5,6,8,10].find(k=>unit*k>=max/4)*unit||unit*10;
@@ -151,6 +151,7 @@ export async function home(signal) {
   const s=d.summary;
   const actions=h`${store.data.projects.length>1?select('home-project',{'':'全部项目',...optionMap(store.data.projects)},store.project,'筛选项目'):''}
     ${tabs('range',filterOptions(ranges,['today','7d','30d','month']),store.range)}
+    ${button('open-insights','用量分析','chart')}
     ${canEdit()?button('new-key','创建密钥','plus','primary'):''}`;
   const title=heading('用量概览','',actions);
   if(isAdmin() && (!store.data.channels.length || !store.data.models.length || !store.data.keys.some(k=>!k.revoked) || !store.data.hasRequests)) {

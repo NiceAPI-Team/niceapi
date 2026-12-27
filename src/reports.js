@@ -19,30 +19,45 @@ export function windowFor(q, zone, ts = now()) {
   const date = new Date(Date.parse(dateKey(ts,zone)+'T00:00:00Z') - (days-1)*day).toISOString().slice(0,10);
   return [dateStart(date,zone),ts + 1];
 }
-function filters(db, q, user) {
-  const [from,to] = windowFor(q,db.zone);
+export function filters(db,q,user,{window=windowFor(q,db.zone),posted=false,joinRefunds=posted}={}) {
+  const [from,to] = window;
   const args = [from,to];
-  const filter = ['r.started>=? AND r.started<?'];
+  const filter = [posted?'f.at>=? AND f.at<?':'r.started>=? AND r.started<?'];
   if (user.role !== 'admin') {
     filter.push('r.project=?');
     args.push(user.project);
   }
-  for (const k of ['key','project','model','channel','status','id','endpoint']) {
+  for (const k of ['key','project','model','channel','status','id','endpoint','error','outcome']) {
     if (!q.get(k)) continue;
     if (k === 'channel') check(user.role === 'admin','无渠道权限','forbidden',403);
     filter.push('r.' + k + '=?');
     args.push(str(q.get(k), k, 160));
+  }
+  if (q.get('stream')) {
+    filter.push('r.stream=?');
+    args.push(Number(choice(q.get('stream'),['0','1'],'流式响应')));
+  }
+  if(q.get('charge')){
+    const conditions={refunded:"r.receipt->>'amount'>r.charged",held:'r.hold>0',charged:'r.charged>0',
+      uncovered:"r.receipt->>'uncovered'>0",error:'r.error IS NOT NULL'};
+    filter.push(conditions[choice(q.get('charge'),Object.keys(conditions),'账单条件')]);
+  }
+  if(q.get('missingChannel')){
+    check(user.role==='admin','无渠道权限','forbidden',403);
+    filter.push('r.channel IS NULL');
   }
   if (q.get('q')) {
     const text = str(q.get('q'), '搜索', 160);
     filter.push('(instr(lower(r.id),lower(?)) OR instr(lower(r.model),lower(?)) OR instr(lower(k.name),lower(?)) OR instr(lower(r.error),lower(?)))');
     args.push(text,text,text,text);
   }
-  const sql = ' FROM requests r LEFT JOIN keys k ON r.key=k.id LEFT JOIN projects p ON p.id=r.project LEFT JOIN channels c ON c.id=r.channel WHERE ' + filter.join(' AND ');
+  const sql = ' FROM requests r '+(joinRefunds?'JOIN refunds f ON f.request=r.id ':'')+'LEFT JOIN keys k ON r.key=k.id LEFT JOIN projects p ON p.id=r.project LEFT JOIN channels c ON c.id=r.channel WHERE ' + filter.join(' AND ');
   return { sql,args,from,to };
 }
 const columns = 'r.id,r.started,r.ended,r.model,r.key,r.project,k.name keyName,p.name projectName,r.stream,r.endpoint,r.status,r.outcome,r.http,r.error,r.reserved,r.hold,r.charged,r.input,r.output,r.cached,r.ttft,r.elapsed,r.price';
-function select(admin) { return 'SELECT ' + columns + (admin ? ',r.provider,r.cost,r.channel,c.name channelName,r.upstream,r.returned' : ''); }
+export const gross="coalesce(r.receipt->>'amount',r.charged)";
+export const writes="coalesce(r.usage->>'write',0) AS writes,coalesce(r.usage->>'write1h',0) AS write1h";
+function select(admin) { return 'SELECT ' + columns + ', '+gross+'-r.charged refunded,'+writes+(admin ? ',r.provider,r.cost,r.channel,c.name channelName,r.upstream,r.returned' : ''); }
 export function report(db,q,user,exportRows = false) {
   const { sql,args,from,to } = filters(db,q,user);
   const admin = user.role === 'admin';
@@ -53,8 +68,8 @@ export function report(db,q,user,exportRows = false) {
     check(rows.length <= 10000, '筛选结果超过一万条，请缩小日期范围后导出');
     return rows;
   }
-  const count = db.get('SELECT count(*) total' + sql, ...args).total;
-  return { rows, count, page, limit, from, to };
+  const totals = db.get('SELECT count(*) n,coalesce(sum(r.charged),0) charged,coalesce(sum('+gross+'-r.charged),0) refunded,coalesce(sum(r.hold),0) held' + sql,...args);
+  return { rows, count:totals.n, totals, page, limit, from, to };
 }
 export function detail(db,user,id) {
   const admin = user.role === 'admin';
@@ -98,16 +113,16 @@ export function overview(db,q,user) {
   return { summary:{...summary,p95:p95??null}, groups, points, bucket, from, to, zone:db.zone, totalReview };
 }
 
-function csvCell(s) {
+export function csvCell(s) {
   const text = s == null ? '' : String(s);
   return '"' + (/^[\s]*[=+\-@]/.test(text) ? "'" : '') + text.replaceAll('"','""') + '"';
 }
 export function csv(rows,admin) {
-  const fields = ['id','utc','projectName','keyName','model','endpoint','status','outcome','http','error','input','cached','output','ttft','elapsed','price','chargedUSD','heldUSD'];
+  const fields = ['id','utc','projectName','keyName','model','endpoint','status','outcome','http','error','input','cached','writes','write1h','output','ttft','elapsed','price','grossUSD','refundedUSD','chargedUSD','heldUSD'];
   if (admin) fields.push('channelName','upstream','returned','costUSD');
   const output = [fields.join(',')];
   for (const r of rows) {
-    const row = {...r,utc:new Date(r.started).toISOString(),chargedUSD:usd(r.charged),heldUSD:usd(r.hold),costUSD:usd(r.cost)};
+    const row = {...r,utc:new Date(r.started).toISOString(),grossUSD:usd(r.charged+(r.refunded||0)),refundedUSD:usd(r.refunded||0),chargedUSD:usd(r.charged),heldUSD:usd(r.hold),costUSD:usd(r.cost)};
     output.push(fields.map(k=>csvCell(row[k])).join(','));
   }
   return '\ufeff'+output.join('\r\n')+'\r\n';

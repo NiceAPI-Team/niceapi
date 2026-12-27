@@ -132,9 +132,11 @@ export function refund(db, actor, requestId, input) {
     check(row && row.charged === integer(input.expected, '原实付', 0, 1e15), '记录已变动，请刷新', 'conflict', 409);
     check(row.charged >= amount, '退款不能超过实付');
     const bill = parse(row.receipt);
-    bill.credits = [...(bill.credits || []), { amount, note, at: now() }];
+    const at=now(),refundId=id('rf');
+    bill.credits = [...(bill.credits || []), { amount, note, at }];
     db.run('UPDATE requests SET charged=charged-?,receipt=? WHERE id=?', amount, json(bill), requestId);
-    db.log(actor, 'request.refund', requestId, { note, amount: usd(amount) });
-    return { charged: row.charged - amount };
+    db.run('INSERT INTO refunds VALUES(?,?,?,?,?)',refundId,requestId,bill.credits.length-1,at,amount);
+    db.log(actor, 'request.refund', requestId, { note, amount: usd(amount), refundId });
+    return { charged: row.charged - amount, refundId };
   });
 }

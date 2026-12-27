@@ -602,8 +602,60 @@ async function statusPage({origin,page,ready,app,capture}){
   }finally{await noJS.close();}
   console.log('Visitor status, privacy preview, incident updates, keyboard history, dark, mobile and server-side rendering OK');
 }
+async function insights({page,ready,capture,app}){
+  const {modal,act,field,title,submit,closed}=controls(page);
+  const loaded=async()=>page.locator('main:not([aria-busy=true]) h1').first().waitFor();
+  const value=(a,v)=>page.locator('[data-action="'+a+'"][data-value="'+v+'"]:visible').first();
+  await ready();await act('open-insights');await page.locator('.measure-strip').waitFor();
+  await capture('analysis-board',1440,1000,false);
+  await value('inspect-metric','tps').click();
+  await page.locator('.compare-graph .spot').nth(11).hover();
+  await page.locator('.compare-graph .chart-tip').waitFor();
+  await page.locator('.traffic button').first().focus();
+  await page.keyboard.press('ArrowRight');
+  assert.match(await page.locator('#traffic-info').innerText(),/周一 01 时/);
+  await value('breakdown','channel').click();
+  await page.locator('.study-groups th').first().getByText('渠道').waitFor();
+  await act('focus-analysis');
+  await page.locator('[aria-label="清除渠道"]').waitFor();
+  await act('analysis-filter');await title('筛选分析范围');
+  await field('stream').selectOption('1');
+  await submit();await closed();await page.locator('[aria-label="清除输出"]').waitFor();
+  await act('inspect-requests');await page.locator('.logs-table').waitFor();
+  assert.equal(await page.locator('select[name=stream]').inputValue(),'1');
+  assert.ok(await page.locator('select[name=channel]').inputValue());
+  await act('analyze-log');await page.locator('.measure-strip').waitFor();
+  await act('analysis-reset');
+  await page.locator('[aria-label="清除输出"]').waitFor({state:'hidden'});
+  await act('inspect-error');
+  await page.locator('input[name=error]').waitFor();
+  assert.ok(await page.locator('input[name=error]').inputValue());
+  await act('clear-log');await loaded();
+  await act('open-refunds');
+  await page.locator('.credit-table tbody tr').first().waitFor();
+  const [download]=await Promise.all([page.waitForEvent('download'),act('credit-csv')]);
+  const text=require('node:fs').readFileSync(await download.path(),'utf8');
+  assert.ok(text.includes('refundedUSD')&&!text.includes('本机退款示例'));
+  assert.equal(text.trim().split('\n').length,app.ctx.db.get('SELECT count(*) n FROM refunds').n+1);
+  await value('basis','original').click();
+  await page.locator('[data-value=original][aria-pressed=true]').waitFor();
+  await page.setViewportSize({width:390,height:844});
+  await act('receipt',page.locator('.pocket-credits'));await title('用量收据');
+  await act('close',modal);await closed();
+  await act('analysis-back');await page.locator('.pocket-study').waitFor();
+  await page.locator('select[name=analysis-range]').selectOption('custom');await title('筛选分析范围');
+  await field('from').fill('2000-01-01');await submit();
+  await modal.locator('.form-error:visible').waitFor();
+  await field('to').fill('2000-01-02');await submit();
+  await closed();await page.getByText('没有符合条件的请求',{exact:true}).waitFor();
+  await act('analysis-reset');await page.locator('.pocket-study article').first().waitFor();
+  await act('inspect-requests',page.locator('.pocket-study'));
+  await page.locator('.mobile-record').first().waitFor();
+  console.log('Insights, calendar, drill-down, errors, refund export, receipt and mobile flows OK');
+}
+
 async function run() {
-  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}],[policies,{demo:true}],[media,{demo:true}],[accounts,{demo:true}],[alerts,{demo:true}],[pricing,{demo:true}],[batches,{demo:true}],[statusPage,{demo:true}]]) {
+  for(const [fn,options] of [[insights,{demo:true}],[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}],[policies,{demo:true}],[media,{demo:true}],[accounts,{demo:true}],[alerts,{demo:true}],[pricing,{demo:true}],[batches,{demo:true}],[statusPage,{demo:true}]]) {
     if(process.argv[2]&&process.argv[2]!==fn.name)continue;
     await browserTest(async c=>{
       try {await fn(c);}

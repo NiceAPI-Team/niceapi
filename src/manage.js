@@ -13,7 +13,8 @@ import { preferences } from './preferences.js';
 import { simulate } from './simulation.js';
 import { inventory,statuses } from './inventory.js';
 import { provision } from './pools.js';
-import { overview, report, detail, csv } from './reports.js';
+import { detail } from './reports.js';
+import { reportPaths } from './report-runner.js';
 import { reconcile, refund } from './ledger.js';
 import { health } from './operations.js';
 import {statusSettings,statusChange,hasPage} from './status.js';
@@ -61,18 +62,18 @@ export async function manage(ctx,req,res,url,data) {
     if (path==='state') return state(ctx,user);
     if (path==='security') return securityInfo(db,s);
     if (path==='subscriptions') return timeline(db,user,str(q.get('project'),'项目'));
-    if (path==='overview') return overview(db,q,user);
-    if (path==='logs') return report(db,q,user);
-    if (path==='movements') return movements(db,user,str(q.get('project'),'项目'),q.get('before'));
-    if (group==='logs' && item && !action) return detail(db,user,item);
-    if (path==='export.csv') {
-      const rows = report(db,q,user,true);
-      const body = csv(rows,user.role==='admin');
-      db.log(user.name,'report.export','requests',{count:rows.length});
-      res.writeHead(200,{'content-type':'text/csv; charset=utf-8','content-disposition':'attachment; filename="niceapi-usage.csv"'});
-      res.end(body);
+    if (reportPaths.has(path)) {
+      const reply=await ctx.reports.run(path,q,user,res);
+      if(res.destroyed)return;
+      check(session(ctx,req)?.user.id===user.id,'登录已失效，请重新登录','unauthorized',401);
+      if(!path.endsWith('.csv'))return reply;
+      db.log(user.name,'report.export',reply.kind,{count:reply.count});
+      res.writeHead(200,{'content-type':'text/csv; charset=utf-8','content-disposition':'attachment; filename="niceapi-'+reply.filename+'.csv"'});
+      res.end(reply.body);
       return;
     }
+    if (path==='movements') return movements(db,user,str(q.get('project'),'项目'),q.get('before'));
+    if (group==='logs' && item && !action) return detail(db,user,item);
     admin(user);
     if (path==='audit') return audit(db,q);
     if (path==='plans') return plans(db);
