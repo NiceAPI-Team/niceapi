@@ -2,6 +2,7 @@ import { check, choice, flag, now, passwordHash, matchesPassword, rand, sha, sam
 import { admin } from './access.js';
 import { exists } from './catalog.js';
 import { invitation, accept } from './teams.js';
+import {deviceName,hasFactor,verifyFactor,securityChange} from './security.js';
 
 const ttl = 12 * 3600000;
 const view = 'u.id,u.name,u.role,u.project,u.enabled,u.created';
@@ -24,13 +25,15 @@ export function session(ctx, req) {
   return u && { user:clean(u),csrf:u.csrf,expires:u.expires,hash };
 }
 export function who(ctx,s) {
-  return { setup:!ctx.db.userCount(),demo:ctx.demo,zone:ctx.db.zone,csrf:s?.csrf,user:s?.user || null,expires:s?.expires };
+  return { setup:!ctx.db.userCount(),demo:ctx.demo,zone:ctx.db.zone,csrf:s?.csrf,user:s?.user || null,expires:s?.expires,
+    twoFactor:s?.user?hasFactor(ctx.db,s.user.id):undefined };
 }
-function issue(ctx,res,user) {
+function issue(ctx,res,user,req) {
   const { db } = ctx;
   const token = rand(32), csrf = rand(), expires = now()+ttl;
   db.run('DELETE FROM sessions WHERE expires<=?',now());
   db.run('INSERT INTO sessions VALUES(?,?,?,?)',sha(token),user.id,csrf,expires);
+  db.run('INSERT INTO session_devices VALUES(?,?,?)',sha(token),deviceName(req),now());
   db.run('DELETE FROM sessions WHERE hash IN (SELECT hash FROM sessions WHERE user=? ORDER BY expires DESC LIMIT -1 OFFSET 10)',user.id);
   db.log(user.name,'session.login',user.id);
   setCookie(ctx,res,token);
@@ -81,8 +84,23 @@ export async function signIn(ctx,req,res,path,data) {
     if (valid) u = db.get('SELECT * FROM users WHERE id=? AND password=? AND enabled=1',first.id,first.password);
   }
   check(u,'用户名或密码错误','invalid_credentials',401);
+  if (path==='login' && hasFactor(db,u.id)) attempt(ctx,'factor:'+u.id);
+  const result=db.tx(()=>{
+    if (path==='login' && verifyFactor(db,u,data)==='recovery') {
+      db.run('DELETE FROM sessions WHERE user=?',u.id);
+    }
+    return issue(ctx,res,u,req);
+  });
   ctx.signins.delete(ip);
-  return db.tx(()=>issue(ctx,res,u));
+  ctx.signins.delete('factor:'+u.id);
+  return result;
+}
+export async function updateSecurity(ctx,req,res,s,action,data) {
+  const id='factor:'+s.user.id;
+  attempt(ctx,id);
+  const result=await securityChange(ctx,s,action,data,()=>issue(ctx,res,s.user,req));
+  if (result.session) ctx.signins.delete(id);
+  return result;
 }
 export function logout(ctx,res,s) {
   ctx.db.run('DELETE FROM sessions WHERE hash=?',s.hash);
@@ -92,20 +110,24 @@ export function users(db,user) {
   admin(user);
   return db.all('SELECT ' + view + ' FROM users u ORDER BY u.created').map(u=>({...u,enabled:!!u.enabled}));
 }
-export async function account(ctx,res,s,data,uid) {
+export async function account(ctx,res,s,data,uid,req) {
   const { db } = ctx;
   const self = uid === s.user.id;
   if (self) {
     check(!ctx.demo,'演示账号无法修改密码');
+    attempt(ctx,'factor:'+uid);
     const old = exists(db.get('SELECT password FROM users WHERE id=?',uid));
     check(await matchesPassword(data.current,old.password),'当前密码不正确','invalid_credentials',401);
     const password = await passwordHash(data.password);
     return db.tx(()=>{
+      check(db.get('SELECT hash FROM sessions WHERE hash=? AND expires>?',s.hash,now()),'会话已过期','unauthorized',401);
+      verifyFactor(db,s.user,data);
       const n = db.run('UPDATE users SET password=? WHERE id=? AND password=? AND enabled=1',password,uid,old.password).changes;
       check(n===1,'账号已变动，请重新登录','conflict',409);
       db.run('DELETE FROM sessions WHERE user=?',uid);
       db.log(s.user.name,'user.password',uid);
-      return issue(ctx,res,s.user);
+      ctx.signins.delete('factor:'+uid);
+      return issue(ctx,res,s.user,req);
     });
   }
   admin(s.user);

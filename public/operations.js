@@ -6,6 +6,7 @@ const activity={
   'model.create':'创建模型','model.archive':'归档模型','model.update':'更新模型','channel.create':'连接渠道','channel.update':'调整渠道','channel.discover':'检测渠道','channel.archive':'归档渠道',
   'session.login':'账号登录','key.create':'创建密钥','key.rotate':'轮换密钥','key.revoke':'撤销密钥','key.update':'更新密钥','project.create':'创建项目','project.update':'调整项目',
   'user.create':'添加成员','user.update':'调整权限','user.password':'修改密码','setup':'完成初始化','review.confirm':'确认用量','review.release':'释放预留','request.refund':'费用退回',
+  'security.confirm':'启用两步验证','security.disable':'关闭两步验证','security.regenerate':'重置恢复码','security.recovery':'使用恢复码','security.logout':'退出登录设备',
   'report.export':'导出报表',recover:'恢复在途请求'
 };
 const resolveSubject=r=>{
@@ -91,7 +92,7 @@ function settings() {
         <div class="actions">${button('snippet','接入代码','code','primary','',!d.models.some(m=>m.enabled))}${button('go','访问密钥','key','','keys')}</div>
         <p>使用 NiceAPI 签发的访问密钥。服务商的原始密钥仅保存在上游渠道中。</p></div>
         <div class="panel access-box"><h2>个人账户</h2><dl>${def('用户名',user.name)}${def('权限',role[user.role])}${def('会话到期',time(expires,'long'))}${def('账单时区',zone)}</dl>
-          <div class="actions">${button('theme','切换主题','moon')}${demo?'':button('password','修改密码','lock')}${button('logout','退出登录','logout','ghost')}</div></div></div>
+          <div class="actions">${button('theme','切换主题','moon')}${demo?'':h`${button('security','账号安全','lock')}${button('password','修改密码','key')}`}${button('logout','退出登录','logout','ghost')}</div></div></div>
       ${section('接口索引',table(['路径','调用方式','用途'],paths.map(([url,label])=>h`<tr><td><code>${url}</code>${square('copy','copy','复制接口地址',location.origin+url)}</td>
         <td>${pill(url==='/v1/usage'||url==='/v1/models'?'GET':'POST','blue')}</td><td>${label}</td></tr>`)))}
       <div class="panel access-box"><h2>请求和账单</h2>

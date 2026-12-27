@@ -1,5 +1,6 @@
 import { check, choice, integer, str, modelName, same, parse, list, now, Fault, dateKey } from './lib.js';
-import { session, who, signIn, logout, users, account } from './session.js';
+import { session, who, signIn, logout, users, account, updateSecurity } from './session.js';
+import { securityInfo, revokeDevice } from './security.js';
 import { admin, projects, saveProject, listKeys, saveKey, changeSecret } from './access.js';
 import {
   exists, current, saveChannel, archiveChannel, listChannels, models, getModel,
@@ -61,6 +62,7 @@ export async function manage(ctx,req,res,url,data) {
   check(extra === undefined,'路径无效','not_found',404);
   if (read) {
     if (path==='state') return state(ctx,user);
+    if (path==='security') return securityInfo(db,s);
     if (path==='overview') return overview(db,q,user);
     if (path==='logs') return report(db,q,user);
     if (path==='movements') return movements(db,user,str(q.get('project'),'项目'),q.get('before'));
@@ -88,7 +90,9 @@ export async function manage(ctx,req,res,url,data) {
     }
   } else {
     if (path==='logout') { logout(ctx,res,s); return { ok:true }; }
-    if (path==='password') return account(ctx,res,s,data,user.id);
+    if (path==='password') return account(ctx,res,s,data,user.id,req);
+    if (path==='security/logout') return revokeDevice(db,s,data);
+    if (group==='security' && !action) return updateSecurity(ctx,req,res,s,item,data);
     if (path==='compare') {
       const sample=counts(data.sample);
       const kind=str(data.kind,'模型类型');

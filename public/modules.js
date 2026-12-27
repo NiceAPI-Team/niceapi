@@ -6,5 +6,6 @@ import * as models from './models.js';
 import * as operations from './operations.js';
 import * as play from './play.js';
 import * as wallet from './wallet.js';
+import * as security from './security.js';
 
-export const modules=[logs,access,channels,editor,models,operations,play,wallet];
+export const modules=[logs,access,channels,editor,models,operations,play,wallet,security];

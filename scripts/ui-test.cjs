@@ -81,12 +81,15 @@ async function demo({page,ready,app,capture}) {
   await act('check-key',f);await page.locator('#key-info:not([hidden])').waitFor();
   await field('model',f).selectOption('nova-mini');
   await field('second',f).selectOption('nova-chat');
+  const pinned=[];
+  page.on('request',req=>{if(req.url().endsWith('/v1/chat/completions'))pinned.push(req.headers()['x-niceapi-price-version']);});
   await act('estimate',f);
   await page.getByText('预检结果').first().waitFor();
   await submit(f);
   await page.locator('.response').last().getByText('已完成').waitFor();
   await page.locator('.response [data-action=receipt]').nth(1).waitFor();
   assert.equal(await page.locator('.response pre').count(),2);
+  assert.ok(pinned.length===2 && pinned.every(v=>Number(v)>0));
   await capture('play-comparison',1440,980,false);
   await act('receipt',page.locator('.response').first());await title('用量收据');
   await act('refund',modal);await field('note').fill('自动测试核对');
@@ -142,6 +145,50 @@ async function fresh({page,app,capture,provider,ready}) {
   await page.locator('[data-form=login]').waitFor();
   console.log('Empty production-style database through first invocation and sign-out OK');
 }
+async function security({page,ready,origin,app}) {
+  const {act,field,submit,modal,closed,title}=controls(page);
+  const {totp}=await import('../src/security.js');
+  const pass='workspace-ui-only-two-factors';
+  const setup=page.locator('[data-form=setup]');
+  await setup.waitFor();
+  const token=app.ctx.setup;
+  await field('token',setup).fill(token);
+  await field('name',setup).fill('站长');
+  await field('password',setup).fill(pass);
+  await submit(setup);await ready();
+  await act('account');await act('security',modal);await title('账号安全');
+  await act('mfa-action',modal);await field('current').fill(pass);
+  await submit();await title('扫描二维码');
+  const qr=modal.locator('canvas[width]');
+  await qr.waitFor();
+  const key=await modal.locator('#enroll-key').textContent();
+  if (process.env.NICEAPI_CHECK_QR) {
+    const jsQR=require('jsqr');
+    const {width,pixels}=await qr.evaluate(c=>({width:c.width,pixels:Array.from(c.getContext('2d').getImageData(0,0,c.width,c.height).data)}));
+    const read=jsQR(Uint8ClampedArray.from(pixels),width,width);
+    assert.ok(read,'could not decode QR matrix');
+    const uri=new URL(read.data);
+    assert.ok(uri.protocol==='otpauth:'&&uri.host==='totp'&&uri.searchParams.get('secret')===key);
+    assert.equal(decodeURIComponent(uri.pathname),'/NiceAPI:站长@'+new URL(origin).hostname);
+    console.log('Offline QR decoded independently OK');
+  }
+  const bits=Array.from(key,c=>'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5,'0')).join('');
+  const raw=Buffer.from(bits.match(/.{8}/g).map(v=>parseInt(v,2)));
+  await field('code').fill(totp(raw,Math.floor(Date.now()/30000)));
+  await submit();await title('保存恢复码');
+  const codes=await modal.locator('#rescue-list code').allTextContents();
+  assert.equal(codes.length,8);
+  await act('close',modal);await closed();
+  await act('account');await act('logout',modal);
+  const login=page.locator('[data-form=login]');
+  await field('name',login).fill('站长');await field('password',login).fill(pass);
+  await submit(login);await field('code',login).fill(codes[0]);await submit(login);await ready();
+  await act('account');await act('security',modal);await modal.getByText('还剩 7 组',{exact:false}).waitFor();
+  await modal.locator('[data-value=disable]').click();await field('current').fill(pass);
+  await field('code').fill(codes[1]);await submit();await closed();
+  await act('account');await act('security',modal);await modal.getByText('未启用').first().waitFor();
+  console.log('Two-factor enrollment, QR, recovery, rotation and disabling OK');
+}
 async function team({page,app,ready}) {
   const {act,nav,field,modal,closed,title,submit}=controls(page);
   await ready();await nav('projects');
@@ -170,7 +217,7 @@ async function team({page,app,ready}) {
   console.log('Prepayment, voucher, one-use invitation and read-only console OK');
 }
 async function run() {
-  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}]]) {
+  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}]]) {
     if(process.argv[2]&&process.argv[2]!==fn.name)continue;
     await browserTest(async c=>{
       try {await fn(c);}

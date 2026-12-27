@@ -42,6 +42,7 @@ function auth() {
       ${setup?field('初始化口令',input('token','','终端显示的一次性口令','password',true,h`autocomplete="off"`)):''}
       ${demo?'':h`${field('用户名',input('name','','输入用户名','text',true,h`autocomplete="username" maxlength="48" minlength="2"`))}
       ${field('密码',input('password','','至少 12 个字符','password',true,h`minlength="12" maxlength="256" autocomplete="${setup||join?'new-password':'current-password'}"`))}`}
+      ${!demo&&!setup&&!join?h`<div id="factor-field" hidden>${field('动态码或恢复码',input('code','','6 位动态码或一次性恢复码','text',false,h`autocomplete="one-time-code" maxlength="40" autocapitalize="off" spellcheck="false"`))}</div>`:''}
       <div class="form-error" role="alert" hidden></div><button class="btn primary large full" type="submit">${join?'创建账号并加入':setup?'完成设置':demo?'进入演示':'登录'} ${icon('forward',17)}</button>
       ${join?h`<a href="/">返回工作区</a>`:''}
     </form>
@@ -77,12 +78,13 @@ function shell(p) {
 function account() {
   const u=store.me.user;
   dialog('个人账户',h`<div class="dialog-body"><div class="with-icon"><span class="avatar">${u.name[0].toUpperCase()}</span><div><b>${u.name}</b><small class="sub">${role[u.role]}</small></div></div>
-    ${store.me.demo?note('所有请求均发送到本地模拟服务，关闭进程后数据消失。','warn'):button('password','修改密码','lock')}
+    ${store.me.demo?note('所有请求均发送到本地模拟服务，关闭进程后数据消失。','warn'):h`${button('security','两步验证与登录设备','lock')}${button('password','修改密码','key')}`}
     ${button('logout','退出登录','logout','red')}</div>`,'compact');
 }
 function changePassword() {
   dialog('修改密码',form('password',h`${field('当前密码',input('current','','当前密码','password',true,h`autocomplete="current-password"`))}
     ${field('新密码',input('password','','至少 12 个字符','password',true,h`minlength="12" autocomplete="new-password"`))}
+    ${store.me.twoFactor?field('动态码或恢复码',input('code','','6 位动态码或一次性恢复码','text',true,h`autocomplete="one-time-code" maxlength="40"`)):''}
     ${note('本次修改将退出其他设备上的登录。')}`,foot('保存密码')));
 }
 function command() {
@@ -200,7 +202,14 @@ document.addEventListener('submit',async e=>{
       return await render(true,true);
     }
     if (forms[kind]) await forms[kind](f,d,e);
-  } catch(err) { errorMessage(err,f.isConnected?alert:null); }
+  } catch(err) {
+    if (kind==='login' && f.isConnected && ['factor_required','invalid_factor'].includes(err.code)) {
+      $('#factor-field',f).hidden=false;
+      f.elements.code.required=true;
+      f.elements.code.focus();f.elements.code.select();
+    }
+    errorMessage(err,f.isConnected?alert:null);
+  }
   finally {delete f.dataset.busy;if(submit)submit.disabled=false;}
 });
 document.addEventListener('change',async e=>{
@@ -223,7 +232,18 @@ $('#modal').addEventListener('close',()=>{
     for(const m of modules) m.closed?.();
   }
 });
-window.addEventListener('hashchange',()=>{close();$('.layout')?.classList.remove('drawer-open');render(true,true);});
+function readInvite() {
+  if(!store.me?.setup && /^#join\/ni_[\w-]{43}$/.test(location.hash)) {
+    store.invitation=location.hash.slice(6);
+    history.replaceState(null,'','/');
+    return true;
+  }
+  return false;
+}
+window.addEventListener('hashchange',()=>{
+  if (readInvite()) {endSession();return;}
+  close();$('.layout')?.classList.remove('drawer-open');render(true,true);
+});
 function endSession() {
   controller?.abort();close();
   for(const m of modules) m.clear?.();
@@ -234,11 +254,7 @@ document.addEventListener('session-end',endSession);
 theme(store.theme);
 try {
   store.me=await api('session');
-  if(!store.me.setup && /^#join\/ni_[\w-]{43}$/.test(location.hash)) {
-    store.invitation=location.hash.slice(6);
-    history.replaceState(null,'','/');
-    store.me.user=null;
-  }
+  if (readInvite()) store.me.user=null;
   if(store.me.demo&&!store.me.user&&!store.invitation) store.me=await api('demo',{});
   await render();
 } catch(err) {show($('#app'),empty('alert','无法连接 NiceAPI',err.message,h`<a href="/">重新连接</a>`));}

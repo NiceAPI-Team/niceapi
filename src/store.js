@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { teamsSchema } from './teams.js';
+import { securitySchema } from './security.js';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -130,6 +131,7 @@ export class Store {
         }
         this.db.exec(rollups);
         this.db.exec(teamsSchema);
+        this.db.exec(securitySchema);
         this.db.exec('PRAGMA user_version=4');
       });
     } catch (error) { this.close(); throw error; }
@@ -205,6 +207,7 @@ export class Store {
       const changed = this.run("UPDATE requests SET status='review', ended=?,elapsed=?-started,error='restart_unknown' WHERE status='pending'", ts, ts).changes;
       if (changed) this.log('system', 'recover', 'requests', { count: changed });
       this.run('DELETE FROM sessions WHERE expires <= ?', ts);
+      this.run('DELETE FROM enrollments');
     });
   }
   close() { this.db.close(); }

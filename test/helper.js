@@ -38,7 +38,7 @@ export async function lab(t,opts={}) {
       const text=await resp.text();
       const out=resp.headers.get('content-type')?.includes('application/json')?JSON.parse(text):text;
       if (resp.headers.get('set-cookie')) cookie=resp.headers.get('set-cookie').split(';')[0];
-      if (out.csrf) csrf=out.csrf;
+      if (out.csrf || out.session?.csrf) csrf=out.csrf||out.session.csrf;
       return {status:resp.status,data:out,headers:resp.headers};
     }
     async function ok(...args) {

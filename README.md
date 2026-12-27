@@ -66,6 +66,7 @@ docker compose logs gateway
 | 项目负责人 | 控制支出 | 月度共享预算、密钥日/月/累计限额、每模型子预算、项目有效期、模型授权、并发及频率限制。可额外开启内部预付额度。 |
 | 运营人员 | 对账与授权 | 一次性项目邀请、单次兑换码、额度流水、人工核对、部分退回、筛选后的 CSV、操作审计。 |
 | 维护人员 | 定位异常 | 查看每次尝试和真实上游标识，观察切换成功率、冷却、预算和异常提示。提供存活检查、受保护指标与在线备份。 |
+| 所有成员 | 保护账号 | 验证器扫码绑定、一次性恢复码、查看并退出其他登录设备。 |
 
 ### 为什么会选中这条线路
 
@@ -95,4 +96,4 @@ node scripts/backup.js verify
 
 测试使用本机模拟服务。可选浏览器检查需要当前 Node 环境能加载 `playwright` 和 Chromium。运行 `npm run test:ui` 检查真实点击流程，或 `node scripts/browser.cjs home models channels logs` 导出亮色、暗色和移动端截图到 `artifacts/`。
 
-核心代码位于 [src](src)，控制台位于 [public](public)，[品牌文件](brand/README.md)包含标志、矢量版本和使用说明。
+核心代码位于 [src](src)，控制台位于 [public](public)，[品牌文件](brand/README.md)包含标志、矢量版本和使用说明。验证器设置页面按需加载本地的 [MIT 二维码组件](THIRD_PARTY_NOTICES.md)。
