@@ -64,11 +64,11 @@ export function complete(db, ticket, result) {
   const cost = wholesale && (actual || (wholesale.mode !== 'tokens' && successful)) ? invoice(wholesale, actual ?? {}).amount : null;
   const state = review ? 'review' : result.status;
   const ended = now();
-  const changed = db.run('UPDATE requests SET ended=?,provider=?,channel=?,upstream=?,returned=?,status=?,http=?,error=?,hold=?,charged=?,cost=?,wholesale=?,usage=?,receipt=?,trail=?,input=?,output=?,cached=?,elapsed=?,ttft=?,note=? WHERE id=? AND status=?',
+  const changed = db.run('UPDATE requests SET ended=?,provider=?,channel=?,upstream=?,returned=?,status=?,http=?,error=?,hold=?,charged=?,cost=?,wholesale=?,usage=?,receipt=?,trail=?,input=?,output=?,cached=?,elapsed=?,ttft=?,outcome=? WHERE id=? AND status=?',
     ended, channel?.provider ?? null, channel?.id ?? null, upstream ?? null, returned ?? null, state, code ?? null,
     error ?? (review ? 'missing_usage' : null), review ? amount : 0, detail?.amount ?? 0, cost, wholesale ? json(wholesale) : null,
     actual ? json(actual) : null, detail ? json(detail) : null, json(trail), actual ? totalIn(actual) : 0, actual?.output ?? 0, actual?.read ?? 0,
-    ended - ts, ttft ?? null, review ? result.status : null, requestId, 'pending').changes;
+    ended - ts, ttft ?? null, result.status, requestId, 'pending').changes;
   check(changed === 1, '请求已完成，无法重复结算', 'already_settled', 409);
   return { status: state, charged: detail?.amount ?? 0, held: review ? amount : 0 };
 }
@@ -86,7 +86,7 @@ export function reconcile(db, actor, requestId, input) {
     const cost = data && row.wholesale ? invoice(parse(row.wholesale), data).amount : null;
     db.run("UPDATE requests SET status=?,hold=0,charged=?,cost=?,usage=?,receipt=?,input=?,output=?,cached=?,note=? WHERE id=? AND status='review'",
       release ? 'released' : 'confirmed', charge, cost, data ? json(data) : null, detail ? json(detail) : null, data ? totalIn(data) : 0, data?.output ?? 0, data?.read ?? 0, note, requestId);
-    db.log(actor, 'review.' + input.action, requestId, { note, charged: usd(charge), reserved: usd(row.reserved), original: row.note });
+    db.log(actor, 'review.' + input.action, requestId, { note, charged: usd(charge), reserved: usd(row.reserved), original: row.outcome });
     return { charged: charge, released: row.hold - charge };
   });
 }

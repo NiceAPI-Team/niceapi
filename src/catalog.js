@@ -1,6 +1,7 @@
 import { check, choice, integer, record, str, flag, id, list, uniq, modelName, now, json, parse } from './lib.js';
 import { price, invoice, counts, usd } from './money.js';
 import { baseURL } from './transport.js';
+import { thresholds } from './performance.js';
 
 export function exists(row, name = '记录') {
   check(row, name + '不存在', 'not_found', 404);
@@ -19,6 +20,8 @@ export function saveChannel(ctx, actor, data, cid) {
   const provider = choice(data.provider, ['openai','anthropic','gemini'], '协议');
   const timeout = integer(data.timeout ?? 90, '超时', 2, 600);
   const parallel = integer(data.parallel ?? 32, '并发上限', 1, 512);
+  const cap = record(data.limits ?? (old?parse(old.limits):{}));
+  const limits = json({rpm:integer(cap.rpm??0,'渠道 RPM',0,1000000),tpm:integer(cap.tpm??0,'渠道 TPM',0,1000000000)});
   const enabled = +flag(data.enabled);
   const channel = cid || id('ch');
   if (ctx.demo) check(allow.has(new URL(url).origin), '演示环境仅允许内置模拟渠道', 'demo_only', 403);
@@ -35,8 +38,9 @@ export function saveChannel(ctx, actor, data, cid) {
   return db.tx(() => {
     if (old) db.run('UPDATE channels SET name=?,provider=?,url=?,secret=?,enabled=?,timeout=?,parallel=?,version=version+1 WHERE id=?', name, provider, url, secret, enabled, timeout, parallel, channel);
     else db.run('INSERT INTO channels(id,name,provider,url,secret,enabled,timeout,parallel,version,created) VALUES(?,?,?,?,?,?,?,?,1,?)', channel, name, provider, url, secret, enabled, timeout, parallel, now());
+    db.run('UPDATE channels SET limits=? WHERE id=?',limits,channel);
     db.log(actor, old ? 'channel.update' : 'channel.create', channel, { name, enabled: !!enabled, provider, credentialsChanged: secret !== old?.secret });
-    ctx.router.clear(channel);
+    if (old && (old.url!==url || old.secret!==secret || old.provider!==provider || !old.enabled && enabled)) ctx.router.clear(channel);
     return { id: channel };
   });
 }
@@ -56,7 +60,7 @@ export function archiveChannel(db, actor, cid, data) {
 
 export const modelSelect = 'SELECT m.*,p.id priceId,p.rate FROM models m JOIN prices p ON p.id=(SELECT id FROM prices WHERE model=m.name ORDER BY id DESC LIMIT 1)';
 function unpack(row) {
-  return { ...row, enabled: !!row.enabled, rate: parse(row.rate), lanes: parse(row.lanes) };
+  return { ...row, enabled: !!row.enabled, rate: parse(row.rate), lanes: parse(row.lanes), tuning:thresholds(parse(row.tuning)) };
 }
 export function models(db) {
   return db.all(modelSelect + ' WHERE m.archived=0 ORDER BY m.name').map(unpack);
@@ -70,7 +74,8 @@ export function validateModel(db, data, previous) {
   const name = modelName(data.name);
   const kind = choice(data.kind ?? 'chat', ['chat','embedding','image','rerank','speech','responses'], '模型类型');
   check(!previous || previous.kind === kind, '已有模型不能更换类型');
-  const policy = choice(data.policy ?? 'balanced', ['balanced','weighted','latency','cost','sticky'], '选路偏好');
+  const policy = choice(data.policy ?? 'adaptive', ['adaptive','throughput','balanced','weighted','latency','cost','sticky'], '选路偏好');
+  const tuning = thresholds(data.tuning ?? previous?.tuning);
   const rate = price(data.rate);
   if (['image','speech','rerank'].includes(kind)) check(rate.mode !== 'tokens', '此类模型请选择按请求计价或免费');
   const lanes = list(data.lanes, 32, '渠道线路').map(raw => {
@@ -88,7 +93,7 @@ export function validateModel(db, data, previous) {
   const enabled = flag(data.enabled);
   check(!enabled || lanes.some(l => l.weight), '发布前需有至少一条权重大于零的线路');
   check(policy !== 'cost' || lanes.every(l => !l.weight || l.cost), '成本优先需要填写每条可用线路的采购单价');
-  return { name, kind, policy, rate, enabled, lanes,
+  return { name, kind, policy, rate, enabled, lanes, tuning,
     attempts: integer(data.attempts ?? 2, '最多尝试次数', 1, 8),
     maxOutput: integer(data.maxOutput ?? 4096, '输出上限', 1, 1000000) };
 }
@@ -106,14 +111,14 @@ export function batch(db, actor, input, preview = false) {
       const priceChanged = json(old?.rate) !== json(model.rate);
       const before = old ? invoice(old.rate, sample).amount : null;
       const after = invoice(model.rate, sample);
+      check(!db.get('SELECT archived FROM models WHERE name=?', name)?.archived, '该模型已归档，请使用新标识以免旧密钥获得新权限');
       if (!preview) {
         const { kind, policy, attempts, maxOutput, lanes, enabled, rate } = model;
-        const archived = db.get('SELECT archived FROM models WHERE name=?', name);
-        check(!archived?.archived, '该模型已归档，请使用新标识以免旧密钥获得新权限');
         if (old) db.run('UPDATE models SET policy=?,attempts=?,maxOutput=?,lanes=?,enabled=?,version=version+1 WHERE name=?',
           policy, attempts, maxOutput, json(lanes), +enabled, name);
         else db.run('INSERT INTO models(name,kind,policy,attempts,maxOutput,lanes,enabled,version,created) VALUES(?,?,?,?,?,?,?,1,?)',
           name, kind, policy, attempts, maxOutput, json(lanes), +enabled, now());
+        db.run('UPDATE models SET tuning=? WHERE name=?',json(model.tuning),name);
         if (priceChanged) db.run('INSERT INTO prices(model,rate,at,actor,reason) VALUES(?,?,?,?,?)', name, json(rate), now(), actor, reason);
         db.log(actor, old ? 'model.update' : 'model.create', name, { priceChanged, reason, policy, enabled, lanes: lanes.length, version: (old?.version ?? 0) + 1 });
       }
@@ -138,12 +143,16 @@ export function archiveModel(db, actor, data) {
   });
 }
 export function listChannels(ctx) {
-  return ctx.db.all('SELECT id,name,provider,url,enabled,timeout,parallel,version,created FROM channels WHERE archived=0 ORDER BY created').map(c => ({
-    ...c, enabled: !!c.enabled, health: ctx.router.health(c.id)
+  return ctx.db.all('SELECT id,name,provider,url,enabled,timeout,parallel,version,created,limits FROM channels WHERE archived=0 ORDER BY created').map(c => ({
+    ...c, enabled: !!c.enabled, limits:parse(c.limits), health: ctx.router.health(c.id)
   }));
 }
 export function expandLanes(db, model) {
-  return model.lanes.map(l => ({ ...l, target: db.get('SELECT * FROM channels WHERE id=? AND archived=0', l.channel) }));
+  return model.lanes.map(l => {
+    const target = db.get('SELECT * FROM channels WHERE id=? AND archived=0', l.channel);
+    if (target) target.limits = parse(target.limits);
+    return {...l,target};
+  });
 }
 export function visibleModels(db, key) {
   const live = new Set(db.all('SELECT id FROM channels WHERE enabled=1 AND archived=0').map(c => c.id));

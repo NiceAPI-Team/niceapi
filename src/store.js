@@ -22,12 +22,12 @@ CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires);
 CREATE TABLE IF NOT EXISTS channels (
   id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, provider TEXT NOT NULL, url TEXT NOT NULL,
   secret TEXT NOT NULL, enabled INTEGER NOT NULL, timeout INTEGER NOT NULL, parallel INTEGER NOT NULL,
-  version INTEGER NOT NULL, created INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0
+  version INTEGER NOT NULL, created INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0, limits TEXT NOT NULL DEFAULT '{}'
 ) STRICT;
 CREATE TABLE IF NOT EXISTS models (
   name TEXT PRIMARY KEY, kind TEXT NOT NULL, policy TEXT NOT NULL, attempts INTEGER NOT NULL, maxOutput INTEGER NOT NULL,
   lanes TEXT NOT NULL, enabled INTEGER NOT NULL, version INTEGER NOT NULL, created INTEGER NOT NULL,
-  archived INTEGER NOT NULL DEFAULT 0
+  archived INTEGER NOT NULL DEFAULT 0, tuning TEXT NOT NULL DEFAULT '{}'
 ) STRICT;
 CREATE TABLE IF NOT EXISTS prices (
   id INTEGER PRIMARY KEY, model TEXT NOT NULL REFERENCES models(name), rate TEXT NOT NULL,
@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS requests (
   id TEXT PRIMARY KEY, started INTEGER NOT NULL, ended INTEGER, key TEXT NOT NULL REFERENCES keys(id),
   project TEXT NOT NULL REFERENCES projects(id), model TEXT NOT NULL, provider TEXT, channel TEXT,
   endpoint TEXT NOT NULL, stream INTEGER NOT NULL, upstream TEXT, returned TEXT,
-  status TEXT NOT NULL, http INTEGER, error TEXT, hold INTEGER NOT NULL DEFAULT 0, reserved INTEGER NOT NULL,
+  status TEXT NOT NULL, outcome TEXT, http INTEGER, error TEXT, hold INTEGER NOT NULL DEFAULT 0, reserved INTEGER NOT NULL,
   charged INTEGER NOT NULL DEFAULT 0, cost INTEGER, price INTEGER NOT NULL REFERENCES prices(id),
   rate TEXT NOT NULL, wholesale TEXT, usage TEXT, receipt TEXT, trail TEXT NOT NULL DEFAULT '[]',
   input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0, cached INTEGER NOT NULL DEFAULT 0,
@@ -73,10 +73,16 @@ export class Store {
     try {
       this.db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;');
       const v = this.get('PRAGMA user_version').user_version;
-      check(v <= 1, '数据版本高于当前程序，请使用匹配版本');
+      check(v <= 3, '数据版本高于当前程序，请使用匹配版本');
       this.tx(() => {
         this.db.exec(schema);
-        this.db.exec('PRAGMA user_version=1');
+        if (v===1 && !this.all('PRAGMA table_info(requests)').some(c=>c.name==='outcome')) {
+          this.db.exec("ALTER TABLE requests ADD COLUMN outcome TEXT; UPDATE requests SET outcome=CASE WHEN status IN ('ok','failed','partial','cancelled') THEN status WHEN status='review' THEN note END");
+        }
+        if (v>0 && v<3) {
+          this.db.exec("ALTER TABLE channels ADD COLUMN limits TEXT NOT NULL DEFAULT '{}'; ALTER TABLE models ADD COLUMN tuning TEXT NOT NULL DEFAULT '{}'");
+        }
+        this.db.exec('PRAGMA user_version=3');
         const probe = this.setting('check');
         if (probe) {
           try { check(this.vault.open(probe, 'installation') === 'niceapi', '主密钥不匹配'); }

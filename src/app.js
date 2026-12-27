@@ -1,0 +1,180 @@
+import http from 'node:http';
+import { readFileSync, readdirSync } from 'node:fs';
+import { extname } from 'node:path';
+import { check, Fault, record, id, parse, periodStart, now, rand, str } from './lib.js';
+import { Store } from './store.js';
+import { Router } from './router.js';
+import { client } from './transport.js';
+import { authorise, spent } from './ledger.js';
+import { visibleModels, expandLanes } from './catalog.js';
+import { endpoints } from './protocol.js';
+import { relay, sendJSON } from './relay.js';
+import { manage } from './manage.js';
+import { usd } from './money.js';
+
+const mimes = {'.js':'text/javascript; charset=utf-8','.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2'};
+function assets() {
+  const dir = new URL('../public/',import.meta.url);
+  const entries = new Map();
+  for (const item of readdirSync(dir,{withFileTypes:true})) {
+    const type = mimes[extname(item.name)];
+    if (item.isFile() && type) entries.set('/'+item.name,{type,data:readFileSync(new URL(item.name,dir))});
+  }
+  return entries;
+}
+const keyFrom = req => req.headers.authorization?.match(/^Bearer (.+)$/i)?.[1] ?? req.headers['x-api-key'] ?? req.headers['x-goog-api-key'];
+
+function getUsage(db,key) {
+  const since = periodStart(now(),db.zone,key.period);
+  function format(limit,params=[]) {
+    const {spent:charged,held} = spent(db,params.length?'key=? AND model=?':'key=?',[key.id,...params],since);
+    return {limit:usd(limit),spent:usd(charged),held:usd(held),remaining:limit==null?null:usd(Math.max(0,limit-charged-held))};
+  }
+  return {id:key.id,name:key.name,prefix:key.prefix,currency:'USD',zone:db.zone,period:key.period,since,expires:key.expires,
+    ...format(key.budget),models:Object.fromEntries(Object.entries(key.modelCaps).map(([name,cap])=>[name,format(cap,[name])]))};
+}
+async function body(req,max) {
+  check(/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || ''),'请使用 application/json','invalid_content_type',415);
+  check(!req.headers['content-encoding'] || req.headers['content-encoding']==='identity','不支持压缩请求','invalid_encoding',415);
+  const cap = n=>check(n<=max,'请求体超过大小限制','payload_too_large',413);
+  cap(Number(req.headers['content-length'] || 0));
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req.iterator({destroyOnReturn:false})) {
+    total+=chunk.length;
+    cap(total);
+    chunks.push(chunk);
+  }
+  let result;
+  try { result = parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,total))); }
+  catch { throw new Fault(400,'invalid_json','请输入有效的 UTF-8 JSON'); }
+  return record(result);
+}
+function errorResponse(res,e,path) {
+  if (res.destroyed || res.writableEnded) return;
+  if (res.headersSent) { res.end();return; }
+  const rid = res.getHeader('x-request-id');
+  if (!(e instanceof Fault)) {
+    if (e.errcode===2067 || e.errcode===1555) e = new Fault(409,'conflict','名称或标识已存在');
+    else {
+      // Never log upstream bodies, URLs, API keys, prompts, or database values.
+      console.error('[NiceAPI]',rid,'internal error',e.constructor?.name,e.code || '',e.stack?.split('\n').find(s=>/^\s+at .+\/src\/\w+.js:\d+/.test(s))?.trim() || '');
+      e = new Fault(500,'internal_error','处理失败，请提供请求编号联系管理员');
+    }
+  }
+  if (e.status===413) res.setHeader('connection','close');
+  const error = { message:e.message, type:e.status===401?'authentication_error':e.status===429?'rate_limit_error':e.status<500?'invalid_request_error':'api_error',
+    code:e.code,request_id:rid,original:e.original };
+  if (e.required!=null) Object.assign(error,{currency:'USD',limit:usd(e.limit),available:usd(e.available),required:usd(e.required)});
+  if (path==='/v1/messages') return sendJSON(res,e.status,{type:'error',error,request_id:rid});
+  if (path?.startsWith('/v1beta/')) return sendJSON(res,e.status,{error:{...error,reason:e.code,code:e.status,status:e.status===401?'UNAUTHENTICATED':e.status===429?'RESOURCE_EXHAUSTED':e.status>=500?'UNAVAILABLE':'INVALID_ARGUMENT'}});
+  return sendJSON(res,e.status,{error});
+}
+function originSetting(origin) {
+  let url;
+  try { url=new URL(origin); } catch { throw new Error('服务地址需为完整的 http(s) origin'); }
+  check(['http:','https:'].includes(url.protocol) && url.href===url.origin+'/','地址只能含协议、主机和端口');
+  return url.origin;
+}
+function headers(ctx,req,res) {
+  res.setHeader('x-request-id',id('req'));
+  res.setHeader('x-content-type-options','nosniff');
+  res.setHeader('x-frame-options','DENY');
+  res.setHeader('referrer-policy','no-referrer');
+  res.setHeader('cache-control','no-store');
+  res.setHeader('cross-origin-resource-policy','same-origin');
+  res.setHeader('permissions-policy','camera=(),microphone=(),geolocation=()');
+  res.setHeader('content-security-policy',"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  const host = req.headers.host;
+  check(typeof host==='string' && host.length<=260 && !/[\s/?#\\@]/.test(host),'主机名无效','bad_host',400);
+  const expected = ctx.origin || 'http://'+host;
+  if (ctx.origin) check(host.toLowerCase()===new URL(ctx.origin).host,'请使用已配置的站点域名','bad_host',421);
+  else check(/^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i.test(host),'外部访问请设置 NICEAPI_ORIGIN','bad_host',421);
+  if (req.headers.origin) check(req.headers.origin===expected,'拒绝跨站访问','bad_origin',403);
+  check(req.headers['sec-fetch-site']!=='cross-site' || req.method==='GET' && req.headers['sec-fetch-mode']==='navigate','拒绝跨站请求','bad_origin',403);
+}
+async function serve(ctx,req,res) {
+  headers(ctx,req,res);
+  check(/^(GET|HEAD|POST)$/.test(req.method),'请求方法不支持','method_not_allowed',405);
+  check(req.url.startsWith('/') && !req.url.startsWith('//') && !req.url.includes('\\'),'请求地址无效');
+  const url = new URL(req.url,'http://localhost');
+  const path = url.pathname;
+  if (path==='/healthz') return sendJSON(res,200,{ok:ctx.db.get('SELECT 1 ok').ok===1});
+  if (path.startsWith('/api/')) {
+    check(req.method!=='HEAD','请使用 GET 或 POST','method_not_allowed',405);
+    const write=req.method==='POST';
+    if (write) check(req.headers['x-niceapi']==='1','缺少 X-NiceAPI 请求头','bad_origin',403);
+    const data = write ? await body(req,2*1024*1024) : null;
+    const result = await manage(ctx,req,res,url,data);
+    if (!res.writableEnded) sendJSON(res,200,result ?? {ok:true});
+    return;
+  }
+  if (path.startsWith('/v1/') || path.startsWith('/v1beta/')) {
+    const token = keyFrom(req);
+    const key = authorise(ctx.db,token);
+    if (req.method==='GET') {
+      if (path==='/v1/usage') return sendJSON(res,200,getUsage(ctx.db,key));
+      if (path==='/v1/models' || path==='/v1beta/models') {
+        const available=visibleModels(ctx.db,key);
+        if (path==='/v1beta/models') {
+          const candidates=available.filter(m=>expandLanes(ctx.db,m).some(l=>l.target?.enabled && l.weight && l.target.provider==='gemini'));
+          return sendJSON(res,200,{models:candidates.map(m=>({ name:'models/'+m.name,displayName:m.name,outputTokenLimit:m.maxOutput,supportedGenerationMethods:['generateContent','streamGenerateContent'] }))});
+        }
+        const data=available.map(m=>({id:m.name,object:'model',created:Math.floor(m.created/1000),owned_by:'niceapi',kind:m.kind,max_output_tokens:m.maxOutput,pricing:{currency:'USD',unit:'1M tokens or request',version:m.priceId,...m.rate}}));
+        return sendJSON(res,200,{object:'list',data});
+      }
+    }
+    const match=path.match(/^\/v1beta\/models\/(.+):(generateContent|streamGenerateContent)$/);
+    const endpoint=match?'generate':endpoints.get(path);
+    check(req.method==='POST' && endpoint,'未找到中转接口','not_found',404);
+    const input={ endpoint,body:await body(req,ctx.maxBody) };
+    if (match) {
+      try { input.alias=decodeURIComponent(match[1]); } catch { throw new Fault(400,'invalid_model','模型名编码无效'); }
+      input.stream=match[2]==='streamGenerateContent';
+    }
+    return relay(ctx,req,res,input,authorise(ctx.db,token));
+  }
+  const asset = ctx.static.get(path==='/'?'/index.html':path);
+  check(asset && req.method!=='POST','页面不存在','not_found',404);
+  res.writeHead(200,{'content-type':asset.type,'content-length':asset.data.length});
+  res.end(req.method==='HEAD'?null:asset.data);
+}
+export function createApp(opts={}) {
+  const allow = new Set((opts.allow||[]).map(originSetting));
+  const origin=opts.origin?originSetting(opts.origin):null;
+  check(!opts.demo || !origin,'演示模式仅支持本机访问');
+  const setup=opts.setup ? str(opts.setup,'NICEAPI_SETUP_TOKEN',240,16) : rand();
+  const db=opts.db ?? new Store(opts);
+  const ctx={db,allow,origin,secure:origin?.startsWith('https://') || false,
+    setup:db.userCount()?null:setup,signins:new Map(),probes:new Set(),demo:!!opts.demo,
+    client:client(allow,opts.demo),router:new Router(),static:assets(),maxBody:opts.maxBody??8*1024*1024};
+  db.recover();
+  ctx.router.observed.restore(db);
+  const server = http.createServer({requestTimeout:60000,headersTimeout:15000,maxHeaderSize:16*1024},(req,res)=>{
+    serve(ctx,req,res).catch(error=>{
+      if (!req.complete && !req.destroyed) req.resume();
+      errorResponse(res,error,req.url?.split('?')[0]);
+    });
+  });
+  server.keepAliveTimeout = 5000;
+  server.maxHeadersCount = 80;
+  server.maxConnections = 2048;
+  return {
+    ctx,server,
+    listen(port=0,host='127.0.0.1') {
+      check(!opts.demo || host==='127.0.0.1','演示仅允许绑定本机');
+      return new Promise((resolve,reject)=>{
+        server.once('error',reject);
+        server.listen(port,host,()=>{
+          server.removeListener('error',reject);
+          resolve(origin||'http://'+(host.includes(':')?'['+host+']':host)+':'+server.address().port);
+        });
+      });
+    },
+    async close() {
+      if (server.listening) await new Promise(resolve=>server.close(resolve));
+      ctx.client.close();
+      if (!opts.db) db.close();
+    }
+  };
+}

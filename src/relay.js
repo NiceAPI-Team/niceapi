@@ -1,0 +1,161 @@
+import { check, Fault, now, modelName, json, str, id } from './lib.js';
+import { getModel, expandLanes } from './catalog.js';
+import { admit, complete } from './ledger.js';
+import { incoming, outgoing, prepare, supported } from './protocol.js';
+import { upstreamJSON } from './transport.js';
+import { streamReply, streamFailure } from './stream.js';
+import { speed } from './performance.js';
+import { totalIn } from './money.js';
+
+const failover = new Set([401,403,404,429,500,502,503,529]);
+const refused = new Set(['ENOTFOUND','EAI_AGAIN','ECONNREFUSED','EHOSTUNREACH','ENETUNREACH','CERT_HAS_EXPIRED','ERR_TLS_CERT_ALTNAME_INVALID','UNABLE_TO_VERIFY_LEAF_SIGNATURE']);
+export function sendJSON(res, code, value) {
+  if (res.destroyed || res.writableEnded) return;
+  const b = Buffer.from(json(value));
+  res.writeHead(code, { 'content-type':'application/json; charset=utf-8', 'content-length':b.length });
+  res.end(b);
+}
+function retryDelay(res) {
+  const v = res.headers['retry-after'];
+  const n = Number(v);
+  return Math.min(300000, (n > 0 && Number.isFinite(n) ? n * 1000 : Math.max(0, Date.parse(v) - now())) || 10000);
+}
+async function binary(res) {
+  const chunks = [];
+  let size = 0;
+  for await (const b of res) {
+    size += b.length;
+    check(size <= 32 * 1024 * 1024, '上游音频过大', 'invalid_response', 502);
+    chunks.push(b);
+  }
+  check(size, '上游音频为空', 'invalid_response', 502);
+  return Buffer.concat(chunks);
+}
+function upstreamStatus(code) {
+  if ([401,403,404].includes(code)) return 502;
+  if (code >= 400 && code < 500) return code;
+  return code === 504 ? 504 : 502;
+}
+function errorForStatus(code) {
+  return new Fault(upstreamStatus(code), 'upstream_' + code, '上游未完成请求，HTTP ' + code);
+}
+
+export async function relay(ctx, request, res, input, key) {
+  const { db, router } = ctx;
+  const { endpoint, body } = input;
+  const alias = modelName(input.alias ?? body.model);
+  const model = getModel(db, alias);
+  check(model?.enabled && (!key.models.length || key.models.includes(alias)), '该模型不可用或未授权', 'model_not_found', 404);
+  const req = prepare(model, endpoint, body, input.stream);
+  const lanes = expandLanes(db, model);
+  const session = request.headers['x-niceapi-session'];
+  const seed = key.id + ':' + (session ? str(session,'会话标识',160) : '');
+  const plan = router.plan(model,lanes,{ seed, stream:req.stream, sample:{input:req.input,output:req.output},filter:ch=>supported(endpoint,ch.provider) });
+  const choices = plan.filter(p=>!p.reason).slice(0,model.attempts);
+  check(choices.length, '暂无符合协议且可用的线路', 'no_route', 503);
+  const rid = res.getHeader('x-request-id') || id('req');
+  res.setHeader('x-request-id', rid);
+  const ticket = admit(db, { key, model, endpoint, stream:req.stream, input:req.input, output:req.output, requestId:rid, idem:request.headers['idempotency-key'] });
+  const ctrl = new AbortController();
+  const close = () => { if (!res.writableFinished) ctrl.abort(); };
+  res.once('close', close);
+  if (res.destroyed) ctrl.abort();
+  const trail = [];
+  let lastError = new Fault(503,'no_route','没有空闲线路');
+  let final = { status:'failed', error:lastError.code, code:503, trail };
+  let response;
+  try {
+    for (const option of choices) {
+      const lane = lanes.find(l=>l.channel === option.channel);
+      const channel = lane.target;
+      const slot={tokens:req.input+req.output};
+      if (!router.acquire(channel,slot)) continue;
+      const started = now();
+      const timer = AbortSignal.timeout(channel.timeout * 1000);
+      const signal = AbortSignal.any([timer,ctrl.signal]);
+      const state = { delivered:false, started:false, finalUsage:false };
+      const attempt = { id:channel.id, name:channel.name, priority:option.priority, upstream:lane.upstream,
+        policy:model.policy, share:option.share, flags:option.flags, exploring:option.exploring, cold:option.cold, rank:option.rank };
+      trail.push(attempt);
+      const shared = { channel, upstream:lane.upstream, wholesale:lane.cost, trail };
+      let health = 'ignore', retryAfter = 0, responseStream, dispatched = false;
+      try {
+        const target = outgoing(req, lane);
+        const apiKey = db.vault.open(channel.secret, channel.id);
+        signal.throwIfAborted();
+        dispatched = true;
+        responseStream = await ctx.client.send(channel, apiKey, target.path, target.body, signal);
+        attempt.http = responseStream.statusCode;
+        if (attempt.http < 200 || attempt.http >= 300) {
+          if (attempt.http === 429) retryAfter = retryDelay(responseStream);
+          throw errorForStatus(attempt.http);
+        }
+        if (req.stream) {
+          check(String(responseStream.headers['content-type']).toLowerCase().includes('text/event-stream'), '上游未返回事件流', 'invalid_stream', 502);
+          await streamReply(req,channel,responseStream,res,ticket,signal,state);
+        } else if (endpoint === 'speech') {
+          const mime = String(responseStream.headers['content-type'] || '').split(';')[0];
+          check(/^audio\/[a-z0-9.+-]+$|^application\/octet-stream$/i.test(mime),'无效音频类型','invalid_response',502);
+          response = { type:mime, body:await binary(responseStream) };
+        } else {
+          const answer = incoming(req,channel,await upstreamJSON(responseStream),rid);
+          state.usage = answer.usage;
+          state.returned = answer.returned;
+          response = { body:answer.payload };
+        }
+        signal.throwIfAborted();
+        health = 'ok';
+        attempt.outcome = 'ok';
+        final = { ...shared, status:'ok', code:200, usage:state.usage, returned:state.returned, ttft:state.ttft ?? now() - ticket.ts };
+        break;
+      } catch (error) {
+        const canceled = ctrl.signal.aborted;
+        const timeout = timer.aborted;
+        const beforeConnect = refused.has(error.code) || error.code === 'unsafe_url' || error.code === 'blocked_origin';
+        const directFailure = attempt.http != null && (attempt.http < 200 || attempt.http >= 300);
+        const definite = !dispatched || directFailure || beforeConnect || error.code === 'error_envelope' || error.code === 'stream_error' && !state.started;
+        const retryable = !canceled && !timeout && !state.started &&
+          (failover.has(attempt.http) || refused.has(error.code) || error.code === 'stream_error' || error.code === 'error_envelope');
+        if (canceled) lastError = new Fault(499, 'client_cancelled','客户端取消请求');
+        else if (timeout) lastError = new Fault(504, 'upstream_timeout','上游超时');
+        else if (error instanceof Fault) lastError = error;
+        else lastError = new Fault(502, beforeConnect ? 'connection_failed' : 'upstream_io','与上游通信失败');
+        health = canceled ? 'cancel' : retryable || lastError.status >= 500 ? 'failed' : 'ignore';
+        const more = retryable && trail.length < choices.length;
+        attempt.outcome = more ? 'retry' : canceled ? 'cancelled' : 'stop';
+        attempt.error = lastError.code;
+        final = { ...shared, status:canceled ? 'cancelled' : state.started ? 'partial' : 'failed', error:lastError.code,
+          code:lastError.status, usage:state.finalUsage ? state.usage : null, delivered:state.delivered,
+          uncertain:!definite, returned:state.returned, ttft:state.ttft };
+        if (!more) break;
+      } finally {
+        attempt.elapsed = now() - started;
+        if (responseStream && !responseStream.complete) responseStream.destroy();
+        attempt.ttft=state.ttft==null?null:Math.max(0,ticket.ts+state.ttft-started);
+        attempt.tps=speed(state);
+        attempt.sample=health;
+        const actual=state.usage?totalIn(state.usage)+state.usage.output:!dispatched?0:null;
+        router.finish(channel.id,health,attempt.ttft??attempt.elapsed,retryAfter,{
+          upstream:lane.upstream,slot,actual,tps:attempt.tps,elapsed:attempt.elapsed,stream:req.stream,latency:attempt.ttft
+        });
+      }
+    }
+  } finally {
+    res.off('close', close);
+    const result = complete(db,ticket,final);
+    if (!res.headersSent && !res.destroyed) {
+      res.setHeader('x-niceapi-charge-nano-usd', String(result.charged));
+      res.setHeader('x-niceapi-status', result.status);
+    }
+  }
+  if (res.destroyed) return;
+  if (final.status !== 'ok') {
+    if (res.headersSent) { res.end(streamFailure(endpoint, lastError.code, rid)); return; }
+    throw lastError;
+  }
+  if (req.stream) res.end();
+  else if (response.type) {
+    res.writeHead(200, { 'content-type':response.type, 'content-length':response.body.length });
+    res.end(response.body);
+  } else sendJSON(res,200,response.body);
+}
