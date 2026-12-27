@@ -2,6 +2,7 @@ import { $, $$, h, show, store, api, button, square, icon, pill, heading, table,
 import {usageFields, usageFrom, receiptLines} from './logs.js';
 
 import {features} from './ui.js';
+import {variantEditor,addSpec,changeKind,readVariants,specName} from './variants.js';
 const autoPolicies=['adaptive','latency','throughput','economy'];
 const descriptions={
   adaptive:'综合首字耗时、预计生成时间、负载和失败率，自动选择最合适的线路。',
@@ -21,7 +22,7 @@ function rateValues(prefix,rate={}) {
 }
 function rateEditor(prefix,rate,wholesale=false) {
   const mode=rate?.mode || (wholesale?'none':'tokens');
-  const modes={...(wholesale?{none:'暂不记录'}:{}),tokens:'按 Token',request:'按请求',free:'明确免费'};
+  const modes={...(wholesale?{none:'暂不记录'}:{}),tokens:'按 Token',request:'按请求',variants:'按规格',free:'明确免费'};
   return h`<div class="rate-editor" data-prefix="${prefix}">
     <div class="split"><b>${wholesale?'采购成本':'对外售价'}</b>${select(prefix+'mode',modes,mode,wholesale?'采购计费方式':'售价计费方式')}</div>
     <div class="rate-tokens flow" ${mode==='tokens'?'':'hidden'}>
@@ -36,6 +37,7 @@ function rateEditor(prefix,rate,wholesale=false) {
       </details>
     </div>
     <div class="rate-request" ${mode==='request'?'':'hidden'}>${field('美元 / 次',amount(prefix+'each',rate?.each??'','必填'))}</div>
+    ${variantEditor(prefix,store.variantKind,rate)}
     <div class="rate-free" ${mode==='free'?'':'hidden'}>${note(wholesale?'此线路采购成本记为零。':'该模型以零元结算。免费请求仍计入请求数和并发。','warn')}</div>
   </div>`;
 }
@@ -43,6 +45,7 @@ function getRate(d,p) {
   const mode=d[p+'mode'];
   if(mode==='none')return null;
   if(mode==='free')return {mode};
+  if(mode==='variants')return readVariants(p);
   if(mode==='request')return {mode,each:d[p+'each']};
   const card=prefix=>Object.fromEntries(fields.filter(k=>d[prefix+k]?.trim()).map(k=>[k,d[prefix+k].trim()]));
   const out={mode,...card(p)};
@@ -112,6 +115,7 @@ function openModel(name,id,upstream='',template) {
   const old=modelByName(name);
   const m=template||old||{name:upstream,lanes:[{channel:id,upstream}]};
   store.editModel=old;
+  store.variantKind=m.kind||'chat';
   store.laneSeq=m.lanes.length;
   store.preview=null;
   const content=h`${m.importing?note('请核对模型类型、额度换算、缓存与输出倍率。旧站的内置规则无法完整推断。当前默认暂停调用，核对后可手动启用。','warn'):''}
@@ -130,14 +134,25 @@ function openModel(name,id,upstream='',template) {
     <details><summary>自定义计费样例</summary>${usageFields({input:1000,output:300})}</details>
     <div id="preview-result"></div>`;
   dialog(old?'编辑模型':'创建模型',form('model',content,h`${button('close','取消')}${submit('预览变更','forward')}`),'drawer large',old?'当前配置 v'+old.version+' · 生效价表 #'+old.priceId:'定义外部名称、价格和候选线路。');
+  syncChoices();
+}
+function syncChoices(){
+  const kind=store.variantKind;
+  for(const mode of $$('.rate-editor .split select')){
+    const option=mode.querySelector('[value=variants]');
+    option.hidden=option.disabled=!['image','imageEdit','video'].includes(kind);
+    const tokens=mode.querySelector('[value=tokens]');
+    tokens.hidden=tokens.disabled=['image','imageEdit','video','speech','translation','transcription','rerank','moderation'].includes(kind);
+    if(tokens.disabled&&mode.value==='tokens'){mode.value='request';change(mode);}
+  }
 }
 store.openModel=openModel;
 
 function previewRows(preview) {
   const rows=preview.changes;
   const sample=preview.sample;
-  return h`<div class="info-block preview"><h3>发布前核对</h3><p>按 ${num(sample.input)} 普通输入、${num(sample.read+sample.write+sample.write1h)} 缓存、${num(sample.output)} 输出试算。</p>
-    ${table(['模型','当前价格','变更后','差额'],rows.map(c=>h`<tr><td>${c.name}</td><td>${usd(c.before,true)}</td><td>${usd(c.after,true)}</td><td>${c.delta==null?'新增':(c.delta>0?'+':'')+usd(c.delta,true)}</td></tr>`),'receipt-lines')}
+  return h`<div class="info-block preview"><h3>发布前核对</h3>${rows.some(r=>r.lines[0]?.spec)?h`<p>规格价表示例按首个规格的一张图片或 5 秒视频试算。其他规格可在费用试算中切换。</p>`:h`<p>按 ${num(sample.input)} 普通输入、${num(sample.read+sample.write+sample.write1h)} 缓存、${num(sample.output)} 输出试算。</p>`}
+    ${table(['模型','当前价格','变更后','差额'],rows.map(c=>h`<tr><td>${c.name}${c.lines[0]?.spec?h`<small class="sub">${specName(c.lines[0].spec)}</small>`:''}</td><td>${usd(c.before,true)}</td><td>${usd(c.after,true)}</td><td>${c.delta==null?'—':(c.delta>0?'+':'')+usd(c.delta,true)}</td></tr>`),'receipt-lines')}
     ${rows.length===1?receiptLines(rows[0]):''}
     ${rows.map(c=>h`${c.history?.matched?note(h`<b>${c.name} · 近 7 天用量回放</b><br>按最近 ${c.history.matched} 笔相同用量，当前价 ${usd(c.history.before,true)}，新价 ${usd(c.history.after,true)}。${c.history.more?'仅取最近样本。':''}未含退款和预留封顶，历史账单保持不变。`):''}
       ${c.warnings.map(w=>note(c.name+' · '+w,'warn','alert'))}`)}
@@ -174,6 +189,7 @@ function addLane() {
   const temp=document.createElement('div');
   show(temp,laneEditor({channel:next.id,upstream:f.elements.name.value},store.laneSeq++));
   $('#lanes').append(temp.firstElementChild);
+  syncChoices();
   $('#lanes').lastElementChild.scrollIntoView({block:'center'});
 }
 function removeLane(prefix,el) {
@@ -202,6 +218,8 @@ async function bulk(f,d) {
 export const actions={
   'new-model':()=>openModel(),'edit-model':v=>openModel(v),
   'add-lane':addLane,'remove-lane':removeLane,
+  'add-variant':(p,el)=>{invalidate(el.form);addSpec(p,el);},
+  'remove-variant':(_,el)=>{invalidate(el.form);el.closest('[data-variant]').remove();},
   'bulk-price':editBatch,
   'clone-model':v=>{const m=modelByName(v);openModel('',null,'',{...m,name:m.name+'-copy',enabled:false});}
 };
@@ -217,14 +235,11 @@ export function change(el) {
     $('#auto-options').hidden=!autoPolicies.includes(el.value);
   }
   if(el.name==='kind'&&$('#count-config'))$('#count-config').hidden=!['chat','responses'].includes(el.value);
-  if(el.name==='kind'&&['speech','rerank','image','imageEdit','transcription','translation','moderation'].includes(el.value)) {
-    const mode=f.elements.sellmode;
-    if(mode.value==='tokens'){mode.value='request';change(mode);}
-  }
+  if(el.name==='kind'){changeKind(f,el.value);syncChoices();}
   const r=el.closest('.rate-editor');
   if(!r)return;
   if(el.name===r.dataset.prefix+'mode') {
-    for(const key of ['tokens','request','free'])$('.rate-'+key,r).hidden=key!==el.value;
+    for(const key of ['tokens','request','free','variants'])$('.rate-'+key,r).hidden=key!==el.value;
   }
   if(el.name===r.dataset.prefix+'tier')$('.tier-fields',r).hidden=!el.checked;
 }

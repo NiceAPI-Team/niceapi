@@ -37,6 +37,10 @@
 - [复测停用密钥 #8515](https://github.com/QuantumNous/new-api/issues/8515) 和 [多密钥异步任务 #7789](https://github.com/QuantumNous/new-api/issues/7789) 提醒我们将凭据的生命周期与完整线路绑定。目前一个渠道对应一份加密凭据，相同端点的不同凭据可拆成独立渠道，分别计算健康度。
 - [过期请求覆盖编辑界面 #5174](https://github.com/QuantumNous/new-api/issues/5174) 和 [兑换码多选 #6481](https://github.com/QuantumNous/new-api/issues/6481) 用于复查控制台。重点关注切换编辑对象后迟到的数据、批量操作的对象范围和能否恢复。
 
+## 异步任务与媒体
+
+结合[独立的任务预检需求 #7961](https://github.com/QuantumNous/new-api/issues/7961)、[图片视频按参数定价 #3449](https://github.com/QuantumNous/new-api/issues/3449)、[多凭据轮询 #7789](https://github.com/QuantumNous/new-api/issues/7789)和[退款与请求编号 #4609](https://github.com/QuantumNous/new-api/issues/4609)，NiceAPI 将任务查询、价格快照和结果权限绑定到同一订单。实际验收覆盖同账号连续查询、服务重启后只查询不重发、应用用户不能互查、上游账号更换后转核对，以及执行中改价不影响旧订单。实际协议范围见[视频任务说明](tasks.md)。
+
 ## 直接核对源码后的决定
 
 同档权重为 80 和 20、没有会话亲和时，新版 New API 的[内存分支](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/model/channel_cache.go#L209-L247)按相对权重选取。[数据库分支](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/model/ability.go#L163-L227)给两项各加 10 并使用小于等于的判断。[随机函数](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/common/utils.go#L251-L254)从 0 开始。枚举 0 到 119 共 120 种取值，第一条占 91 个。NiceAPI 只保留一套路由计算。权重 0 明确表示停用，所有线路都为 0 时不发布启用配置。

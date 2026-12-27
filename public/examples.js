@@ -3,7 +3,7 @@ export const paths={
   speech:'/v1/audio/speech',rerank:'/v1/rerank',messages:'/v1/messages',generate:'/v1beta/models/{model}:generateContent',
   countMessages:'/v1/messages/count_tokens',countResponses:'/v1/responses/input_tokens',countGenerate:'/v1beta/models/{model}:countTokens',
   transcription:'/v1/audio/transcriptions',translation:'/v1/audio/translations',imageEdit:'/v1/images/edits',
-  moderation:'/v1/moderations',completion:'/v1/completions'
+  moderation:'/v1/moderations',completion:'/v1/completions',video:'/v1/video/tasks'
 };
 export const multipart=new Set(['transcription','translation','imageEdit']);
 export const pathFor=(name,kind)=>paths[kind].replace('{model}',encodeURIComponent(name));
@@ -66,6 +66,7 @@ export function sample(name,kind) {
     case 'countGenerate':return {contents:[{role:'user',parts:[{text:'NiceAPI'}]}]};
     case 'countResponses':return {model,input:'Hello'};
     case 'moderation':return {model,input:'Hello'};
+    case 'video':return {model,content:[{type:'text',text:'Morning clouds drift over a blue mountain lake.'}],resolution:'720p',duration:5,generate_audio:false};
     case 'completion':return {model,prompt:'NiceAPI',max_tokens:80};
     case 'transcription':case 'translation':return {model,response_format:'json'};
     case 'imageEdit':return {model,prompt:'Change the background to ochre.'};
@@ -90,7 +91,7 @@ import requests
 response = requests.post(
     "${url}",
     headers={"Authorization": "Bearer " + os.environ["NICEAPI_KEY"]},
-    json=${text.replaceAll('\n','\n    ')},
+    json=${text.replaceAll('\n','\n    ').replace(/: (true|false)(?=,|\n)/g,(_,v)=>': '+(v==='true'?'True':'False'))},
     timeout=90,
 )
 response.raise_for_status()

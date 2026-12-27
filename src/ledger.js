@@ -77,7 +77,7 @@ export function complete(db, ticket, result) {
   const billable = successful || result.delivered;
   const uncertain = result.uncertain && !usage;
   const needsUsage = rate.mode === 'tokens' && billable && !usage;
-  let review = needsUsage || (uncertain && amount > 0);
+  let review = !!result.forceReview || needsUsage || (uncertain && amount > 0);
   const actual = usage ? counts(usage) : null;
   let detail=null, cost=null, issue;
   try {

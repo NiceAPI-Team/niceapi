@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS response_links (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS link_expiry ON response_links(expires);
 CREATE INDEX IF NOT EXISTS link_owner ON response_links(key);
+CREATE INDEX IF NOT EXISTS link_model ON response_links(model);
+CREATE INDEX IF NOT EXISTS link_channel ON response_links(channel);
 `;
 const hour=3600000;
 const epoch=(db,c)=>db.setting('channel_epoch:'+c)??1;

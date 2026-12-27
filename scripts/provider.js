@@ -11,6 +11,7 @@ const googleUsage = { promptTokenCount:120,cachedContentTokenCount:40,candidates
 
 export async function fixture({delay=0,capture=false,override}={}) {
   const calls = [];
+  const tasks=new Map();
   let count = 0;
   async function handle(req,res) {
     const buf = [];
@@ -46,6 +47,22 @@ export async function fixture({delay=0,capture=false,override}={}) {
     if (scenario==='envelope') return data({error:{message:'fixture error'}});
     if (scenario==='redirect') {res.writeHead(302,{location:'/never'});res.end();return;}
     if (scenario==='broken') {res.end('not json');return;}
+    if(path.endsWith('/contents/generations/tasks')){
+      if(scenario==='no-id')return data({message:'unknown'});
+      const id='cgt-'+count;
+      tasks.set(id,{duration:body.duration,resolution:body.resolution,generate_audio:body.generate_audio,check:0,scenario,model});
+      if(tasks.size>2000)tasks.delete(tasks.keys().next().value);
+      return data({id});
+    }
+    if(path.includes('/contents/generations/tasks/')){
+      const id=path.split('/').at(-1),job=tasks.get(id);
+      if(!job||job.scenario!==scenario)return sendJSON(res,404,{error:{message:'unknown task'}});
+      if(scenario==='poll-error')return sendJSON(res,503,{error:{message:'try later'}});
+      if(!job.check++)return data({id,model:job.model,status:'running'});
+      const status=({rejected:'failed',cancelled:'cancelled',expired:'expired'})[scenario]||'succeeded';
+      return data({id,model:job.model,status,duration:job.duration+(scenario==='mismatch'?1:0),resolution:job.resolution,generate_audio:job.generate_audio,
+        content:{video_url:'https://example.invalid/demo-video?signature=private-url'},usage:{completion_tokens:170,total_tokens:170}});
+    }
     if (path.endsWith('/models')) {
       if (path.includes('/v1beta/')) return data({models:[{name:'models/orbit-flash'},{name:'models/orbit-pro'}]});
       const list = path.startsWith('/claude/')?['lumen','lumen-small']:['nova','nova-mini','vector-3','prism','sonic','rerank-v1'];

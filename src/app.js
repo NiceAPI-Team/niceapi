@@ -10,6 +10,8 @@ import { visibleModels, expandLanes, getModel } from './catalog.js';
 import { endpoints, prepare, rated } from './protocol.js';
 import { uploads, upload } from './uploads.js';
 import { bindContext,forget } from './continuity.js';
+import { videoPaths } from './video.js';
+import { JobWorker,jobPage } from './jobs.js';
 import { clientAddress,compileNetworks,protect,allowedLanes } from './policy.js';
 import { requestPlan, priceCheck } from './capabilities.js';
 import { relay, sendJSON } from './relay.js';
@@ -70,6 +72,7 @@ function estimate(ctx,key,data,headers) {
   if (Object.hasOwn(key.modelCaps,name)) scope(key.modelCaps[name],'key=? AND model=?',[key.id,name],since);
   const available=balances.length?Math.min(...balances):null;
   return {model:name,price_version:model.priceId,currency:'USD',reserve:usd(limit),available:usd(available),history_estimate:req.history??0,redactions,
+    selection:model.rate.mode==='variant'?model.rate:undefined,
     ...condition,required,budget_ok:!funds.paused&&(available==null||limit<=available),route_available:candidates.length>0,input_estimate:req.input,max_output:req.output,
     subscription_reserve:usd(funds.s?.active?Math.min(funds.s.available,limit):0),wallet_reserve:usd(funds.wallet?Math.max(0,limit-(funds.s?.available??0)):0)};
 }
@@ -154,7 +157,8 @@ async function serve(ctx,req,res) {
     res.end(content);
     return;
   }
-  if (path.startsWith('/api/')) {
+  const videoPath=videoPaths.find(v=>path===v||path.startsWith(v+'/'));
+  if (path.startsWith('/api/') && !videoPath) {
     check(req.method!=='HEAD','请使用 GET 或 POST','method_not_allowed',405);
     const write=req.method==='POST';
     if (write) check(req.headers['x-niceapi']==='1','缺少 X-NiceAPI 请求头','bad_origin',403);
@@ -163,11 +167,17 @@ async function serve(ctx,req,res) {
     if (!res.writableEnded) sendJSON(res,200,result ?? {ok:true});
     return;
   }
-  if (path.startsWith('/v1/') || path.startsWith('/v1beta/')) {
+  if (path.startsWith('/v1/') || path.startsWith('/v1beta/') || videoPath) {
     const token = keyFrom(req);
     req.nicePeer=clientAddress(req,ctx.trusted);
     const key = authorise(ctx.db,token,req.nicePeer);
     if(key.grace)res.setHeader('x-niceapi-key-retire-at',new Date(key.grace.expires).toISOString());
+    if(videoPath){
+      const handle=path.slice(videoPath.length+1);
+      if(req.method==='GET')return sendJSON(res,200,jobPage(ctx.db,key,handle,url.searchParams));
+      check(path===videoPath&&req.method==='POST','任务路径或请求方法无效','method_not_allowed',405);
+      return relay(ctx,req,res,{endpoint:'video',body:await body(ctx,req,ctx.maxBody)},token);
+    }
     if (path==='/v1/responses/forget' && req.method==='POST') {
       const data=await body(ctx,req,4096);
       return sendJSON(res,200,forget(ctx.db,authorise(ctx.db,token,req.nicePeer),data.id));
@@ -195,7 +205,7 @@ async function serve(ctx,req,res) {
         }
         return render(available.map(m=>({id:m.name,object:'model',created:Math.floor(m.created/1000),owned_by:'niceapi',kind:m.kind,max_output_tokens:m.maxOutput,
           native_count:!!m.tuning?.allowCount&&['chat','responses'].includes(m.kind),continuation_hours:m.tuning?.continuationHours??0,
-          pricing:{currency:'USD',unit:'1M tokens or request',version:m.priceId,...m.rate}})));
+          pricing:{currency:'USD',unit:m.rate.mode==='tokens'?'1M tokens':'request',version:m.priceId,...m.rate}})));
       }
     }
     const match=path.match(/^\/v1beta\/models\/(.+):(generateContent|streamGenerateContent|countTokens)$/);
@@ -227,6 +237,7 @@ export function createApp(opts={}) {
     client:client(allow,opts.demo),router:new Router(),static:assets(),maxBody:opts.maxBody??8*1024*1024,
     incoming:0,incomingLimit:opts.incomingLimit??128*1024*1024};
   db.recover();
+  ctx.jobs=new JobWorker(ctx,opts);
   ctx.router.observed.restore(db);
   const pending=new Set();
   const server = http.createServer({requestTimeout:60000,headersTimeout:15000,maxHeaderSize:16*1024},(req,res)=>{
@@ -247,11 +258,13 @@ export function createApp(opts={}) {
         server.once('error',reject);
         server.listen(port,host,()=>{
           server.removeListener('error',reject);
+          ctx.jobs.schedule();
           resolve(origin||'http://'+(host.includes(':')?'['+host+']':host)+':'+server.address().port);
         });
       });
     },
     async close() {
+      await ctx.jobs.close();
       if (server.listening) await new Promise(resolve=>server.close(resolve));
       await Promise.allSettled(pending);
       ctx.client.close();

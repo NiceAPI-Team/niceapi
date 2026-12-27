@@ -4,6 +4,7 @@ import { securitySchema } from './security.js';
 import { subscriptionSchema } from './subscriptions.js';
 import { importSchema } from './imports.js';
 import { continuitySchema } from './continuity.js';
+import { jobSchema } from './video.js';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -111,7 +112,7 @@ export class Store {
     try {
       this.db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;');
       const v = this.get('PRAGMA user_version').user_version;
-      check(v <= 6, '数据版本高于当前程序，请使用匹配版本');
+      check(v <= 7, '数据版本高于当前程序，请使用匹配版本');
       this.tx(() => {
         this.db.exec(schema);
         if (v===1 && !this.all('PRAGMA table_info(requests)').some(c=>c.name==='outcome')) {
@@ -144,7 +145,8 @@ export class Store {
         this.db.exec(subscriptionSchema);
         this.db.exec(importSchema);
         this.db.exec(continuitySchema);
-        this.db.exec('PRAGMA user_version=6');
+        this.db.exec(jobSchema);
+        this.db.exec('PRAGMA user_version=7');
       });
     } catch (error) { this.close(); throw error; }
   }
@@ -216,7 +218,7 @@ export class Store {
   recover() {
     const ts = now();
     this.tx(() => {
-      const changed = this.run("UPDATE requests SET status='review', ended=?,elapsed=?-started,error='restart_unknown' WHERE status='pending'", ts, ts).changes;
+      const changed = this.run("UPDATE requests SET status='review', ended=?,elapsed=?-started,error='restart_unknown' WHERE status='pending' AND NOT EXISTS (SELECT 1 FROM video_tasks j WHERE j.request=requests.id AND j.next IS NOT NULL)", ts, ts).changes;
       if (changed) this.log('system', 'recover', 'requests', { count: changed });
       this.run('DELETE FROM sessions WHERE expires <= ?', ts);
       this.run('DELETE FROM response_links WHERE expires <= ?',ts);

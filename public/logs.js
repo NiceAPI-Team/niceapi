@@ -1,7 +1,8 @@
 import { $, h, store, show, role, isAdmin, icon, pill, badge, button, square, heading, section, empty, table, select, optionMap, ranges, status, num, pct, short, usd, decimal, time, ms, api, params, field, amount, numeric, input, note, dataOf, close, dialog, form, foot, confirmAction, rateNames, def, searchBox, submit, reason, policy } from './ui.js';
 
+import {taskPill} from './tasks.js';
 const endpointLabels={chat:'Chat',messages:'Messages',generate:'Gemini',responses:'Responses',embedding:'向量',speech:'语音',image:'图像',rerank:'重排',
-  completion:'文本补全',moderation:'内容审核',imageEdit:'图像编辑',transcription:'语音转写',translation:'语音翻译',countResponses:'Responses 计数',countMessages:'Messages 计数',countGenerate:'Gemini 计数'};
+  completion:'文本补全',moderation:'内容审核',video:'视频任务',imageEdit:'图像编辑',transcription:'语音转写',translation:'语音翻译',countResponses:'Responses 计数',countMessages:'Messages 计数',countGenerate:'Gemini 计数'};
 const logStates=Object.fromEntries(['ok','failed','partial','pending','review','cancelled','confirmed','released'].map(k=>[k,status[k]]));
 const title={missing_usage:'上游缺少完整用量',upstream_timeout:'上游超时',upstream_429:'上游限流',upstream_503:'服务不可用',client_cancelled:'客户端主动取消',stream_error:'流式会话中断',truncated_stream:'流式响应未完整结束',restart_unknown:'进程重启后结果未知',upstream_io:'上游连接中断',error_envelope:'上游返回错误对象',bad_response:'上游响应不匹配',connection_failed:'无法连接上游'};
 export function unitPrice(rate,k) {
@@ -16,7 +17,7 @@ export function receiptLines(bill) {
   if(!bill)return '';
   const lines=bill.lines||[];
   return h`${bill.tier?note('本次按长上下文档位计费。'):''}
-    ${table(['计费项目','数量','单价 · USD','小计'],lines.map(l=>h`<tr><td>${rateNames[l.kind]||l.kind}</td><td>${num(l.quantity)}</td><td>$${l.unit}${['request','free'].includes(l.kind)?' / 次':' / 1M'}</td><td>${usd(l.amount,true)}</td></tr>`),'receipt-lines')}
+    ${table(['计费项目','数量','单价 · USD','小计'],lines.map(l=>h`<tr><td>${l.spec||rateNames[l.kind]||l.kind}</td><td>${num(l.quantity)}</td><td>$${l.unit}${l.kind==='second'?' / 秒':l.kind==='image'?' / 张':['request','free'].includes(l.kind)?' / 次':' / 1M'}</td><td>${usd(l.amount,true)}</td></tr>`),'receipt-lines')}
     ${bill.uncovered?def('超出预留上限，平台承担',usd(bill.uncovered,true)):''}
     ${(bill.credits||[]).map(c=>def('已退回 · '+time(c.at),'−'+usd(c.amount,true)+(c.note?' · '+c.note:'')))}`;
 }
@@ -84,6 +85,9 @@ async function receipt(id) {
   const bill=h`<div class="split"><div class="price-result"><small>计费总额 · USD</small><strong>${usd(r.charged,true)}</strong></div>
     <div>${badge(r.status)} ${r.outcome && r.status!==r.outcome?pill('请求'+(status[r.outcome]||r.outcome)):''}</div></div>
     ${r.error?note((title[r.error]||r.error)+' · '+r.error,r.status==='review'?'warn':'neutral','info'):''}
+    ${r.task?block('异步任务',h`<dl>${def('任务状态',taskPill(r.task.phase))}${def('任务编号',r.task.id)}
+      ${def('下单规格',r.task.spec.resolution+' · '+r.task.spec.duration+' 秒 · '+(r.task.spec.generate_audio?'有声':'无声'))}${def('状态更新',time(r.task.updated,'long'))}</dl>
+      ${note('原密钥持有者可在体验台的接口调试中查看结果。此处仅展示状态和费用。')}`):''}
     ${r.status==='review'?note('已保留 '+usd(r.hold,true)+'，未按估算扣费。'+(isAdmin()?'请根据供应商明细补录或释放。':'需要管理员核实用量。'),'warn','alert'):''}
     ${r.funding?.subscription||r.funding?.wallet||r.funding?.walletHeld?block('结算来源',h`<dl>
       ${r.funding.name?def('套餐',r.funding.name+' · '+time(r.funding.cycle,'long')):''}

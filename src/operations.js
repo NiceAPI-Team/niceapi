@@ -1,6 +1,7 @@
 import { now, day, parse } from './lib.js';
 import { models, expandLanes, listChannels } from './catalog.js';
 import { projects, listKeys } from './access.js';
+import { sampleModel } from './money.js';
 
 function inspection(db) {
   return db.all("SELECT coalesce(error,'unknown') error,model,count(*) n FROM requests WHERE started>=? AND outcome IN ('failed','partial') GROUP BY error,model ORDER BY n DESC LIMIT 8",now()-day);
@@ -22,11 +23,13 @@ export function health(ctx,user) {
   for (const m of models(db)) {
     if (!m.enabled) continue;
     const stream=['chat','responses','completion'].includes(m.kind);
-    const plan=router.plan(m,expandLanes(db,m),{preview:true,stream});
+    const example=sampleModel(m);
+    const plan=router.plan(example,expandLanes(db,example),{preview:true,stream});
     const active=plan.filter(p=>!p.reason);
     if (!active.length) add('bad','offline',m.name+' 当前没有可用线路','检查是否所有上游均暂停、超出限额或无法达到设定的性能目标。','simulate',m.name);
     else if(active.length===1 && m.attempts>1) add('neutral','single',m.name+' 仅一条候选线路','此时无法自动切换。需要冗余时请添加第二个渠道。','edit-model',m.name);
     for(const lane of plan) {
+      if(example.rate.mode==='variant')lane.example={spec:example.rate.spec,quantity:example.rate.quantity,unit:example.rate.unit};
       const ch=list.find(c=>c.id===lane.channel);
       if(!ch || !lane.weight || !ch.enabled)continue;
       lines.push({...lane,model:m.name,name:ch.name,policy:m.policy,window:m.tuning.window});

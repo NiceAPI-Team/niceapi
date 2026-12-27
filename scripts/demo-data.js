@@ -21,6 +21,8 @@ export function seed(ctx,origin) {
     {name:'vector-3',kind:'embedding',rate:token(.03,0),policy:'cost',lanes:[lane(w,'vector-3',token(.017,0)),lane(e,'vector-3',token(.02,0))]},
     {name:'sample/complete',kind:'completion',rate:token(.3,1),lanes:[lane(w,'complete',token(.2,.8))]},
     {name:'sample/respond',kind:'responses',rate:token(1,3),lanes:[lane(e,'respond',token(.7,2))],tuning:{allowCount:true}},
+    {name:'sample/video',kind:'video',rate:{mode:'variants',unit:'second',values:{'720p:silent':'0.05','720p:audio':'0.08','1080p:silent':'0.09','1080p:audio':'0.12'}},
+      lanes:[lane(w,'video-demo',{mode:'variants',unit:'second',values:{'720p:silent':'0.04','720p:audio':'0.065','1080p:silent':'0.07','1080p:audio':'0.1'}})]},
     ...Object.entries({image:'0.04',imageEdit:'0.05',rerank:'0.001',speech:'0.015',transcription:'0.01',translation:'0.02',moderation:'0.001'})
       .map(([kind,each])=>({name:'sample/'+kind,kind,rate:{mode:'request',each},lanes:[lane(w,kind,{mode:'request',each:String(Number(each)/2)})]}))
   ];

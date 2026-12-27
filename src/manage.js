@@ -8,7 +8,7 @@ import {
   exists, current, saveChannel, archiveChannel, listChannels, models, getModel,
   visibleModels, expandLanes, batch, rollback, archiveModel
 } from './catalog.js';
-import { counts, invoice } from './money.js';
+import { counts, invoice, sampleModel } from './money.js';
 import { supported } from './protocol.js';
 import { capabilityList } from './capabilities.js';
 import { discover } from './transport.js';
@@ -29,7 +29,7 @@ function state(ctx,user) {
   };
 }
 function simulate(ctx,data) {
-  const model = exists(getModel(ctx.db,modelName(data.name)),'模型');
+  const model = sampleModel(exists(getModel(ctx.db,modelName(data.name)),'模型'),data.sample);
   const sample = counts(data.sample ?? {input:1000,output:300});
   const exclude = new Set(list(data.exclude ?? [],32,'模拟停用'));
   const endpoint = choice(data.endpoint || model.kind,model.kind==='chat'?['chat','messages','generate','responses']:[model.kind],'请求类型');
@@ -102,14 +102,16 @@ export async function manage(ctx,req,res,url,data) {
       const sample=counts(data.sample);
       const kind=str(data.kind,'模型类型');
       return visibleModels(db,projectKey(db,user)).filter(m=>m.kind===kind).map(m=>{
-        const quote=invoice(m.rate,sample);
+        if(m.rate.mode==='variants'&&(!data.sample?.spec||!Object.hasOwn(m.rate.values,data.sample.spec)))return {name:m.name,mode:m.rate.mode,amount:null};
+        const quote=invoice(sampleModel(m,data.sample).rate,sample);
         return {name:m.name,mode:m.rate.mode,tier:quote.tier,amount:quote.amount};
-      }).sort((a,b)=>a.amount-b.amount);
+      }).sort((a,b)=>(a.amount??Infinity)-(b.amount??Infinity));
     }
     if (path==='quote') {
       const model = exists(getModel(db,modelName(data.name)),'模型');
       check(user.role==='admin'||visibleModels(db,projectKey(db,user)).some(m=>m.name===model.name),'模型不可用','model_not_found',404);
-      return { ...invoice(model.rate,counts(data.sample)), rate:model.rate, priceId:model.priceId };
+      const offer=sampleModel(model,data.sample);
+      return { ...invoice(offer.rate,counts(data.sample)), rate:offer.rate, priceId:model.priceId };
     }
     if (group==='keys') {
       if (!action) return saveKey(db,user,data,item);

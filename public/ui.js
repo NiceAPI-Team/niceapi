@@ -11,7 +11,7 @@ export const canEdit=()=>store.me?.user?.role!=='viewer';
 export const role={admin:'管理员',member:'项目成员',viewer:'只读成员'};
 export const policy={adaptive:'智能择优',throughput:'生成速度优先',latency:'低延迟优先',economy:'达标后选低价',balanced:'负载均衡',weighted:'按权重分流',cost:'成本优先',sticky:'会话亲和'};
 export const features={tools:'工具调用',vision:'图片理解',structured:'结构化输出',audio:'音频',stream:'流式响应'};
-export const kinds={chat:'对话',responses:'Responses',completion:'文本补全',embedding:'向量',rerank:'重排',image:'图像生成',imageEdit:'图像编辑',speech:'语音合成',transcription:'语音转写',translation:'语音翻译',moderation:'内容审核'};
+export const kinds={chat:'对话',responses:'Responses',completion:'文本补全',embedding:'向量',rerank:'重排',image:'图像生成',imageEdit:'图像编辑',video:'视频任务',speech:'语音合成',transcription:'语音转写',translation:'语音翻译',moderation:'内容审核'};
 export const providers={openai:'OpenAI 兼容',anthropic:'Anthropic',gemini:'Gemini'};
 export const periods={month:'每月',day:'每日',lifetime:'累计'};
 export const ranges={today:'今天','24h':'近 24 小时','7d':'近 7 天','30d':'近 30 天',month:'本月',all:'全部时间',custom:'自定义日期'};

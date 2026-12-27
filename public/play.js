@@ -5,7 +5,7 @@ let active, pending;
 const quotes=new WeakMap();
 const checks=new WeakMap();
 import {codeFor,protocols} from './examples.js';
-import {lab,labBusy,labChange,labActions,runLab,stopLab} from './lab.js';
+import {lab,labBusy,labChange,labActions,runLab,stopLab,resetAccess} from './lab.js';
 const threads=new WeakMap();
 export function snippet(name) {
   const m=modelByName(name)||store.data.models.find(x=>x.enabled);
@@ -136,6 +136,7 @@ async function demoKey(_,btn) {
   const out=await api('keys',{project:'default',name:'体验台 · '+new Date().toLocaleTimeString('zh-CN',{hour12:false}),budget:'2',period:'day',expires:Date.now()+3600000});
   if(!f.isConnected)return;
   if(f.dataset.form==='prompt')clearThread(f);
+  else if(f.dataset.form==='lab')resetAccess(f);
   $('#key-info').hidden=true;
   f.elements.token.value=out.token;
   toast('已填入 1 小时有效的演示密钥');
@@ -257,6 +258,8 @@ export function change(el) {
 }
 export function mounted(route) {
   if(route!=='play')return;
+  const labForm=$('[data-form=lab]');
+  if(labForm)labForm.elements.token.oninput=()=>resetAccess(labForm);
   const f=$('[data-form=prompt]');
   if(!f)return;
   f.elements.token.oninput=()=>{clearThread(f);$('#key-info').hidden=true;};

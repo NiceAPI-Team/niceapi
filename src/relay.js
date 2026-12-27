@@ -5,6 +5,8 @@ import { incoming, outgoing, prepare, rated } from './protocol.js';
 import { transcriptText } from './uploads.js';
 import { bindContext, mapResponse, remember } from './continuity.js';
 import { protect,allowedLanes } from './policy.js';
+import { acceptTask } from './jobs.js';
+import { taskId } from './video.js';
 import { requestPlan, priceCheck } from './capabilities.js';
 import { upstreamJSON } from './transport.js';
 import { streamReply, streamFailure } from './stream.js';
@@ -80,6 +82,7 @@ function reserve(ctx, request, res, input, token) {
 export async function relay(ctx, request, res, input, token) {
   const { db, router } = ctx;
   const {endpoint}=input;
+  const video=endpoint==='video';
   const {req,model,choices,lanes,ticket,rid}=await db.write(()=>reserve(ctx,request,res,input,token));
   const ctrl = new AbortController();
   const close = () => { if (!res.writableFinished) ctrl.abort(); };
@@ -123,6 +126,8 @@ export async function relay(ctx, request, res, input, token) {
         if (req.stream) {
           check(String(responseStream.headers['content-type']).toLowerCase().includes('text/event-stream'), '上游未返回事件流', 'invalid_stream', 502);
           await streamReply(req,channel,responseStream,res,ticket,signal,state);
+        } else if(video){
+          state.remoteTask=taskId(await upstreamJSON(responseStream));
         } else if(transcriptText(req)) {
           const mime=String(responseStream.headers['content-type']||'').split(';')[0].trim().toLowerCase();
           check(['text/plain','application/x-subrip','text/srt','text/vtt'].includes(mime),'无效字幕或转写格式','invalid_response',502);
@@ -141,18 +146,19 @@ export async function relay(ctx, request, res, input, token) {
           state.returned = answer.returned;
           response = { body:answer.payload };
         }
-        signal.throwIfAborted();
+        if(!state.remoteTask)signal.throwIfAborted();
         health = req.counting?'ignore':'ok';
         attempt.outcome = 'ok';
-        final = { ...shared, status:'ok', code:200, usage:state.usage, returned:state.returned, ttft:state.ttft ?? null,remoteId:state.remoteId,tail:state.tail };
+        final = { ...shared, status:'ok', code:200, usage:state.usage, returned:state.returned, ttft:state.ttft ?? null,remoteId:state.remoteId,tail:state.tail,remoteTask:state.remoteTask };
         break;
       } catch (error) {
         const canceled = ctrl.signal.aborted;
         const timeout = timer.aborted;
         const beforeConnect = refused.has(error.code) || error.code === 'unsafe_url' || error.code === 'blocked_origin';
         const directFailure = attempt.http != null && (attempt.http < 200 || attempt.http >= 300);
-        const definite = !dispatched || directFailure || beforeConnect || error.code === 'error_envelope' || error.code === 'stream_error' && !state.started;
-        const retryable = !canceled && !timeout && !state.started &&
+        const ambiguousTask=video&&dispatched&&!beforeConnect&&(!directFailure||attempt.http>=500||attempt.http===408);
+        const definite = !ambiguousTask&&(!dispatched || directFailure || beforeConnect || error.code === 'error_envelope' || error.code === 'stream_error' && !state.started);
+        const retryable = !ambiguousTask&&!canceled && !timeout && !state.started &&
           (failover.has(attempt.http) || refused.has(error.code) || error.code === 'stream_error' || error.code === 'error_envelope');
         if (canceled) lastError = new Fault(499, 'client_cancelled','客户端取消请求');
         else if (timeout) lastError = new Fault(504, 'upstream_timeout','上游超时');
@@ -183,9 +189,14 @@ export async function relay(ctx, request, res, input, token) {
     if (trail.at(-1)?.outcome==='retry') trail.at(-1).outcome='stop';
     res.off('close', close);
     const result = await db.write(()=>{
+      if(final.remoteTask)return acceptTask(ctx,ticket,req,final);
       remember(db,req,final);
       return complete(db,ticket,final);
     });
+    if(final.remoteTask){
+      response={body:{id:result.id,status:'queued',request_id:rid}};
+      ctx.jobs.schedule();
+    }
     if (!res.headersSent && !res.destroyed) {
       res.setHeader('x-niceapi-charge-nano-usd', String(result.charged));
       res.setHeader('x-niceapi-status', result.status);

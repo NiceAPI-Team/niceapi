@@ -1,10 +1,12 @@
 import {$,$$,h,show,store,button,square,icon,pill,select,input,field,amount,toggle,note,submit,empty,def,ms,num,usd,api,saveFile,copy,canEdit,kinds,modelByName,checkOf,dataOf} from './ui.js';
 import {sample,multipart,protocols,pathFor} from './examples.js';
+import {taskActions,watchTask,clearTask} from './tasks.js';
 
 let current,download,asset;
 const renders=new WeakMap();
 const version=new WeakMap();
 function dispose(){
+  clearTask();
   if(asset)URL.revokeObjectURL(asset);
   download=asset=null;
 }
@@ -24,6 +26,7 @@ function inputs(m,kind){
   if(kind==='chat'||kind==='messages'||kind==='completion')payload.max_tokens=Math.min(128,m.maxOutput);
   return h`<div class="lab-path"><strong>POST</strong><code>${pathFor(m.name,kind)}</code></div>
     ${kind.startsWith('count')?note('计数会把输入发送给上游，计入请求限流。本次不扣费。'):''}
+    ${kind==='video'?h`<div>${button('recent-tasks','查看此密钥最近的任务','history','small')}</div>${note('发送即提交异步任务，离开页面不会取消生成。成功后按下单价表结算。建议先预检。')}`:''}
     ${upload?field(pic?'原图':'音频文件',uploadBox('asset',pic?'.png,.jpg,.jpeg,.webp':'.flac,.mp3,.mp4,.mpeg,.mpga,.m4a,.ogg,.wav,.webm','选择文件或拖放到这里',true),h`<span id="file-size">整个表单最多 ${num(store.data.maxBody/1048576,2)} MiB</span>`):''}
     ${pic?field('蒙版 · 可选',uploadBox('mask','.png','选择蒙版或拖放到这里')):''}
     ${field(upload?'表单文本参数 · JSON':'请求参数 · JSON',h`<textarea rows="${upload?5:9}" class="json-input" name="payload" spellcheck="false" maxlength="1000000" required>${JSON.stringify(payload,null,2)}</textarea>`,upload?'每个参数按表单字段发送，模型名自动填写。':'自动使用所选模型。调试视图接收非流式返回。')}`;
@@ -62,12 +65,18 @@ function refresh(f,update) {
 export function labChange(el){
   const f=el.form;
   if(f?.dataset.form!=='lab')return;
+  if(el.name==='token')resetAccess(f);
   if(['model','endpoint'].includes(el.name))refresh(f,el.name==='model');
   if(el.type==='file') {
     const size=$$('input[type=file]',f).reduce((n,input)=>n+(input.files[0]?.size||0),0);
     $('b',el.parentElement).textContent=el.files[0]?.name||'选择文件或拖放到这里';
     $('#file-size',f).textContent='已选 '+(size<1024?num(size)+' B':num(size/1024,1)+' KiB')+' · 表单上限 '+num(store.data.maxBody/1048576,2)+' MiB';
   }
+}
+export function resetAccess(f){
+  dispose();version.delete(f);renders.delete(f);
+  $('#key-info',f).hidden=true;
+  show($('#play-results'),blank());
 }
 function request(f,d,preview) {
   const kind=d.endpoint;
@@ -160,6 +169,7 @@ export async function runLab(f,d,headers,preview=false) {
       </div>`);
       return;
     }
+    if(d.endpoint==='video')return await watchTask(data.id,f);
     const value=format(data,type);
     const row=await api('logs/'+rid).catch(()=>null);
     if(!f.isConnected||renders.get(f)!==ticket)return;
@@ -178,6 +188,7 @@ export async function runLab(f,d,headers,preview=false) {
 }
 function save(file){if(file)saveFile(file.name,file.data,file.type);}
 export const labActions={
+  ...taskActions,
   'lab-halt':()=>current?.abort(),
   'lab-reset':(_,btn)=>refresh(btn.form,false),
   'lab-copy':()=>download&&copy(download.data),

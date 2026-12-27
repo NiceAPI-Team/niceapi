@@ -1,5 +1,5 @@
 import { check, choice, integer, record, str, flag, id, list, uniq, modelName, now, json, parse } from './lib.js';
-import { price, invoice, counts, usd } from './money.js';
+import { price, invoice, counts, usd, selection, sampleModel } from './money.js';
 import { baseURL } from './transport.js';
 import { thresholds } from './performance.js';
 import { modelKinds, flatKinds } from './protocol.js';
@@ -88,6 +88,7 @@ export function validateModel(db, data, previous) {
   const policy = choice(data.policy ?? 'adaptive', ['adaptive','throughput','balanced','weighted','latency','cost','economy','sticky'], '选路偏好');
   const tuning = thresholds(data.tuning ?? previous?.tuning);
   const rate = price(data.rate);
+  if(rate.mode==='variants')check(rate.unit==='image'?['image','imageEdit'].includes(kind):kind==='video','规格价表应匹配图片或视频模型');
   if (flatKinds.has(kind)) check(rate.mode !== 'tokens', '此类模型请选择按请求计价或免费');
   const lanes = list(data.lanes, 32, '渠道线路').map(raw => {
     record(raw);
@@ -97,6 +98,10 @@ export function validateModel(db, data, previous) {
     const upstream = modelName(raw.upstream);
     if (target.provider === 'gemini') check(/^[\w.-]+$/.test(upstream), 'Gemini 请只填不带路径的模型名');
     const cost = raw.cost != null ? price(raw.cost) : null;
+    if(cost?.mode==='variants'){
+      check(rate.mode==='variants'&&cost.unit===rate.unit,'按规格采购时需配置同类型对外规格价表');
+      check(Object.keys(rate.values).every(k=>Object.hasOwn(cost.values,k)),'该线路缺少部分在售规格对应的采购单价');
+    }
     check(!cost || !flatKinds.has(kind) || cost.mode !== 'tokens', '此类模型的采购成本需按请求计算');
     return { channel, upstream, priority: integer(raw.priority ?? 1, '优先级', 1, 1000), weight: integer(raw.weight ?? 100, '权重', 0, 10000), cost,
       constraints:constraints(raw.constraints) };
@@ -111,12 +116,14 @@ export function validateModel(db, data, previous) {
 }
 function replay(db,old,model,limit) {
   if (!old) return null;
-  const rows=db.all("SELECT usage FROM requests WHERE model=? AND started>=? AND receipt IS NOT NULL AND status NOT IN ('released','review') ORDER BY started DESC LIMIT ?",old.name,now()-7*86400000,limit+1);
+  const rows=db.all("SELECT usage,rate FROM requests WHERE model=? AND started>=? AND receipt IS NOT NULL AND endpoint NOT IN ('countMessages','countResponses','countGenerate') AND status NOT IN ('released','review') ORDER BY started DESC LIMIT ?",old.name,now()-7*86400000,limit+1);
   const result={matched:0,skipped:0,more:rows.length>limit,before:0,after:0};
   for (const row of rows.slice(0,limit)) {
     if (!row.usage && (old.rate.mode==='tokens'||model.rate.mode==='tokens')) {result.skipped++;continue;}
     const usage=row.usage?parse(row.usage):{};
-    const a=invoice(old.rate,usage).amount,b=invoice(model.rate,usage).amount;
+    const {spec,quantity}=parse(row.rate);
+    if([old,model].some(m=>m.rate.mode==='variants'&&(!spec||!Object.hasOwn(m.rate.values,spec)))){result.skipped++;continue;}
+    const a=invoice(selection(old.rate,spec,quantity),usage).amount,b=invoice(selection(model.rate,spec,quantity),usage).amount;
     check(Number.isSafeInteger(result.before+a) && Number.isSafeInteger(result.after+b),'估算金额过大，请减小单价');
     result.before+=a;result.after+=b;result.matched++;
   }
@@ -134,12 +141,25 @@ export function batch(db, actor, input, preview = false) {
       current(old, raw);
       const model = validateModel(db, raw, old);
       const priceChanged = json(old?.rate) !== json(model.rate);
-      const before = old ? invoice(old.rate, sample).amount : null;
-      const after = invoice(model.rate, sample);
+      const offer=sampleModel(model,input.sample);
+      const match=old?.rate.mode!=='variants'||Object.hasOwn(old.rate.values,offer.rate.spec);
+      const before=old&&match?invoice(selection(old.rate,offer.rate.spec,offer.rate.quantity),sample).amount:null;
+      const after=invoice(offer.rate,sample);
       const history=preview && priceChanged?replay(db,old,model,Math.floor(2000/rows.length)):null;
       const warnings=[];
       if (model.enabled && !model.lanes.some(l=>l.weight>0 && db.get('SELECT enabled FROM channels WHERE id=?',l.channel)?.enabled)) warnings.push('所有线路均不可用');
-      if (model.lanes.some(l=>l.weight>0 && l.cost && invoice(l.cost,sample).amount>after.amount)) warnings.push('本次样例中有线路采购成本高于售价');
+      if(!match)warnings.push('旧价表缺少相同规格，已跳过单笔对比');
+      if(history?.skipped)warnings.push('历史中有 '+history.skipped+' 笔缺少可比规格或用量，已跳过');
+      if (offer.lanes.some(l=>l.weight>0 && l.cost && invoice(l.cost,sample).amount>after.amount)) warnings.push('本次样例中有线路采购成本高于售价');
+      if(model.rate.mode==='variants'){
+        const removed=Object.keys(old?.rate.values||{}).filter(k=>!Object.hasOwn(model.rate.values,k));
+        if(removed.length)warnings.push('移除 '+removed.length+' 项规格，后续请求将被拒绝');
+        const losses=Object.keys(model.rate.values).filter(k=>{
+          const m=sampleModel(model,{spec:k,quantity:4});
+          return m.lanes.some(l=>l.weight&&l.cost&&invoice(l.cost,{}).amount>invoice(m.rate,{}).amount);
+        });
+        if(losses.length)warnings.push('存在售价低于采购成本的规格 '+losses.join('、'));
+      }
       if (old?.enabled && !model.enabled) warnings.push('将暂停该模型的新请求');
       if (old && old.rate.mode!==model.rate.mode) warnings.push('计费方式发生变化');
       check(!db.get('SELECT archived FROM models WHERE name=?', name)?.archived, '该模型已归档，请使用新标识以免旧密钥获得新权限');

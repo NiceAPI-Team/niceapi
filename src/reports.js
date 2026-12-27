@@ -63,6 +63,10 @@ export function detail(db,user,id) {
     ' FROM requests r LEFT JOIN keys k ON k.id=r.key LEFT JOIN projects p ON p.id=r.project LEFT JOIN channels c ON c.id=r.channel WHERE r.id=?',id));
   scope(user,row.project);
   row.funding=fundingReceipt(db,row);
+  if(row.endpoint==='video'){
+    row.task=db.get('SELECT id,phase,spec,updated FROM video_tasks WHERE request=?',row.id);
+    if(row.task)row.task.spec=parse(row.task.spec);
+  }
   for (const col of ['usage','rate','receipt','wholesale','trail']) if (row[col]) row[col] = parse(row[col]);
   if (!admin) {
     delete row.note;

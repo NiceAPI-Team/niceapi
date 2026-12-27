@@ -49,7 +49,7 @@ export async function upload(endpoint,data,type) {
     check(!!files.get('image')!==!!files.get('image[]'),'请提供 image 文件或一组 image[] 文件');
     check(seen.get('prompt')?.trim(),'图片编辑需要 prompt');
   } else check(files.get('file')===1,'请提供 file 文件');
-  const body={model:seen.get('model'),response_format:seen.get('response_format'),prompt:seen.get('prompt')};
+  const body={model:seen.get('model'),response_format:seen.get('response_format'),prompt:seen.get('prompt'),size:seen.get('size'),quality:seen.get('quality')};
   return {body,entries};
 }
 export function buildUpload(entries,model) {

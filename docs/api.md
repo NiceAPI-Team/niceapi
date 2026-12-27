@@ -49,7 +49,8 @@ if (preview.route_available && preview.budget_ok) {
 | `POST /v1/responses` | OpenAI 兼容 | 原生 Responses 和 SSE，要求对应渠道也提供此接口 |
 | `POST /v1/embeddings` | OpenAI 兼容 | 文本向量，按输入用量、按次或免费 |
 | `POST /v1/rerank` | OpenAI 兼容路径 | `query` 与 `documents`，要求上游返回 `results` |
-| `POST /v1/images/generations` | OpenAI 兼容 | 单次生成，按次或免费 |
+| `POST /v1/images/generations` | OpenAI 兼容 | 单张生成，可按次、规格或免费 |
+| `POST /v1/video/tasks` | 火山方舟 | [视频任务与规格计费](tasks.md)，GET 读取列表，GET 追加任务编号获取状态和结果 |
 | `POST /v1/audio/speech` | OpenAI 兼容 | 返回二进制音频，按次或免费，不超过 32 MiB |
 | `POST /v1/completions` | OpenAI 兼容 | [旧版文本补全](https://developers.openai.com/api/reference/resources/completions/methods/create)，支持 SSE，`best_of` 和 `n` 只接受 1 |
 | `POST /v1/moderations` | OpenAI 兼容 | [内容审核](https://developers.openai.com/api/reference/resources/moderations/methods/create)，要求显式指定对外模型，按次或免费 |

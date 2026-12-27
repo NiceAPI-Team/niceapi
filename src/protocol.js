@@ -1,16 +1,17 @@
 import { check, choice, integer, list, record, str, Fault, id } from './lib.js';
-import { readUsage, totalIn } from './money.js';
+import { readUsage, totalIn,selectModel } from './money.js';
 import { buildUpload, uploads } from './uploads.js';
+import {arkPath,videoInput} from './video.js';
 
 const paths = { chat: '/chat/completions', messages: '/messages', responses: '/responses', embedding: '/embeddings',
-  rerank: '/rerank', image: '/images/generations', speech: '/audio/speech',
+  rerank: '/rerank', image: '/images/generations', speech: '/audio/speech',video:arkPath,
   transcription:'/audio/transcriptions', translation:'/audio/translations', imageEdit:'/images/edits',
   moderation:'/moderations', completion:'/completions', countMessages:'/messages/count_tokens', countResponses:'/responses/input_tokens' };
 export const endpoints = new Map(Object.entries(paths).map(([k,v]) => ['/v1' + v, k]));
 const aliasKind = { messages:'chat', generate:'chat', countMessages:'chat', countGenerate:'chat', countResponses:'responses' };
 const counters=new Set(['countMessages','countGenerate','countResponses']);
-export const modelKinds=['chat','embedding','image','rerank','speech','responses','completion','moderation',...uploads];
-export const flatKinds=new Set(['image','speech','rerank','moderation',...uploads]);
+export const modelKinds=['chat','embedding','image','rerank','speech','responses','completion','moderation','video',...uploads];
+export const flatKinds=new Set(['image','speech','rerank','moderation','video',...uploads]);
 const unsupported = message => { throw new Fault(400, 'unsupported_conversion', message); };
 
 export function supported(endpoint, provider) {
@@ -34,7 +35,8 @@ export function prepare(model, endpoint, body, forcedStream) {
   }
   if (body.n !== undefined) integer(body.n, 'n', 1, 1);
   let output = 0;
-  if (endpoint==='completion') {
+  if (endpoint==='video')videoInput(body);
+  else if (endpoint==='completion') {
     check(body.prompt!=null,'需要 prompt');
     if (body.best_of!=null) integer(body.best_of,'best_of',1,1);
     check(body.max_completion_tokens==null && body.max_output_tokens==null,'请使用 max_tokens 设定补全上限');
@@ -70,6 +72,12 @@ export function prepare(model, endpoint, body, forcedStream) {
 // A count is still an authenticated upstream request. Record it separately so
 // it never changes generation usage, purchase cost or performance baselines.
 export function rated(model,req) {
+  if(model.rate.mode==='variants'){
+    const b=req.body;
+    if(req.endpoint==='video')return selectModel(model,b.resolution+':'+(b.generate_audio?'audio':'silent'),b.duration);
+    check((b.size==null||typeof b.size==='string')&&(b.quality==null||typeof b.quality==='string'),'需要有效的尺寸和质量');
+    return selectModel(model,(b.size??'auto')+':'+(b.quality??'auto'),1);
+  }
   return req.counting ? {...model,rate:{mode:'free'}} : model;
 }
 

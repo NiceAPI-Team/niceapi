@@ -1,9 +1,14 @@
 import { $, $$, h, store, show, icon, pill, badge, button, square, heading, section, empty, table, input, select, field, numeric, optionMap, channelById, modelByName, note, dialog, form, foot, confirmAction, def, api, time, ago, num, pct, short, usd, ms, searchBox, toggle, checkOf, choices, policy, reason, kinds, logoText, toast, rateNames, isAdmin, dataOf, submit, saveFile, params, copy, progress } from './ui.js';
 import {usageFields, usageFrom, receiptLines} from './logs.js';
 import {features} from './ui.js';
-const modes={tokens:'按用量',request:'按请求',free:'免费'};
+import {variantDetails,variantFields,compareFields,unitLabel,sampleTerms} from './variants.js';
+const modes={tokens:'按用量',request:'按请求',free:'免费',variants:'按规格'};
 function priceSummary(r) {
   if (r.mode==='free')return pill('免费','good');
+  if(r.mode==='variants'){
+    const values=Object.values(r.values).sort((a,b)=>Number(a)-Number(b));
+    return h`<div><b>$${values[0]}</b> / ${unitLabel(r)}起<small class="sub">${values.length} 种规格</small></div>`;
+  }
   if(r.mode==='request')return h`<b>$${r.each}</b> / 次`;
   return h`<b>$${r.input}</b> / <b>$${r.output}</b><small class="sub">输入 / 输出 · 每百万</small>`;
 }
@@ -51,6 +56,7 @@ function menu(name) {
     </div></div>`,'compact');
 }
 function rateDetails(rate) {
+  if(rate.mode==='variants')return variantDetails(rate);
   const rows=card=>['input','output','read','write','write1h'].map(k=>def(rateNames[k],'$'+card[k]));
   return rate.mode!=='tokens'?priceSummary(rate):h`<div class="cols"><div><h3>基础单价 · USD / 1M</h3><dl>${rows(rate)}</dl></div>
     ${rate.tier?h`<div><h3>输入超过 ${num(rate.tier.above)} 时</h3><dl>${rows(rate.tier)}</dl></div>`:note('普通输入不含已单列的缓存。单笔费用汇总后统一结算至十亿分之一美元。')}</div>`;
@@ -60,12 +66,12 @@ function quote(name) {
   dialog('费用试算',form('quote',h`<div class="split"><h3>${name}</h3>${pill('价表 #'+m.priceId,'blue')}</div>
     ${rateDetails(m.rate)}
     <input type="hidden" name="name" value="${name}">
-    ${m.rate.mode==='tokens'?usageFields({input:1000,output:300}):''}
+    ${m.rate.mode==='tokens'?usageFields({input:1000,output:300}):variantFields(m.rate)}
     <div id="quote-result"></div>`,foot('计算费用')),'wide');
   $('[data-form=quote]').requestSubmit();
 }
 async function quoteCalc(f,d) {
-  const res=await api('quote',{name:d.name,sample:usageFrom(d)});
+  const res=await api('quote',{name:d.name,sample:{...usageFrom(d),...sampleTerms(d)}});
   if(!f.isConnected)return;
   show($('#quote-result',f),h`<div class="info-block"><div class="price-result"><small>这次用量预计花费 · 价表 #${res.priceId}</small><strong>${usd(res.amount,true)}</strong></div>${receiptLines(res)}</div>`);
 }
@@ -74,16 +80,16 @@ function compare() {
   if(!options.length)throw new Error('暂无启用的模型。');
   const type=store.kind||options[0].kind;
   dialog('同类模型费用对比',form('compare',h`${field('接口类型',select('type',kinds,type))}
-    ${usageFields({input:1000,read:500,output:300})}
+    <div id="compare-fields">${compareFields(type)||usageFields({input:1000,read:500,output:300})}</div>
     <p>并列展示相同用量下的售价。计费方式不同的模型以单次请求为准。</p>
     <div id="comparison"></div>`,foot('重新比较')),'wide');
   $('[data-form=compare]').requestSubmit();
 }
 async function compareCalc(f,d) {
-  const rows=await api('compare',{kind:d.type,sample:usageFrom(d)});
+  const rows=await api('compare',{kind:d.type,sample:{...usageFrom(d),...sampleTerms(d)}});
   if(!f.isConnected)return;
   show($('#comparison',f),rows.length?table(['模型','计费方式','预计费用',''],rows.map(r=>h`<tr><td>${r.name}</td>
-    <td>${modes[r.mode]}${r.tier?' · 长上下文':''}</td><td><b>${usd(r.amount,true)}</b></td><td>${button('quote','明细','','text',r.name)}</td></tr>`)):note('没有此类型的可用模型。'));
+    <td>${modes[r.mode]}${r.tier?' · 长上下文':''}</td><td><b>${r.amount==null?'未配置该规格':usd(r.amount,true)}</b></td><td>${button('quote','明细','','text',r.name)}</td></tr>`)):note('没有此类型的可用模型。'));
 }
 async function versions(name) {
   const [revs,prices]=await Promise.all([api('models/versions?'+params({name})),api('models/history?'+params({name}))]);
@@ -130,6 +136,7 @@ function simOptions(m) {
     ${field('请求接口',select('endpoint',endpoints(m),m.kind))}
     ${field('模拟模式',select('stream',{yes:'流式响应',no:'非流式响应'},['chat','responses','completion'].includes(m.kind)?'yes':'no'))}
     </div>
+    ${variantFields(m.rate)}
     <div class="split">${pill(policy[m.policy],'blue')}<small>尝试上限 ${m.attempts} · 观测窗口 ${m.tuning.window} 秒</small></div>
     ${['chat','responses'].includes(m.kind)?h`<div><small>本次调用需要的能力</small><div class="actions exclusions">${Object.entries(features).filter(([key])=>key!=='stream').map(([key,label])=>h`<label class="check-row"><input type="checkbox" name="feature" value="${key}">${label}</label>`)}</div></div>`:''}
     ${m.policy==='sticky'?h`<div class="cols">${field('密钥',select('key',optionMap(store.data.keys.filter(k=>!k.revoked))))}${field('会话标识',input('session','','X-NiceAPI-Session'))}</div>`:''}
@@ -174,7 +181,7 @@ function simPlan(res) {
 async function calcSimulation(f,d) {
   const stamp=Symbol();store.sim=stamp;
   const data={name:d['route-name'],endpoint:d.endpoint,stream:d.stream==='yes',key:d.key,session:d.session,
-    sample:{input:+d.input,output:+d.output},exclude:new FormData(f).getAll('exclude'),required:new FormData(f).getAll('feature')};
+    sample:{input:+d.input,output:+d.output,...sampleTerms(d)},exclude:new FormData(f).getAll('exclude'),required:new FormData(f).getAll('feature')};
   const res=await api('models/simulate',data);
   if(f.isConnected && store.sim===stamp)show($('#sim-plan',f),simPlan(res));
 }
@@ -188,6 +195,10 @@ export const forms={quote:quoteCalc,compare:compareCalc,simulate:calcSimulation}
 export async function change(el) {
   if(el.name==='model-kind'){store.kind=el.value;show($('#model-list'),modelList(store.route==='models'));}
   const f=el.closest('[data-form=simulate]');
+  if(el.closest('[data-form=compare]')&&el.name==='type'){
+    show($('#compare-fields'),compareFields(el.value)||usageFields({input:1000,read:500,output:300}));
+    show($('#comparison'),'');
+  }
   if(f) {
     if(el.name==='route-name') show($('#sim-options'),simOptions(modelByName(el.value)));
     if(f.checkValidity())await calcSimulation(f,dataOf(f));

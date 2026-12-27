@@ -7,6 +7,7 @@ const common={
   'DeepSeek':['openai','https://api.deepseek.com'],
   'Kimi · Moonshot':['openai','https://api.moonshot.cn/v1'],
   '硅基流动':['openai','https://api.siliconflow.cn/v1'],
+  '火山方舟 · Ark':['openai','https://ark.cn-beijing.volces.com/api/v3'],
   'OpenRouter':['openai','https://openrouter.ai/api/v1'],
   'Ollama · 本地':['openai','http://127.0.0.1:11434/v1'],
   '自定义兼容服务':['openai','']

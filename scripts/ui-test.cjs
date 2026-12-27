@@ -343,8 +343,44 @@ async function policies({page,ready,app,capture}){
   assert.equal(app.ctx.db.get('SELECT count(*) n FROM key_grace').n,0);
   console.log('IP, channel isolation and protection settings, key rollover and early retirement OK');
 }
+async function media({page,ready,app,capture}){
+  const {nav,act,field,submit,modal,title,closed}=controls(page);
+  await ready();app.ctx.jobs.initial=300;
+  await nav('catalog');
+  const card=page.locator('article').filter({hasText:'sample/video'}).first();
+  await act('quote',card);await title('费用试算');
+  await field('spec').selectOption('720p:audio');await field('quantity').fill('8');
+  await submit();await modal.locator('.price-result').getByText('$0.64').waitFor();
+  await act('close',modal);await act('play',card);
+  const f=page.locator('[data-form=lab]');
+  await act('demo-key',f);await page.waitForFunction(()=>!!document.querySelector('[data-form=lab] [name=token]')?.value);
+  await act('lab-quote',f);await page.getByText('预检结果').waitFor();
+  await submit(f);
+  await page.locator('.task-view').getByText('结果就绪').waitFor({timeout:10000});
+  await page.locator('.task-view').getByText('$0.25').waitFor();
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await capture('task',1440,1024,true);
+  await act('recent-tasks',f);await title('当前密钥的视频任务');
+  await act('task-open',modal);await closed();await act('receipt',page.locator('.task-view'));
+  await title('用量收据');await modal.getByText('异步任务').waitFor();await modal.getByText('720p:silent').first().waitFor();
+  await act('close',modal);await nav('models');
+  await act('edit-model',page.locator('tr').filter({hasText:'sample/video'}));
+  await title('编辑模型');
+  assert.equal(await field('sellmode').inputValue(),'variants');
+  const sell=modal.locator('[data-prefix=sell]');
+  await act('add-variant',sell);
+  await sell.locator('[name=sellsize]').last().selectOption('480p');
+  await sell.locator('[name=sellprice]').last().fill('0.111');
+  await submit();await modal.getByText(/缺少部分在售规格/).waitFor();
+  await sell.locator('[data-action=remove-variant]').last().click();
+  await sell.locator('[name=sellprice]').first().fill('0.19');
+  await capture('variants',1350,965,false);
+  await submit();await modal.getByText(/近 7 天用量回放/).waitFor();await submit();await closed();
+  assert.equal(app.ctx.db.get("SELECT version FROM models WHERE name='sample/video'").version,2);
+  console.log('Media quotes, encrypted task results, receipts, missing purchase price and variant publishing OK');
+}
 async function run() {
-  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}],[policies,{demo:true}]]) {
+  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}],[policies,{demo:true}],[media,{demo:true}]]) {
     if(process.argv[2]&&process.argv[2]!==fn.name)continue;
     await browserTest(async c=>{
       try {await fn(c);}

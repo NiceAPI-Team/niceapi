@@ -62,7 +62,7 @@ export const allowedChannel=(key,channel)=>{
 export const allowedLanes=(key,lanes)=>lanes.filter(l=>allowedChannel(key,l.channel));
 
 const redactable=new Set(['input','prompt','text','content','instructions','system','query','documents','description','output']);
-const uninspectable=new Set(['image_url','imageUrl','image','inlineData','inline_data','fileData','file_data','audio','input_audio','file_id','file_data','media','source','attachment','attachments','cachedContent','cached_content','signature']);
+const uninspectable=new Set(['image_url','imageUrl','image','audio_url','video_url','inlineData','inline_data','fileData','file_data','audio','input_audio','file_id','media','source','attachment','attachments','cachedContent','cached_content','signature']);
 const fileCalls=new Set(['transcription','translation','imageEdit']);
 const markers=[
   ['secrets','key',/\b(?:nk_|sk-|rk-|gh[pousr]_|github_pat_|AIza)[A-Za-z0-9_.-]{16,512}(?![A-Za-z0-9_-])/g,'[KEY]'],

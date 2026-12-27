@@ -51,7 +51,7 @@ function performance(d) {
   const rows=d.lines.map(r=>{
     const p=r.metrics;
     return h`<tr><td><b>${r.model}</b><small class="sub">${r.name}</small></td>
-      <td>${policy[r.policy]}<small class="sub">${r.upstream}</small></td>
+      <td>${policy[r.policy]}<small class="sub">${r.upstream}</small>${r.example?h`<small class="sub">样例 ${r.example.spec} · ${r.example.quantity}${r.example.unit==='image'?' 张':' 秒'}</small>`:''}</td>
       <td>${ms(p.p90)}</td><td>${p.p10==null?'—':num(p.p10,1)+' t/s'}</td><td>${p.errorRate==null?'—':p.errorRate+'%'}</td>
       <td>${p.count}<small class="sub">${r.window/60} 分钟内</small></td>
       <td>${r.reason?pill(reason[r.reason],'warn'):r.flags.length?r.flags.map(s=>pill(reason[s],'warn')):r.cold?pill('待观测'):pill('达标','good')}</td>
@@ -86,6 +86,7 @@ function settings() {
     ['/v1/responses','Responses 原生接口'],['/v1/embeddings','文本向量'],['/v1/rerank','重排序'],['/v1/images/generations','图像生成'],['/v1/audio/speech','文本转语音'],
     ['/v1/images/edits','图像编辑 · 表单上传'],['/v1/audio/transcriptions','语音转写 · 表单上传'],['/v1/audio/translations','语音翻译 · 表单上传'],
     ['/v1/moderations','内容审核'],['/v1/completions','文本补全'],
+    ['/v1/video/tasks','提交视频任务 · 方舟'],['/v1/video/tasks/{id}','查询视频任务 · GET'],
     ['/v1/messages/count_tokens','Messages 输入计数'],['/v1/responses/input_tokens','Responses 输入计数'],['/v1beta/models/{model}:countTokens','Gemini 输入计数'],
     ['/v1/models','查询当前密钥可用模型与价格'],['/v1/usage','查询密钥预算与预留'],['/v1/estimate','预检单次请求的预留上限']
   ];
