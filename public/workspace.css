@@ -214,3 +214,28 @@ textarea.json-input{font:13px/1.55 var(--mono);tab-size:2;min-height:120px;white
 .inventory-history i.fail{background:var(--red)}.inventory-models{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .inventory-models .pill{white-space:normal;overflow-wrap:anywhere;max-width:100%}
 @media(max-width:500px){.catalog-score{grid-template-columns:repeat(2,1fr)}}
+dialog.simulator{width:min(1100px,calc(100% - 38px));max-height:min(960px,94dvh)}
+.simulator .form-body{padding:0;grid-template-columns:minmax(315px,35fr) minmax(0,65fr);gap:0;align-items:stretch}
+.sim-fields,#sim-plan{padding:22px 24px;min-width:0}
+.sim-fields{border-right:1px solid var(--line);background:var(--soft)}
+.sim-fields,#sim-options,#sim-tuning[open]{display:grid;align-content:start;gap:16px;grid-template-columns:minmax(0,1fr)}
+.sim-fields .cols{gap:12px}.sim-fields input,.sim-fields select{background-color:var(--surface)}
+.sim-fields .check-row{font-size:12px}.sim-fields .exclusions{margin-top:6px}
+.sim-group{border-top:1px solid var(--line);padding-top:17px}
+.sim-choices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.sim-choices button{display:grid;min-width:0;align-content:start;text-align:left;border:1px solid var(--line);border-radius:11px;gap:5px;padding:10px;color:var(--text);background:var(--surface);transition:background .16s var(--ease)}
+.sim-choices button[aria-pressed=true],.sim-choices button:hover:not(:disabled){background:var(--blue-bg);color:var(--blue);border-color:var(--blue)}
+.sim-choices button[aria-pressed=true] small{color:var(--blue)}
+.sim-choices button small{font-size:11.5px;display:flex;align-items:center;gap:3px;justify-content:space-between}
+.sim-choices button b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit}
+.sim-choices button:disabled{opacity:.62;cursor:not-allowed}
+.sim-why,.sim-chain,.sim-chain span{display:flex;align-items:center;gap:10px}
+.sim-why{justify-content:space-between;font-size:13px}.sim-why span{line-height:1.65}
+.sim-chain{flex-wrap:wrap;gap:7px;color:var(--muted);padding-bottom:12px;border-bottom:1px solid var(--line)}
+.sim-chain span{font-size:12px;gap:6px;color:var(--text);overflow-wrap:anywhere}
+.sim-chain i{display:grid;flex-shrink:0;place-items:center;width:19px;height:19px;border-radius:50%;font-style:normal;font-size:11px;background:var(--soft);font-weight:650}
+.sim-chain span:first-child i{background:var(--brand);color:white}
+#sim-plan[aria-busy=true] .route-plan{opacity:.5}
+@media(min-width:901px){.simulator .form-body{height:min(760px,calc(94dvh - 190px))}.sim-fields,#sim-plan{overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}}
+@media(max-width:900px){.simulator .form-body{grid-template-columns:minmax(0,1fr)}.sim-fields{border-right:none;border-bottom:1px solid var(--line)}.sim-choices{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:610px){dialog.simulator{width:100%;max-width:100%;min-height:100dvh;max-height:100dvh;border-radius:0;border:0}.sim-fields,#sim-plan{padding:16px}.sim-fields .cols{grid-template-columns:repeat(2,minmax(0,1fr))}.sim-why{align-items:start;flex-wrap:wrap}.simulator footer{gap:6px}.simulator footer .btn{padding-inline:9px;font-size:12px}.simulator .route-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}

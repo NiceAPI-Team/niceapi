@@ -6,6 +6,7 @@ import { modelKinds, flatKinds } from './protocol.js';
 import { permitted } from './teams.js';
 import { constraints } from './capabilities.js';
 import { allowedChannel } from './policy.js';
+import { policies,priced,hasCost } from './preferences.js';
 
 export function exists(row, name = '记录') {
   check(row, name + '不存在', 'not_found', 404);
@@ -91,7 +92,7 @@ export function validateModel(db, data, previous) {
   const name = modelName(data.name);
   const kind = choice(data.kind ?? 'chat', modelKinds, '模型类型');
   check(!previous || previous.kind === kind, '已有模型不能更换类型');
-  const policy = choice(data.policy ?? 'adaptive', ['adaptive','throughput','balanced','weighted','latency','cost','economy','sticky'], '选路偏好');
+  const policy = choice(data.policy ?? 'adaptive', policies, '选路偏好');
   const tuning = thresholds(data.tuning ?? previous?.tuning);
   const rate = price(data.rate);
   if(rate.mode==='variants')check(rate.unit==='image'?['image','imageEdit'].includes(kind):kind==='video','规格价表应匹配图片或视频模型');
@@ -115,7 +116,7 @@ export function validateModel(db, data, previous) {
   uniq(lanes.map(l => l.channel), '同一模型的渠道');
   const enabled = flag(data.enabled);
   check(!enabled || lanes.some(l => l.weight), '发布前需有至少一条权重大于零的线路');
-  check(!['cost','economy'].includes(policy) || lanes.every(l => !l.weight || l.cost), '按成本选路需要填写每条可用线路的采购单价');
+  check(!priced(policy) || hasCost({lanes}), '按成本选路需要填写每条可用线路的采购单价');
   return { name, kind, policy, rate, enabled, lanes, tuning,
     attempts: integer(data.attempts ?? 2, '最多尝试次数', 1, 8),
     maxOutput: integer(data.maxOutput ?? 4096, '输出上限', 1, 1000000) };

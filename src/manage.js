@@ -1,4 +1,4 @@
-import { check, choice, integer, str, modelName, same, parse, list, now, Fault, dateKey } from './lib.js';
+import { check, integer, str, modelName, same, parse, now, Fault, dateKey } from './lib.js';
 import { session, who, signIn, logout, users, account, updateSecurity } from './session.js';
 import { securityInfo, revokeDevice } from './security.js';
 import { plans, savePlan, timeline, assign, endSchedule } from './subscriptions.js';
@@ -6,17 +6,16 @@ import { drafts, stage, discard } from './imports.js';
 import { admin, projects, saveProject, listKeys, saveKey, changeSecret, retirePrevious } from './access.js';
 import {
   exists, current, saveChannel, archiveChannel, listChannels, models, getModel,
-  visibleModels, expandLanes, batch, rollback, archiveModel
+  visibleModels, batch, rollback, archiveModel
 } from './catalog.js';
 import { counts, invoice, sampleModel } from './money.js';
-import { supported } from './protocol.js';
-import { capabilityList } from './capabilities.js';
+import { simulate } from './simulation.js';
 import { inventory,statuses } from './inventory.js';
 import { provision } from './pools.js';
 import { overview, report, detail, csv } from './reports.js';
 import { reconcile, refund } from './ledger.js';
 import { health } from './operations.js';
-import { projectKey, permitted, invitations, invite, revokeInvite, vouchers, issueCodes, revokeVoucher, redeem, movements, adjust } from './teams.js';
+import { projectKey, invitations, invite, revokeInvite, vouchers, issueCodes, revokeVoucher, redeem, movements, adjust } from './teams.js';
 
 function state(ctx,user) {
   const { db } = ctx;
@@ -29,19 +28,6 @@ function state(ctx,user) {
     hasRequests:!!(root?db.get('SELECT id FROM requests LIMIT 1'):db.get('SELECT id FROM requests WHERE project=? LIMIT 1',user.project)),
     ...(root ? { channels:listChannels(ctx).map(c=>({...c,inventory:catalogStatus.get(c.id)})), users:users(db,user), draftCount:db.get('SELECT count(*) n FROM model_drafts').n, demoOrigin:ctx.demo?[...ctx.allow][0]:undefined } : {})
   };
-}
-function simulate(ctx,data) {
-  const model = sampleModel(exists(getModel(ctx.db,modelName(data.name)),'模型'),data.sample);
-  const sample = counts(data.sample ?? {input:1000,output:300});
-  const exclude = new Set(list(data.exclude ?? [],32,'模拟停用'));
-  const endpoint = choice(data.endpoint || model.kind,model.kind==='chat'?['chat','messages','generate','responses']:[model.kind],'请求类型');
-  const session = data.session ? str(data.session,'会话',160) : '';
-  const keyId = data.key ? str(data.key,'密钥',80) : '';
-  const plan = ctx.router.plan(model,expandLanes(ctx.db,model),{
-    seed:keyId || session ? keyId+':'+session : '', sample,preview:true,stream:data.stream!==false,required:capabilityList(data.required),
-    filter:ch=>supported(endpoint,ch.provider) && !exclude.has(ch.id)
-  }).map(p=>exclude.has(p.channel)?{...p,reason:'simulated'}:p);
-  return { plan, enabled:model.enabled, attempts:model.attempts, policy:model.policy, receipt:invoice(model.rate,sample) };
 }
 function audit(db,q) {
   const before = integer(Number(q.get('before') || Number.MAX_SAFE_INTEGER),'翻页',1,Number.MAX_SAFE_INTEGER);

@@ -1,6 +1,5 @@
 import { $, $$, h, store, show, icon, pill, badge, button, square, heading, section, empty, table, input, select, field, numeric, optionMap, channelById, modelByName, note, dialog, form, foot, confirmAction, def, api, time, ago, num, pct, short, usd, ms, searchBox, toggle, checkOf, choices, policy, reason, kinds, logoText, toast, rateNames, isAdmin, dataOf, submit, saveFile, params, copy, progress } from './ui.js';
 import {usageFields, usageFrom, receiptLines} from './logs.js';
-import {features} from './ui.js';
 import {variantDetails,variantFields,compareFields,unitLabel,sampleTerms} from './variants.js';
 const modes={tokens:'按用量',request:'按请求',free:'免费',variants:'按规格'};
 function priceSummary(r) {
@@ -128,84 +127,22 @@ function deactivate(name,archive) {
     return store.saved('模型已'+verb);
   },archive);
 }
-function endpoints(m) {
-  return m.kind==='chat'?{chat:'Chat · 跨协议',responses:'Responses',messages:'Messages',generate:'Gemini'}:{[m.kind]:kinds[m.kind]};
-}
-function simOptions(m) {
-  return h`<div class="cols">
-    ${field('请求接口',select('endpoint',endpoints(m),m.kind))}
-    ${field('模拟模式',select('stream',{yes:'流式响应',no:'非流式响应'},['chat','responses','completion'].includes(m.kind)?'yes':'no'))}
-    </div>
-    ${variantFields(m.rate)}
-    <div class="split">${pill(policy[m.policy],'blue')}<small>尝试上限 ${m.attempts} · 观测窗口 ${m.tuning.window} 秒</small></div>
-    ${['chat','responses'].includes(m.kind)?h`<div><small>本次调用需要的能力</small><div class="actions exclusions">${Object.entries(features).filter(([key])=>key!=='stream').map(([key,label])=>h`<label class="check-row"><input type="checkbox" name="feature" value="${key}">${label}</label>`)}</div></div>`:''}
-    ${m.policy==='sticky'?h`<div class="cols">${field('密钥',select('key',optionMap(store.data.keys.filter(k=>!k.revoked))))}${field('会话标识',input('session','','X-NiceAPI-Session'))}</div>`:''}
-    <div><small>勾选以模拟渠道不可用，不会更改配置</small><div class="actions exclusions">${channels(m).map(c=>h`<label class="check-row"><input type="checkbox" name="exclude" value="${c.id}">${c.name}</label>`)}</div></div>`;
-}
-function simulate(name) {
-  const models=store.data.models,m=modelByName(name)||models[0];
-  if(!m)throw new Error('请先创建模型。');
-  dialog('路由模拟',form('simulate',h`<div class="trio">
-    ${field('对外模型',select('route-name',optionMap(models,'name'),m.name))}
-    ${field('估计输入',numeric('input',1000,0,100000000))}
-    ${field('输出上限',numeric('output',Math.min(300,m.maxOutput),0,1000000))}</div>
-    <div id="sim-options" class="flow">${simOptions(m)}</div>
-    <div id="sim-plan"></div>`,foot('重新模拟')),'drawer large','使用调度器的实时观测值，不向上游发起请求，不占用预算。');
-  $('[data-form=simulate]').requestSubmit();
-}
-function simPlan(res) {
-  const available=res.plan.filter(p=>!p.reason);
-  const allowed=available.slice(0,res.attempts);
-  const best=allowed[0];
-  return h`<section class="route-plan">
-    <div class="route-hero"><div><small>${best&&res.enabled?'最可能首选':'未命中线路'}</small>
-      <h2>${!res.enabled?'模型暂停中':best?channelById(best.channel)?.name:'没有符合策略的渠道'}</h2></div>
-      <div><small>样例售价</small><b>${usd(res.receipt.amount,true)}</b></div>
-    </div>
-    <div class="route-lines">${res.plan.map((p,i)=>{
-      const eligible=allowed.includes(p);
-      const summary=p.reason?reason[p.reason]:eligible?i===0?'首选候选':'候选 '+(i+1):'超出尝试上限';
-      return h`<div class="route-line ${p.reason?'excluded':''}">
-        <div class="split"><div class="with-icon"><b>${channelById(p.channel)?.name}</b>${pill(summary,p.reason?'neutral':i===0?'blue':'neutral')}</div>
-          <strong>${pct(p.share,2)}</strong></div>
-        <small>${p.upstream} · 优先级 ${p.priority} · 权重 ${p.weight} · 预估采购 ${usd(p.estimate,true)}</small>
-        ${progress(p.share,1)}
-        <div class="route-metrics">
-          ${[['首字 P90',ms(p.metrics.p90)],['速度 P10',p.metrics.p10==null?'—':num(p.metrics.p10,1)+' t/s'],['错误率',p.metrics.errorRate==null?'—':p.metrics.errorRate+'%'],['在途',p.inFlight],['样本',p.metrics.count]].map(([label,n])=>h`<span><small>${label}</small><b>${n}</b></span>`)}
-        </div><div class="actions">${p.flags.map(x=>pill(reason[x],'warn'))}${p.cold?pill('样本不足') :''}</div>
-      </div>`;
-    })}</div>
-    <small>百分比为首选概率。以实时数据为准，按权重分流及探索流量的实际顺序会变化。已输出内容后不拼接另一条线路。</small>
-  </section>`;
-}
-async function calcSimulation(f,d) {
-  const stamp=Symbol();store.sim=stamp;
-  const data={name:d['route-name'],endpoint:d.endpoint,stream:d.stream==='yes',key:d.key,session:d.session,
-    sample:{input:+d.input,output:+d.output,...sampleTerms(d)},exclude:new FormData(f).getAll('exclude'),required:new FormData(f).getAll('feature')};
-  const res=await api('models/simulate',data);
-  if(f.isConnected && store.sim===stamp)show($('#sim-plan',f),simPlan(res));
-}
 export const views={models:()=>modelPage(true),catalog:()=>modelPage(false)};
 export const actions={
-  quote,compare,simulate,versions,'model-menu':menu,'restore-price':restorePrice,'restore-spec':restoreSpec,
+  quote,compare,versions,'model-menu':menu,'restore-price':restorePrice,'restore-spec':restoreSpec,
   'model-logs':name=>store.logs({model:name,project:''}),
   'model-archive':name=>deactivate(name,true),'model-toggle':name=>deactivate(name,false)
 };
-export const forms={quote:quoteCalc,compare:compareCalc,simulate:calcSimulation};
+export const forms={quote:quoteCalc,compare:compareCalc};
 export async function change(el) {
   if(el.name==='model-kind'){store.kind=el.value;show($('#model-list'),modelList(store.route==='models'));}
-  const f=el.closest('[data-form=simulate]');
   if(el.closest('[data-form=compare]')&&el.name==='type'){
     show($('#compare-fields'),compareFields(el.value)||usageFields({input:1000,read:500,output:300}));
     show($('#comparison'),'');
-  }
-  if(f) {
-    if(el.name==='route-name') show($('#sim-options'),simOptions(modelByName(el.value)));
-    if(f.checkValidity())await calcSimulation(f,dataOf(f));
   }
 }
 function onInput(el) {
   if(el.name==='model-search'){store.query=el.value;show($('#model-list'),modelList(store.route==='models'));}
 }
 export {onInput as input};
-export function clear(){store.kind='';store.history=null;store.sim=null;}
+export function clear(){store.kind='';store.history=null;}

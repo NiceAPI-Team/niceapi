@@ -14,7 +14,7 @@ export function seed(ctx,origin) {
   const e=ch('Aurora · 华东','openai','east'),w=ch('Atlas · 亚太','openai','west');
   const c=ch('Lumen · 东京','anthropic','claude'),g=ch('Orbit · 新加坡','gemini','gemini');
   const setting=[
-    {name:'nova-chat',rate:token(1.5,6,.15),lanes:[lane(e,'nova',token(1,4,.1)),lane(w,'nova',token(1.2,4.8,.12)),lane(c,'lumen',token(1.3,5,.13))]},
+    {name:'nova-chat',tuning:{allowPreference:true},rate:token(1.5,6,.15),lanes:[lane(e,'nova',token(1,4,.1)),lane(w,'nova',token(1.2,4.8,.12)),lane(c,'lumen',token(1.3,5,.13))]},
     {name:'nova-mini',rate:token(.32,1.2,.08),policy:'throughput',lanes:[lane(e,'nova-mini',token(.25,1,.04),1,65),lane(g,'orbit-flash',token(.2,.9,.04),1,35)]},
     {name:'lumen-pro',rate:{...token(3,15,.3),write:'3.75',write1h:'6',tier:{above:200000,...token(6,22.5,.6)}},policy:'sticky',lanes:[lane(c,'lumen',token(2,10,.2),2),lane(w,'nova',token(2,9,.2))]},
     {name:'orbit-flash',rate:token(.45,1.8,.12),policy:'latency',lanes:[lane(g,'orbit-flash',token(.28,1.5,.1)),lane(e,'nova-mini',token(.32,1.2,.08))]},
@@ -51,16 +51,19 @@ export function seed(ctx,origin) {
       const wave=.95+.34*Math.sin(age/13751000)+.16*Math.cos(age/5200000)-.24*(age/(7*day));
       if(i>35 && random()>.78*(i<5750?wave:.94)) continue;
       const started=Math.trunc(t-age);
-      const key=keys[int(4)],m=catalog[setting[targets[int(targets.length)]].name];
-      const path=m.lanes[int(m.lanes.length)];
+      // The newest synthetic requests illustrate a short TTFT vs sustained
+      // speed trade-off. Feed them through the same observations as live data.
+      const showcase=i<18;
+      const key=keys[int(4)],m=catalog[showcase?'nova-chat':setting[targets[int(targets.length)]].name];
+      const path=m.lanes[showcase?i%3:int(m.lanes.length)];
       const live=channels.get(path.channel);
       const miss=i===7 || i===45,fail=!miss && (i===12||i>30 && random()<.012);
-      const sse=m.kind==='chat' && random()<.85;
+      const sse=m.kind==='chat' && (showcase||random()<.85);
       const total=counts({input:100+int(1650),output:m.kind==='embedding'?0:20+int(640),read:random()>.35?int(640):0});
       const bill=invoice(m.rate,total);
       const reserved=bill.amount+int(2500000);
-      const ttft=120+int(450)+(live.id===w?210:0);
-      const tps=40+int(90);
+      const ttft=showcase?[125,470,260][i%3]+int(70):120+int(450)+(live.id===w?210:0);
+      const tps=showcase?[38,139,74][i%3]+int(14):40+int(90);
       const elapsed=fail?301:sse?ttft+Math.round(total.output/tps*1000):ttft+int(240);
       const trace={id:live.id,name:live.name,upstream:path.upstream,priority:path.priority,policy:m.policy,
         elapsed,http:fail?503:200,outcome:fail?'stop':'ok',sample:fail?'failed':'ok',ttft:sse?ttft:null,tps:sse?tps:null};

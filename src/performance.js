@@ -18,6 +18,7 @@ export function thresholds(raw={}) {
     window:integer(v.window??900,'观测窗口',60,86400),
     explore:integer(v.explore??3,'探索比例',0,25),
     allowCount:flag(v.allowCount,false),
+    allowPreference:flag(v.allowPreference,false),
     continuationHours:integer(v.continuationHours??0,'会话续接时长',0,720),
     fallback:choice(v.fallback??'best',['best','strict'],'无达标线路时')
   };

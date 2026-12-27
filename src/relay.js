@@ -8,6 +8,7 @@ import { protect,allowedLanes } from './policy.js';
 import { acceptTask } from './jobs.js';
 import { taskId } from './video.js';
 import { requestPlan, priceCheck } from './capabilities.js';
+import { preferred } from './preferences.js';
 import { upstreamJSON } from './transport.js';
 import { streamReply, streamFailure } from './stream.js';
 import { speed } from './performance.js';
@@ -64,7 +65,7 @@ function reserve(ctx, request, res, input, token) {
   }
   req.retiring=!!key.grace;
   if(input.entries)req.entries=input.entries;
-  const model=rated(config,req);
+  const model=preferred(rated(config,req),request.headers);
   const lanes = bindContext(db,key,model,req,allowedLanes(key,expandLanes(db,model)));
   check(lanes.length,'该模型不可用或未授权','model_not_found',404);
   const session = request.headers['x-niceapi-session'];
@@ -75,6 +76,7 @@ function reserve(ctx, request, res, input, token) {
   const rid = res.getHeader('x-request-id') || id('req');
   res.setHeader('x-request-id', rid);
   res.setHeader('x-niceapi-price-version',String(model.priceId));
+  if(request.headers['x-niceapi-preference'])res.setHeader('x-niceapi-preference',request.headers['x-niceapi-preference']);
   const ticket = admit(db, { key, model, endpoint, stream:req.stream, input:req.input, output:req.output, requestId:rid, idem:request.headers['idempotency-key'] });
   return {req,model,choices,lanes,ticket,rid,key};
 }
@@ -128,6 +130,7 @@ export async function relay(ctx, request, res, input, token) {
         policy:model.policy, share:option.share, flags:option.flags, exploring:option.exploring, cold:option.cold, rank:option.rank };
       trail.push(attempt);
       if(req.retiring)attempt.retiring=true;
+      if(request.headers['x-niceapi-preference'])attempt.preference=request.headers['x-niceapi-preference'];
       if(req.redactions)attempt.redactions=req.redactions;
       const shared = { channel, upstream:lane.upstream, wholesale:req.counting?null:lane.cost, trail };
       let health = 'ignore', retryAfter = 0, responseStream, dispatched = false;

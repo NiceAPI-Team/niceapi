@@ -90,6 +90,7 @@ function strategy(m) {
       </div>
       ${field('所有已观测线路均未达标时',select('fallback',{best:'在可用线路中择优',strict:'排除未达标线路'},t.fallback||'best'))}
       <small>每条线路按上游模型独立采样，最多保留窗口内最后 40 次。以少量流量持续观测同档候选。样本不足时按权重启动。首字与生成速度目标仅适用于流式请求。</small>
+      ${toggle('allowPreference','允许应用指定本次调度偏好',t.allowPreference??false,'可在智能、低延迟和生成速度之间切换。采购价齐全时也可选达标后低价。保留质量要求、项目授权与售价。')}
     </details>`;
 }
 function editorValue(f,d) {
@@ -99,6 +100,7 @@ function editorValue(f,d) {
     enabled:checkOf(f,'enabled'),maxOutput:+d.maxOutput,attempts:+d.attempts,
     rate:getRate(d,'sell'),
     tuning:{maxLatency:+d.maxLatency,minSpeed:+d.minSpeed,maxError:+d.maxError,minSamples:+d.minSamples,window:+d.window,explore:+d.explore,fallback:d.fallback,
+      allowPreference:autoPolicies.includes(d.policy)&&checkOf(f,'allowPreference'),
       allowCount:['chat','responses'].includes(prev?.kind||d.kind)&&checkOf(f,'allowCount'),
       continuationHours:['chat','responses'].includes(prev?.kind||d.kind)?+d.continuationHours:0},
     lanes:$$('[data-lane]',f).map(el=>{

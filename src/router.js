@@ -3,8 +3,9 @@ import { invoice, counts, totalIn } from './money.js';
 import { now } from './lib.js';
 import { Observations, assess, thresholds, performanceScore } from './performance.js';
 import { constraintReason } from './capabilities.js';
+import { adaptivePolicies } from './preferences.js';
 
-const automatic = new Set(['adaptive','throughput','latency','economy']);
+const automatic = new Set(adaptivePolicies);
 function empty() {
   return { inFlight:0, failures:0, until:0, latency:null, last:0, half:false, window:[], head:0, tokens:0, generation:0, circuit:0 };
 }
@@ -49,7 +50,7 @@ export class Router {
   }
   // Exponential races provide weighted sampling without replacement. A failed
   // request cannot revisit the same upstream channel on a later attempt.
-  plan(model,lanes,{seed='',sample={input:1000,output:300},filter=()=>true,preview=false,stream=true,required=[]}={}) {
+  plan(model,lanes,{seed='',sample={input:1000,output:300},filter=()=>true,preview=false,stream=true,required=[],snapshot}={}) {
     const tuning=thresholds(model.tuning);
     const policy=model.policy;
     const auto=automatic.has(policy);
@@ -57,8 +58,10 @@ export class Router {
     const features=stream && !required.includes('stream') ? [...required,'stream'] : required;
     const rows=lanes.map(lane=>{
       const {target,weight,channel,priority,upstream,cost}=lane;
-      const h=this.health(channel);
-      const obs=this.observed.window(channel,upstream,tuning.window);
+      const cached=snapshot?.get(channel);
+      const h=cached?.h??this.health(channel);
+      const obs=cached?.obs??this.observed.window(channel,upstream,tuning.window);
+      if(!cached&&snapshot)snapshot.set(channel,{h,obs});
       const {flags,cold}=assess(obs,tuning,stream);
       const reason=!target?.enabled?'disabled':!weight?'zero_weight':!filter(target)?'protocol':
         constraintReason(lane,features,tokens-(sample.output||0),sample.output||0) || capacity(target,h,tokens)||

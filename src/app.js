@@ -15,6 +15,7 @@ import { JobWorker,jobPage } from './jobs.js';
 import { InventoryChecks } from './inventory.js';
 import { clientAddress,compileNetworks,protect,allowedLanes } from './policy.js';
 import { requestPlan, priceCheck } from './capabilities.js';
+import { preferred, preferences } from './preferences.js';
 import { relay, sendJSON } from './relay.js';
 import { manage } from './manage.js';
 import { metrics } from './operations.js';
@@ -53,11 +54,13 @@ function estimate(ctx,key,data,headers) {
   check(config?.enabled && permitted(key,name),'该模型不可用或未授权','model_not_found',404);
   const redactions=protect(key,endpoint,body);
   const req=prepare(config,endpoint,body);
-  const model=rated(config,req);
+  const model=preferred(rated(config,req),headers);
   const lanes=bindContext(ctx.db,key,model,req,allowedLanes(key,expandLanes(ctx.db,model)));
   check(lanes.length,'该模型不可用或未授权','model_not_found',404);
   const condition=priceCheck(headers,model,req,true);
-  const {candidates,required}=requestPlan(ctx.router,model,lanes,req,{preview:true});
+  const session=headers['x-niceapi-session'];
+  const seed=key.id+':'+(session?str(session,'会话标识',160):'');
+  const {candidates,required}=requestPlan(ctx.router,model,lanes,req,{preview:true,seed});
   const limit=ceiling(model.rate,req.input,req.output);
   const balances=[];
   const funds=funding(ctx.db,key);
@@ -72,7 +75,7 @@ function estimate(ctx,key,data,headers) {
   scope(key.budget,'key=?',[key.id],since);
   if (Object.hasOwn(key.modelCaps,name)) scope(key.modelCaps[name],'key=? AND model=?',[key.id,name],since);
   const available=balances.length?Math.min(...balances):null;
-  return {model:name,price_version:model.priceId,currency:'USD',reserve:usd(limit),available:usd(available),history_estimate:req.history??0,redactions,
+  return {model:name,preference:headers['x-niceapi-preference']||'default',price_version:model.priceId,currency:'USD',reserve:usd(limit),available:usd(available),history_estimate:req.history??0,redactions,
     selection:model.rate.mode==='variant'?model.rate:undefined,
     ...condition,required,budget_ok:!funds.paused&&(available==null||limit<=available),route_available:candidates.length>0,input_estimate:req.input,max_output:req.output,
     subscription_reserve:usd(funds.s?.active?Math.min(funds.s.available,limit):0),wallet_reserve:usd(funds.wallet?Math.max(0,limit-(funds.s?.available??0)):0)};
@@ -206,6 +209,7 @@ async function serve(ctx,req,res) {
         }
         return render(available.map(m=>({id:m.name,object:'model',created:Math.floor(m.created/1000),owned_by:'niceapi',kind:m.kind,max_output_tokens:m.maxOutput,
           native_count:!!m.tuning?.allowCount&&['chat','responses'].includes(m.kind),continuation_hours:m.tuning?.continuationHours??0,
+          routing_preferences:preferences(m),
           pricing:{currency:'USD',unit:m.rate.mode==='tokens'?'1M tokens':'request',version:m.priceId,...m.rate}})));
       }
     }

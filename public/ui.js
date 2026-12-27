@@ -19,6 +19,7 @@ export const colors={ok:'good',unknown:'neutral',healthy:'good',degraded:'warn',
 export const status={ok:'成功',pending:'进行中',review:'待核对',failed:'失败',partial:'未完成',cancelled:'已取消',confirmed:'已核实',released:'已释放',healthy:'正常',unknown:'待观测',cooling:'冷却中',probe:'待恢复',degraded:'有波动'};
 export const reason={disabled:'已停用',busy:'并发已满',cooling:'冷却中',zero_weight:'权重为零',protocol:'协议不符',simulated:'模拟停用',rpm:'请求限速',tpm:'用量限速',threshold:'未达目标',slow_first:'首字慢',low_speed:'生成慢',error_rate:'错误率高'};
 Object.assign(reason,{context_limit:'超过上下文上限',output_limit:'超过输出上限'},Object.fromEntries(Object.entries(features).map(([id,label])=>['no_'+id,'不支持'+label])));
+Object.assign(reason,{inactive_model:'模型已暂停',inactive_key:'密钥停用或到期',inactive_project:'项目停用或到期',forbidden_model:'未授权此模型',forbidden_channel:'项目未授权渠道',model_output_limit:'超过模型输出上限',missing_cost:'缺少采购价'});
 export const rateNames={input:'普通输入',read:'缓存读取',write:'缓存写入',write1h:'1 小时写入',output:'输出',request:'按次',free:'免费'};
 export const filterOptions=(s,keys)=>Object.fromEntries(keys.map(k=>[k,s[k]]));
 export function byId(list,id) {return (list||[]).find(item=>item.id===id);}
