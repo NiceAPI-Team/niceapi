@@ -32,6 +32,12 @@ export function verify(db) {
         'SELECT project,key,model,accountDay,-charged,-hold FROM usage_daily) '+
         'GROUP BY project,key,model,accountDay HAVING c!=0 OR h!=0)').get().n;
       check(!mismatch,'逐笔记录与汇总表不一致');
+      if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='wallets' AND type='table'").get()) {
+        const inconsistent=db.prepare('SELECT count(*) n FROM wallets w WHERE '+
+          'w.balance!=COALESCE((SELECT sum(m.amount) FROM movements m WHERE m.project=w.project),0) OR '+
+          'w.held!=COALESCE((SELECT sum(r.hold) FROM requests r JOIN reservations v ON v.request=r.id WHERE v.project=w.project),0)').get().n;
+        check(!inconsistent,'预付余额与资金流水不一致');
+      }
     }
     const state=db.prepare("SELECT count(*) requests,coalesce(sum(charged),0) charged,coalesce(sum(hold),0) held,coalesce(sum(status='pending'),0) pending FROM requests").get();
     return {version,...state};

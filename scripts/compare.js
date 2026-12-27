@@ -1,7 +1,7 @@
 // Optional local cross-check against the official Windows rc.53 release.
 // Does not download, install, modify or access an existing New API instance.
 import {createHash,randomBytes} from 'node:crypto';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
 import {createReadStream,mkdtempSync,rmSync} from 'node:fs';
 import {resolve,join,basename,dirname} from 'node:path';
 import {once} from 'node:events';
@@ -13,6 +13,11 @@ import {measure,measureGateway} from './bench.js';
 import {fixture} from './provider.js';
 
 const digest='94da99863312d49a828355bb1ce5406e95f30cf1040210efb974d77346abd9a0';
+function rss(proc) {
+  check(Number.isInteger(proc.pid),'Invalid process ID');
+  const n=execFileSync('powershell.exe',['-NoLogo','-NonInteractive','-Command','(Get-Process -Id '+proc.pid+').WorkingSet64'],{windowsHide:true,encoding:'utf8'});
+  return Math.round(Number(n.trim())/1048576*100)/100;
+}
 async function checkBinary(file) {
   const hash=createHash('sha256');
   for await (const block of createReadStream(file))hash.update(block);
@@ -71,7 +76,7 @@ async function main() {
   check(process.platform==='win32'&&process.argv[2],'Usage: node scripts/compare.js <path-to-official-Windows-rc.53.exe> [n] [concurrency] [rounds]');
   const file=resolve(process.argv[2]);
   await checkBinary(file);
-  const config={n:integer(Number(process.argv[3]||500),'n',1,10000),concurrency:integer(Number(process.argv[4]||8),'concurrency',1,128)};
+  const config={n:integer(Number(process.argv[3]||500),'n',1,10000),concurrency:integer(Number(process.argv[4]||8),'concurrency',1,128),stream:process.argv.includes('--stream')};
   const rounds=integer(Number(process.argv[5]||3),'rounds',1,10);
   const f=await fixture(),results=[];
   const tmp=resolve(tmpdir());
@@ -87,9 +92,12 @@ async function main() {
         if(i%2===0)row.niceapi=await measureGateway(f.url,config);
         ref=start(file,dir,bind);
         const token=await setup(url,f,ref);
+        const initialMiB=rss(ref);
         const begin=f.count;
         row.reference=await measure({...config,url,token});
+        Object.assign(row.reference,{initialMiB,finalMiB:rss(ref)});
         check(f.count-begin===config.n+50,'Unexpected reference upstream count');
+        check(!row.reference.errors,'Reference did not complete every measured request');
         results.push(row);
       } finally {
         if (ref && ref.exitCode===null && !ref.signalCode) {
@@ -98,6 +106,7 @@ async function main() {
         if (dirname(dir)===tmp && basename(dir).startsWith('niceapi-reference-')) rmSync(dir,{recursive:true,force:true,maxRetries:3});
       }
       if(i%2!==0)row.niceapi=await measureGateway(f.url,config);
+      check(!row.niceapi.errors&&row.niceapi.rows===config.n+50,'Unexpected gateway results');
       console.error('Completed round',i+1);
     }
     console.log(JSON.stringify({date:new Date().toISOString(),platform:process.platform,node:process.version,cpu:cpus()[0].model,config,release:'v1.0.0-rc.53',results},null,2));

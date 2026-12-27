@@ -1,0 +1,25 @@
+services:
+  gateway:
+    build: .
+    image: niceapi:local
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4198:4198"
+    environment:
+      NICEAPI_ORIGIN: ${NICEAPI_ORIGIN:-http://127.0.0.1:4198}
+      NICEAPI_TIMEZONE: ${NICEAPI_TIMEZONE:-Asia/Shanghai}
+      NICEAPI_ALLOW_ORIGINS: ${NICEAPI_ALLOW_ORIGINS:-}
+      NICEAPI_METRICS_TOKEN: ${NICEAPI_METRICS_TOKEN:-}
+      NICEAPI_SETUP_TOKEN: ${NICEAPI_SETUP_TOKEN:-}
+      NICEAPI_MASTER_KEY: ${NICEAPI_MASTER_KEY:-}
+    volumes:
+      - niceapi-data:/data
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 40s
+volumes:
+  niceapi-data:

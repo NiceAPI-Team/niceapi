@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { teamsSchema } from './teams.js';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -128,6 +129,7 @@ export class Store {
             "SELECT project,key,model,accountDay,sum(charged),sum(hold) FROM requests GROUP BY key,accountDay,model");
         }
         this.db.exec(rollups);
+        this.db.exec(teamsSchema);
         this.db.exec('PRAGMA user_version=4');
       });
     } catch (error) { this.close(); throw error; }

@@ -17,7 +17,7 @@ export function options(env=process.env) {
   check(['127.0.0.1','localhost','::1'].includes(host)||env.NICEAPI_ORIGIN,'绑定外部网卡需设置 NICEAPI_ORIGIN');
   return {
     dir:resolve(env.NICEAPI_DATA||'.data'),zone:env.NICEAPI_TIMEZONE||'Asia/Shanghai',
-    master:env.NICEAPI_MASTER_KEY,setup:env.NICEAPI_SETUP_TOKEN,
+    master:env.NICEAPI_MASTER_KEY||undefined,setup:env.NICEAPI_SETUP_TOKEN,
     origin:env.NICEAPI_ORIGIN,metricsToken:env.NICEAPI_METRICS_TOKEN,
     allow:(env.NICEAPI_ALLOW_ORIGINS||'').split(',').map(s=>s.trim()).filter(Boolean),
     host,port:integer(Number(env.NICEAPI_PORT||4198),'NICEAPI_PORT',1,65535),

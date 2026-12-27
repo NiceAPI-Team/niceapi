@@ -11,6 +11,7 @@ import { endpoints, prepare, supported } from './protocol.js';
 import { relay, sendJSON } from './relay.js';
 import { manage } from './manage.js';
 import { metrics } from './operations.js';
+import { permitted, wallet } from './teams.js';
 import { same } from './lib.js';
 import { usd, ceiling } from './money.js';
 
@@ -40,12 +41,13 @@ function estimate(ctx,key,data) {
   const endpoint=choice(data.endpoint||'chat',[...endpoints.values(),'generate'],'接口');
   const name=modelName(data.model||body.model);
   const model=getModel(ctx.db,name);
-  check(model?.enabled && (!key.models.length || key.models.includes(name)),'该模型不可用或未授权','model_not_found',404);
+  check(model?.enabled && permitted(key,name),'该模型不可用或未授权','model_not_found',404);
   const req=prepare(model,endpoint,body);
   const tokens={input:req.input,output:req.output};
   const plan=ctx.router.plan(model,expandLanes(ctx.db,model),{stream:req.stream,sample:tokens,preview:true,filter:ch=>supported(endpoint,ch.provider)});
   const limit=ceiling(model.rate,req.input,req.output);
   const balances=[];
+  if(key.rules?.prepaid) balances.push(wallet(ctx.db,key.project)?.available??0);
   const since=periodStart(now(),ctx.db.zone,key.period);
   function scope(cap,sql,args,start) {
     if (cap==null) return;

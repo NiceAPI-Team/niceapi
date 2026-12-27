@@ -11,11 +11,12 @@ import { discover } from './transport.js';
 import { overview, report, detail, csv } from './reports.js';
 import { reconcile, refund } from './ledger.js';
 import { health } from './operations.js';
+import { projectKey, permitted, invitations, invite, revokeInvite, vouchers, issueCodes, revokeVoucher, redeem, movements, adjust } from './teams.js';
 
 function state(ctx,user) {
   const { db } = ctx;
   const root = user.role === 'admin';
-  const available = root ? models(db) : visibleModels(db,{models:[]}).map(({name,kind,rate,maxOutput,priceId})=>({name,kind,rate,maxOutput,priceId,enabled:true}));
+  const available = root ? models(db) : visibleModels(db,projectKey(db,user)).map(({name,kind,rate,maxOutput,priceId})=>({name,kind,rate,maxOutput,priceId,enabled:true}));
   return {
     clock:now(), date:dateKey(now(),db.zone), zone:db.zone, demo:ctx.demo,
     projects:projects(db,user), keys:listKeys(db,user), models:available,
@@ -51,7 +52,7 @@ export async function manage(ctx,req,res,url,data) {
   const read = req.method === 'GET';
   const s = session(ctx,req);
   if (read && path==='session') return who(ctx,s);
-  if (!read && ['demo','login','setup'].includes(path)) return signIn(ctx,req,res,path,data);
+  if (!read && ['demo','login','setup','join'].includes(path)) return signIn(ctx,req,res,path,data);
   check(s,'请先登录','unauthorized',401);
   if (!read) check(same(req.headers['x-csrf-token'],s.csrf),'会话令牌已变动，请刷新页面','bad_csrf',403);
   const { user } = s;
@@ -61,6 +62,7 @@ export async function manage(ctx,req,res,url,data) {
     if (path==='state') return state(ctx,user);
     if (path==='overview') return overview(db,q,user);
     if (path==='logs') return report(db,q,user);
+    if (path==='movements') return movements(db,user,str(q.get('project'),'项目'),q.get('before'));
     if (group==='logs' && item && !action) return detail(db,user,item);
     if (path==='export.csv') {
       const rows = report(db,q,user,true);
@@ -73,6 +75,8 @@ export async function manage(ctx,req,res,url,data) {
     admin(user);
     if (path==='audit') return audit(db,q);
     if (path==='health') return health(ctx,user);
+    if (path==='invitations') return invitations(db);
+    if (path==='vouchers') return vouchers(db);
     if (path==='models/versions') {
       const name=modelName(q.get('name'));
       return db.all('SELECT * FROM model_versions WHERE model=? ORDER BY revision DESC LIMIT 100',name).map(x=>({...x,spec:parse(x.spec)}));
@@ -87,21 +91,27 @@ export async function manage(ctx,req,res,url,data) {
     if (path==='compare') {
       const sample=counts(data.sample);
       const kind=str(data.kind,'模型类型');
-      return visibleModels(db,{models:[]}).filter(m=>m.kind===kind).map(m=>{
+      return visibleModels(db,projectKey(db,user)).filter(m=>m.kind===kind).map(m=>{
         const quote=invoice(m.rate,sample);
         return {name:m.name,mode:m.rate.mode,tier:quote.tier,amount:quote.amount};
       }).sort((a,b)=>a.amount-b.amount);
     }
     if (path==='quote') {
       const model = exists(getModel(db,modelName(data.name)),'模型');
-      check(model.enabled || user.role==='admin','模型已停用');
+      check((model.enabled || user.role==='admin') && permitted(projectKey(db,user),model.name),'模型不可用','model_not_found',404);
       return { ...invoice(model.rate,counts(data.sample)), rate:model.rate, priceId:model.priceId };
     }
     if (group==='keys') {
       if (!action) return saveKey(db,user,data,item);
       if (item && ['rotate','revoke'].includes(action)) return changeSecret(db,user,item,data,action==='rotate');
     }
+    if (path==='redeem') return redeem(db,user,data);
     admin(user);
+    if (path==='adjust') return adjust(db,user.name,data);
+    if (path==='invitations') return invite(db,user.name,data);
+    if (group==='invitations'&&item&&action==='revoke')return revokeInvite(db,user.name,item);
+    if (path==='vouchers') return issueCodes(db,user.name,data);
+    if (group==='vouchers'&&item&&action==='revoke')return revokeVoucher(db,user.name,item);
     if (group==='projects' && !action) return saveProject(db,user,data,item);
     if (group==='users' && !action) {
       check(item !== user.id,'自己的密码请通过个人设置修改');

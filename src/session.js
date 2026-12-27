@@ -1,6 +1,7 @@
 import { check, choice, flag, now, passwordHash, matchesPassword, rand, sha, same, str } from './lib.js';
 import { admin } from './access.js';
 import { exists } from './catalog.js';
+import { invitation, accept } from './teams.js';
 
 const ttl = 12 * 3600000;
 const view = 'u.id,u.name,u.role,u.project,u.enabled,u.created';
@@ -56,6 +57,11 @@ export async function signIn(ctx,req,res,path,data) {
   if (path === 'demo') {
     check(ctx.demo,'演示环境未开启','not_found',404);
     u = db.get("SELECT * FROM users WHERE role='admin' AND enabled=1 ORDER BY created LIMIT 1");
+  } else if (path==='join') {
+    invitation(db,data.token);
+    const name=nickname(data.name);
+    const password=await passwordHash(data.password);
+    u=db.tx(()=>accept(db,data.token,name,password));
   } else if (path === 'setup') {
     check(!db.userCount() && ctx.setup && same(data.token,ctx.setup),'初始化口令无效或设置已完成','invalid_setup',403);
     const name = nickname(data.name);

@@ -142,8 +142,35 @@ async function fresh({page,app,capture,provider,ready}) {
   await page.locator('[data-form=login]').waitFor();
   console.log('Empty production-style database through first invocation and sign-out OK');
 }
+async function team({page,app,ready}) {
+  const {act,nav,field,modal,closed,title,submit}=controls(page);
+  await ready();await nav('projects');
+  await act('edit-project');await field('prepaid').check();await submit();await closed();
+  await nav('wallet');await act('adjust');
+  await field('amount').fill('5');await field('note').fill('test deposit');await submit();await closed();
+  await act('vouchers');await act('issue-code',modal);
+  await field('amount').fill('2.50');await submit();await title('兑换码已生成');
+  const code=await modal.locator('#issued').textContent();await act('close',modal);
+  await act('redeem');await field('token').fill(code);await submit();await closed();
+  await page.getByText('兑换入账').first().waitFor();
+  assert.equal(app.ctx.db.get('SELECT balance FROM wallets').balance,7500000000);
+  await nav('projects');await act('invitations');await act('invite-create',modal);await submit();await title('邀请链接已生成');
+  const link=await modal.locator('#issued').textContent();
+  const other=await page.context().browser().newPage();
+  try {
+    other.setDefaultTimeout(5000);
+    await other.goto(link);
+    const form=other.locator('[data-form=join]');
+    await field('name',form).fill('member-new');await field('password',form).fill('ui-test-invitation-only');
+    assert.ok(!other.url().includes('ni_'));
+    await submit(form);await other.locator('main h1').waitFor();
+    assert.equal(await other.locator('nav [href="#channels"]').count(),0);
+    assert.equal(await other.locator('[data-action=new-key]').count(),0);
+  } finally {await other.close();}
+  console.log('Prepayment, voucher, one-use invitation and read-only console OK');
+}
 async function run() {
-  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}]]) {
+  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}]]) {
     if(process.argv[2]&&process.argv[2]!==fn.name)continue;
     await browserTest(async c=>{
       try {await fn(c);}

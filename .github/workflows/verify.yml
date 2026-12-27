@@ -1,0 +1,35 @@
+name: Verify NiceAPI
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Node contracts and HTTP smoke
+        run: |
+          npm test
+          npm run smoke
+      - name: Validate container with a disposable database
+        run: |
+          set -euo pipefail
+          docker compose config --quiet
+          docker build --tag niceapi:ci .
+          docker run --name niceapi-check --rm -d -p 127.0.0.1:4198:4198 --read-only --cap-drop ALL niceapi:ci
+          trap 'docker stop niceapi-check >/dev/null' EXIT
+          curl --retry-connrefused --retry 8 --retry-delay 1 -fsS http://127.0.0.1:4198/healthz
+          docker exec niceapi-check node scripts/check.js
+          curl -fsS http://127.0.0.1:4198/ | grep -q 'NiceAPI'
+          docker exec niceapi-check node scripts/backup.js create /data/backups
+          docker exec niceapi-check node scripts/backup.js verify /data

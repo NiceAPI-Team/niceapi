@@ -23,3 +23,5 @@ artifacts/
 *.local
 .playwright/
 .niceapi/
+backups/
+*.lock-journal

@@ -4,7 +4,15 @@
 
 ## 样本与方法
 
-2026 年 12 月 27 日读取 [New API 源码快照](https://github.com/QuantumNous/new-api/tree/47c24526664ac48bb851670f39020f603bc1064b)，按 GitHub Issue 标题搜索。关键词为计费、价格、倍率、扣费、额度、重试、渠道、日志、界面、操作、流式、缓存、pricing、billing、UX、模型映射、并发、负载均衡、权限和备份。每个关键词按更新时间取前 50 条，只取 Issue，合计 664 个命中，按编号去重后 562 条，当时有 152 条开放。重点核对下列场景。召回受语言、标题和日期影响，不能从这个样本推断发生率。链接状态会变化，关闭也可能意味着重复、已有替代方案或不计划支持。
+2026 年 12 月 27 日读取 [New API 源码快照](https://github.com/QuantumNous/new-api/tree/47c24526664ac48bb851670f39020f603bc1064b)，用 GitHub 搜索语句 `repo:QuantumNous/new-api is:issue in:title 关键词` 分两轮收集需求。每个关键词按更新时间倒序取前 50 条，排除 PR。61 组检索共命中 1,570 次，按编号去重为 1,180 条，当时 299 条开放。以下是挑选后对照阅读的重点案例。标题搜索容易遗漏问题，无法据此推断故障率。关闭可能意味着已修复、重复、已有替代方案或不计划支持。
+
+<details><summary>检索词和覆盖范围</summary>
+
+首轮围绕交易与控制台，检索计费、价格、倍率、扣费、额度、重试、渠道、日志、界面、操作、流式、缓存、pricing、billing、UX、模型映射、并发、负载均衡、权限、备份。
+
+第二轮扩展到运维、开发者、运营和迁移，检索延迟、速度、限速、故障、健康检查、监控、告警、测试、自动禁用、过期、兑换码、订阅、套餐、权重、多key、密钥、模型列表、注册、分组、导入、迁移、统计、数据库、dashboard、响应时间、Responses、协议、视频、绘图、任务、兼容、重置、邀请、二次验证、审计、webhook、隐私、安全、TPS、首字、latency。
+
+</details>
 
 ## 从反馈到产品行为
 
@@ -19,6 +27,14 @@
 | 看板和审计 | [#5432](https://github.com/QuantumNous/new-api/issues/5432) · [#8828](https://github.com/QuantumNous/new-api/issues/8828) · [#5840](https://github.com/QuantumNous/new-api/issues/5840) · [#6700](https://github.com/QuantumNous/new-api/issues/6700) | 自然日与滚动 24 小时分开。可按模型、项目、密钥、渠道筛选。记录操作人、受影响对象和金额，不记录提示词。 |
 | 管理体验 | [#8305](https://github.com/QuantumNous/new-api/issues/8305) · [#6650](https://github.com/QuantumNous/new-api/issues/6650) · [#5969](https://github.com/QuantumNous/new-api/issues/5969) · [#6884](https://github.com/QuantumNous/new-api/issues/6884) | 不跨渠道混用模型候选。批量修改可预检。长名称可以查看。保留本地可校验的备份路径。 |
 
+### 扩展用例
+
+- [动态吞吐量调度 #7863](https://github.com/QuantumNous/new-api/issues/7863)、[首包空帧 #8530](https://github.com/QuantumNous/new-api/issues/8530) 和 [逐帧延后 #7005](https://github.com/QuantumNous/new-api/issues/7005) 对应三个独立测量。记录真实首个内容块、完成整个调用的时间以及首尾内容块之间的生成速度。空角色帧不记为首字。用最近一段时间的慢尾部延迟和低分位生成速率做选择，避免只看单次最快值。
+- [Prometheus #2402](https://github.com/QuantumNous/new-api/issues/2402) 和 [重复提醒 #5984](https://github.com/QuantumNous/new-api/issues/5984) 使监控和通知分开设计。当前提供带独立令牌的指标和控制台状态提示，不主动向第三方发告警。
+- [防刷和邀请 #6197](https://github.com/QuantumNous/new-api/issues/6197) 和 [自然日消费 #8828](https://github.com/QuantumNous/new-api/issues/8828) 影响团队默认值。成员凭限时一次性邀请入组，无公开注册奖励。预算按配置时区的自然日计算。
+- [复测停用密钥 #8515](https://github.com/QuantumNous/new-api/issues/8515) 和 [多密钥异步任务 #7789](https://github.com/QuantumNous/new-api/issues/7789) 提醒我们将凭据的生命周期与完整线路绑定。目前一个渠道对应一份加密凭据，相同端点的不同凭据可拆成独立渠道，分别计算健康度。
+- [过期请求覆盖编辑界面 #5174](https://github.com/QuantumNous/new-api/issues/5174) 和 [兑换码多选 #6481](https://github.com/QuantumNous/new-api/issues/6481) 用于复查控制台。重点关注切换编辑对象后迟到的数据、批量操作的对象范围和能否恢复。
+
 ## 直接核对源码后的决定
 
 同档权重为 80 和 20、没有会话亲和时，新版 New API 的[内存分支](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/model/channel_cache.go#L209-L247)按相对权重选取。[数据库分支](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/model/ability.go#L163-L227)给两项各加 10 并使用小于等于的判断。[随机函数](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/common/utils.go#L251-L254)从 0 开始。枚举 0 到 119 共 120 种取值，第一条占 91 个。NiceAPI 只保留一套路由计算。权重 0 明确表示停用，所有线路都为 0 时不发布启用配置。
@@ -27,7 +43,7 @@
 
 ## 补充参照
 
-- [OpenRouter 路由文档](https://openrouter.ai/docs/guides/routing/provider-selection)帮助区分成本、延迟与回退策略。NiceAPI 只在管理员显式关联的候选中选择。
+- [OpenRouter 路由文档](https://openrouter.ai/docs/guides/routing/provider-selection)和 [LiteLLM 策略](https://docs.litellm.ai/docs/router/learn/strategies)帮助区分成本、延迟与回退策略。NiceAPI 只在管理员显式关联的候选中选择。
 - [Vercel 网关预算](https://vercel.com/docs/ai-gateway/observability-and-spend/budgets)和[可观测性](https://vercel.com/docs/ai-gateway/observability-and-spend/observability)帮助确定分维度查看消耗的需求。
 - 协议参考包括 [Chat Completions](https://developers.openai.com/api/reference/resources/chat)、[Anthropic 流式事件](https://platform.claude.com/docs/en/build-with-claude/streaming)、[Gemini GenerateContent](https://ai.google.dev/api/generate-content) 和 [DeepSeek Chat](https://api-docs.deepseek.com/api/create-chat-completion/)。兼容范围以本仓库的契约测试和说明为准。
 - 运营风险参考 [OWASP 对出站请求的建议](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)、[密码存储](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) 和[会话管理](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)。这些是开发参照，不代表已经完成第三方审计。

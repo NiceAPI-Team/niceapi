@@ -2,6 +2,7 @@ import { check, choice, integer, record, str, flag, id, list, uniq, modelName, n
 import { price, invoice, counts, usd } from './money.js';
 import { baseURL } from './transport.js';
 import { thresholds } from './performance.js';
+import { permitted } from './teams.js';
 
 export function exists(row, name = '记录') {
   check(row, name + '不存在', 'not_found', 404);
@@ -176,5 +177,5 @@ export function expandLanes(db, model) {
 }
 export function visibleModels(db, key) {
   const live = new Set(db.all('SELECT id FROM channels WHERE enabled=1 AND archived=0').map(c => c.id));
-  return models(db).filter(m => m.enabled && (!key.models.length || key.models.includes(m.name)) && m.lanes.some(l => l.weight > 0 && live.has(l.channel)));
+  return models(db).filter(m => m.enabled && permitted(key,m.name) && m.lanes.some(l => l.weight > 0 && live.has(l.channel)));
 }

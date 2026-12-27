@@ -6,6 +6,7 @@ import { upstreamJSON } from './transport.js';
 import { streamReply, streamFailure } from './stream.js';
 import { speed } from './performance.js';
 import { totalIn } from './money.js';
+import { permitted } from './teams.js';
 
 const failover = new Set([401,403,404,429,500,502,503,529]);
 const refused = new Set(['ENOTFOUND','EAI_AGAIN','ECONNREFUSED','EHOSTUNREACH','ENETUNREACH','CERT_HAS_EXPIRED','ERR_TLS_CERT_ALTNAME_INVALID','UNABLE_TO_VERIFY_LEAF_SIGNATURE']);
@@ -47,7 +48,7 @@ function reserve(ctx, request, res, input, token) {
   const { endpoint, body } = input;
   const alias = modelName(input.alias ?? body.model);
   const model = getModel(db, alias);
-  check(model?.enabled && (!key.models.length || key.models.includes(alias)), '该模型不可用或未授权', 'model_not_found', 404);
+  check(model?.enabled && permitted(key,alias), '该模型不可用或未授权', 'model_not_found', 404);
   const req = prepare(model, endpoint, body, input.stream);
   const lanes = expandLanes(db, model);
   const session = request.headers['x-niceapi-session'];

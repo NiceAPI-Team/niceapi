@@ -2,6 +2,7 @@ import { check, str, integer, flag, choice, uniq, list, record, now, rand, sha, 
 import { budget, usd } from './money.js';
 import { current, exists } from './catalog.js';
 import { spent } from './ledger.js';
+import { projectRules, setRules, wallet } from './teams.js';
 
 export function admin(user) { check(user.role === 'admin', '需要管理员权限', 'forbidden', 403); }
 export function scope(user, project) {
@@ -13,7 +14,7 @@ export function canEditKeys(user) {
 export function projects(db, user) {
   const from = periodStart(now(), db.zone);
   const rows = user.role === 'admin' ? db.all('SELECT * FROM projects ORDER BY created') : db.all('SELECT * FROM projects WHERE id=?', user.project);
-  return rows.map(p => ({ ...p, enabled: !!p.enabled, ...spent(db, 'project=?', [p.id], from) }));
+  return rows.map(p => ({ ...p, enabled: !!p.enabled, ...spent(db, 'project=?', [p.id], from),...projectRules(db,p.id),wallet:wallet(db,p.id) }));
 }
 export function saveProject(db, user, data, pid) {
   admin(user);
@@ -26,7 +27,8 @@ export function saveProject(db, user, data, pid) {
   return db.tx(() => {
     if (old) db.run('UPDATE projects SET name=?,budget=?,enabled=?,version=version+1 WHERE id=?', name, amount, enabled, pid);
     else db.run('INSERT INTO projects VALUES(?,?,?,?,1,?)', project, name, amount, enabled, now());
-    db.log(user.name, old ? 'project.update' : 'project.create', project, { name, before: usd(old?.budget), budget: usd(amount), enabled: !!enabled });
+    const rules=setRules(db,project,data);
+    db.log(user.name, old ? 'project.update' : 'project.create', project, { name, before: usd(old?.budget), budget: usd(amount), enabled: !!enabled, rules });
     return { id: project };
   });
 }
@@ -53,7 +55,11 @@ export function saveKey(db, user, data, kid) {
     caps[modelName(k)] = budget(v);
   }
   check(Object.keys(caps).length <= 200, '模型子预算最多 200 项');
-  for (const m of new Set([...models, ...Object.keys(caps)])) exists(db.get('SELECT name FROM models WHERE name=? AND archived=0', m), '模型 ' + m);
+  const allowed=projectRules(db,project).models;
+  for (const m of new Set([...models, ...Object.keys(caps)])) {
+    check(!allowed.length || allowed.includes(m),'模型不在该项目的授权范围内');
+    exists(db.get('SELECT name FROM models WHERE name=? AND archived=0', m), '模型 ' + m);
+  }
   const period = choice(data.period ?? 'month', ['month','day','lifetime'], '预算周期');
   const limit = budget(data.budget);
   const parallel = integer(data.parallel ?? 8, '并发上限', 1, 256);

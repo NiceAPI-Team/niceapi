@@ -1,0 +1,97 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {lab,chat} from './helper.js';
+import {wallet} from '../src/teams.js';
+import {verify} from '../scripts/backup.js';
+import {refund,reconcile} from '../src/ledger.js';
+import {now} from '../src/lib.js';
+
+async function team(t,{scenario='ok',plan={},delay=0}={}) {
+  const x=await lab(t,{fixture:{delay}});
+  const a=x.browser();
+  const s=await a.setup();
+  const c=x.channel(scenario);
+  x.model([c],{rate:{mode:'request',each:'0.01'}});
+  x.model([c],{name:'hidden'});
+  const project={version:1,name:'team',models:['nice'],prepaid:true,...plan};
+  await a.ok('projects/default',project);
+  const grant=amount=>a.ok('adjust',{direction:'credit',project:'default',amount,version:wallet(x.db,'default').version,note:'test funding'});
+  return {...x,a,c,s,grant,project};
+}
+test('one-time invitations bind member role and project, support revocation and never expose the secret',async t=>{
+  const x=await team(t);
+  const b=x.browser(),c=x.browser();
+  const data={project:'default',hours:1,role:'member'};
+  assert.equal((await x.a.visit('invitations',{...data,role:'admin'})).status,400);
+  const first=await x.a.ok('invitations',data);
+  assert.ok(!JSON.stringify(await x.a.ok('invitations')).includes(first.token));
+  const reg={token:first.token,name:'reader',password:'generated-password-123',role:'admin',project:'other'};
+  await x.a.ok('invitations/'+first.id+'/revoke',{});
+  assert.equal((await c.visit('join',reg)).status,403);
+  reg.token=(await x.a.ok('invitations',data)).token;
+  const joined=await b.ok('join',reg);
+  assert.equal(joined.user.role,'member');assert.equal(joined.user.project,'default');
+  assert.equal((await c.visit('join',reg)).status,403);
+  assert.equal((await b.visit('invitations')).status,403);
+  assert.equal((await b.visit('keys',{name:'denied',project:'default',models:['hidden']})).status,400);
+  assert.equal((await b.visit('quote',{name:'hidden',sample:{input:5}})).status,404);
+  assert.deepEqual((await b.ok('state')).models.map(m=>m.name),['nice']);
+  assert.ok(!JSON.stringify(await x.a.ok('audit')).includes(reg.token));
+});
+test('project caps constrain every key even if it has no allowlist',async t=>{
+  const x=await team(t,{plan:{rpm:1}});
+  await x.grant('0.1');
+  const second=x.key();
+  assert.deepEqual((await (await x.call(null,'/v1/models')).json()).data.map(m=>m.id),['nice']);
+  assert.equal((await x.call({...chat,model:'hidden'})).status,404);
+  assert.equal((await x.call()).status,200);
+  const r=await x.call(chat,undefined,{authorization:'Bearer '+second.token});
+  assert.equal(r.status,429);assert.equal((await r.json()).error.code,'project_rate_limit');
+  await x.a.ok('projects/default',{...x.project,version:2,expires:now()-1});
+  assert.equal((await x.call()).status,403);
+});
+test('two redemptions of the same code credit once, project restrictions cannot be changed by claimant',async t=>{
+  const x=await team(t);
+  const pid=(await x.a.ok('projects',{name:'unrelated',prepaid:true})).id;
+  const {codes}=await x.a.ok('vouchers',{project:'default',amount:'10',days:5,count:2});
+  const token=codes[0].token;
+  assert.ok(!JSON.stringify(await x.a.ok('vouchers')).includes(token));
+  assert.equal((await x.a.visit('redeem',{project:pid,token})).status,400);
+  const results=await Promise.all([1,2].map(()=>x.a.visit('redeem',{token,project:'default'})));
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,400]);
+  assert.equal(wallet(x.db,'default').available,10000000000);
+  await x.a.ok('vouchers/'+codes[1].id+'/revoke',{});
+  assert.equal((await x.a.visit('redeem',{project:'default',token:codes[1].token})).status,400);
+  assert.equal((await x.a.ok('movements?project=default')).rows.length,1);
+  assert.equal((await x.a.visit('adjust',{project:'default',direction:'debit',amount:'0.01',version:1,note:'stale'})).status,409);
+  assert.equal(verify(x.db.db).charged,0);
+});
+test('prepaid reservations survive concurrent calls, and only original prepaid receipts refund the wallet',async t=>{
+  const x=await team(t,{delay:25});
+  assert.equal((await x.call()).status,402);assert.equal(x.fake.count,0);
+  await x.grant('0.01');
+  const attempts=await Promise.all([x.call(),x.call(),x.call()]);
+  assert.deepEqual(attempts.map(r=>r.status).sort(),[200,402,402]);
+  const w=()=>wallet(x.db,'default');
+  assert.equal(w().balance,0);assert.equal(w().held,0);assert.equal(x.fake.count,1);
+  await x.a.ok('projects/default',{...x.project,version:2,prepaid:false});
+  const req=x.read(attempts.find(r=>r.ok));
+  refund(x.db,'owner',req.id,{expected:req.charged,amount:'0.007',note:'partial credit'});
+  assert.equal(w().available,7000000);
+  const postpaid=x.read(await x.call());
+  refund(x.db,'owner',postpaid.id,{expected:postpaid.charged,amount:'0.005',note:'no credit'});
+  assert.equal(w().available,7000000);
+  assert.equal(verify(x.db.db).charged,8000000);
+});
+test('uncertain provider outcome maintains the hold until a single review; no over-adjustment',async t=>{
+  const x=await team(t,{scenario:'truncate'});await x.grant('0.01');
+  const r=await x.call({...chat,stream:true});await r.text();const entry=x.read(r);
+  assert.equal(entry.status,'review');
+  const w=wallet(x.db,'default');
+  assert.equal(w.held,10000000);assert.equal(w.available,0);
+  const err=await x.a.visit('adjust',{project:'default',amount:'0.01',direction:'debit',note:'blocked',version:w.version});
+  assert.equal(err.status,400);
+  reconcile(x.db,'owner',entry.id,{action:'release',note:'failed upstream'});
+  assert.equal(wallet(x.db,'default').available,10000000);
+  assert.equal(verify(x.db.db).held,0);
+});

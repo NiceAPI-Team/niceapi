@@ -135,6 +135,8 @@ details[open]>summary{margin-bottom:9px}
 .signal-row b{overflow-wrap:anywhere}
 .access-box{padding:22px;display:grid;gap:15px;grid-template-columns:minmax(0,1fr)}
 .access-box p{font-size:13px}
+.note+.panel{margin-top:17px}
+.cards+.note{margin-bottom:15px}
 .access-box details+details{border-top:1px solid var(--line);padding-top:12px}
 @media(max-width:850px){.play-layout{grid-template-columns:minmax(0,1fr)}.play-blank{min-height:260px}}
 @media(max-width:620px){

@@ -1,6 +1,8 @@
 import {$,$$,h,store,show,isAdmin,role,icon,pill,badge,button,square,heading,section,empty,table,select,optionMap,byId,field,input,note,dialog,form,foot,confirmAction,def,api,params,usd,time,ago,num,pct,ms,searchBox,policy,reason,toast,submit} from './ui.js';
 
 const activity={
+  'wallet.credit':'发放余额','wallet.debit':'扣回余额','wallet.voucher':'兑换入账','voucher.issue':'生成兑换码','voucher.revoke':'撤销兑换码',
+  'invite.create':'邀请加入','invite.accept':'接受邀请','invite.revoke':'撤销邀请','backup.restore':'恢复备份',
   'model.create':'创建模型','model.archive':'归档模型','model.update':'更新模型','channel.create':'连接渠道','channel.update':'调整渠道','channel.discover':'检测渠道','channel.archive':'归档渠道',
   'session.login':'账号登录','key.create':'创建密钥','key.rotate':'轮换密钥','key.revoke':'撤销密钥','key.update':'更新密钥','project.create':'创建项目','project.update':'调整项目',
   'user.create':'添加成员','user.update':'调整权限','user.password':'修改密码','setup':'完成初始化','review.confirm':'确认用量','review.release':'释放预留','request.refund':'费用退回',

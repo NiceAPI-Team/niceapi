@@ -97,21 +97,28 @@ function projects() {
   const cards=d.projects.map(p=>{
     const count=d.keys.filter(k=>k.project===p.id&&!k.revoked).length;
     return h`<article class="panel project-card"><div class="split"><div class="with-icon">${icon('folder')}<h3>${p.name}</h3></div>${pill(p.enabled?'已启用':'已停用',p.enabled?'good':'neutral',true)}</div>
-    <div><small>本月使用 / 项目预算</small>${budgetText(p)}</div>
+    <div><small>本月使用 / 项目预算</small>${budgetText(p)}<small class="sub">${p.models.length?p.models.length+' 个模型':'全部模型'} · ${p.prepaid?'预付可用 '+usd(p.wallet?.available):'按使用量记录'}${p.expires?' · '+time(p.expires,'date')+' 到期':''}</small></div>
     <div class="split"><span class="sub">${count} 个密钥</span><div class="actions">${square('project-logs','receipt','查看项目请求',p.id)}
       ${canEdit()&&p.enabled?square('project-key','key','为项目创建密钥',p.id):''}${root?square('edit-project','edit','配置项目',p.id):''}</div></div></article>`;
   });
   const members=root?section('工作区成员',table(['账号','角色','项目范围','状态','创建于',''],d.users.map(u=>h`<tr>
     <td><span class="with-icon"><span class="avatar">${u.name.slice(0,1).toUpperCase()}</span><b>${u.name}</b>${u.id===store.me.user.id?pill('我','blue'):''}</span></td>
     <td>${role[u.role]}</td><td>${byId(d.projects,u.project)?.name||'所有项目'}</td><td>${pill(u.enabled?'已启用':'已停用',u.enabled?'good':'neutral')}</td>
-    <td>${time(u.created,'date')}</td><td>${u.id!==store.me.user.id?square('edit-user','edit','修改成员',u.id):square('account','sliders','我的账户')}</td></tr>`)),button('new-user','添加成员','plus','small')):note('你的账号仅可查看所属项目。'+(canEdit()?'项目成员可管理本项目内的所有密钥。':'账号拥有只读权限。'));
+    <td>${time(u.created,'date')}</td><td>${u.id!==store.me.user.id?square('edit-user','edit','修改成员',u.id):square('account','sliders','我的账户')}</td></tr>`)),h`<div class="actions">${button('invitations','邀请链接','mail','small')}${button('new-user','添加成员','plus','small')}</div>`):note('你的账号仅可查看所属项目。'+(canEdit()?'项目成员可管理本项目内的所有密钥。':'账号拥有只读权限。'));
   return h`${heading('项目与成员','以项目隔离用量、密钥和预算。成员共享项目的月度上限。',root?button('new-project','新建项目','plus','primary'):'')}<div class="cards">${cards}</div>${members}`;
 }
 function editProject(id) {
   const p=byId(store.data.projects,id);store.editProject=p;
   dialog(p?'配置项目':'创建项目',form('project',h`${field('项目名称',input('name',p?.name,'例如 客服团队','text',true))}
     ${field('共享月预算 · USD',amount('budget',decimal(p?.budget)),'含所有项目密钥的实际支出与未结预留。')}
-    ${toggle('enabled','启用项目',p?.enabled??true,'停用会阻止本项目全部密钥的新请求。')}`,foot(p?'保存更改':'创建项目')),'compact');
+    ${toggle('prepaid','要求预付余额',p?.prepaid??false,'启用后每次调用需同时满足月预算和可用余额。先在额度与流水中发放额度。')}
+    <div class="cols">${field('项目共享 RPM',numeric('rpm',p?.rpm||0,0,1000000),'填 0 不限。')}${field('项目并发上限',numeric('parallel',p?.parallel||0,0,5000),'填 0 不限。')}</div>
+    ${field('服务到期时间',input('expires',p?.expires?localDate(p.expires):'','','datetime-local'),'本机时间，留空长期有效。到期后暂停所有 API 调用。')}
+    <details><summary>指定可用模型 ${p?.models.length?'· 已限制 '+p.models.length+' 个':'· 当前不限'}</summary>
+      <p>不勾选时允许全部已启用模型，密钥自身的白名单也会生效。</p>
+      <div class="scope-list">${store.data.models.map(m=>h`<label class="check-row"><input type="checkbox" name="model" value="${m.name}" ${p?.models.includes(m.name)?'checked':''}>${m.name}</label>`)}</div>
+    </details>
+    ${toggle('enabled','启用项目',p?.enabled??true,'停用会阻止本项目全部密钥的新请求。')}`,foot(p?'保存更改':'创建项目')),'drawer');
 }
 function editUser(id) {
   const u=byId(store.data.users,id);store.editUser=u;
@@ -135,7 +142,8 @@ export const forms={
   key:save,
   project:async(f,d)=>{
     const p=store.editProject;
-    await api('projects'+(p?'/'+p.id:''),{version:p?.version,name:d.name,budget:d.budget,enabled:checkOf(f,'enabled')});
+    await api('projects'+(p?'/'+p.id:''),{version:p?.version,name:d.name,budget:d.budget,enabled:checkOf(f,'enabled'),prepaid:checkOf(f,'prepaid'),
+      models:new FormData(f).getAll('model'),rpm:+d.rpm,parallel:+d.parallel,expires:d.expires?new Date(d.expires).getTime():null});
     return store.saved();
   },
   user:async(f,d)=>{

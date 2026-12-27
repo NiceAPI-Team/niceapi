@@ -1,5 +1,6 @@
 import { Fault, check, id, integer, str, now, json, parse, periodStart, sha } from './lib.js';
 import { counts, totalIn, invoice, ceiling, budget, usd } from './money.js';
+import { projectRules, permitted, reserveFunds, wallet } from './teams.js';
 
 // Admission, holds and settlement are synchronous transactions. No network I/O
 // is performed between checking a budget and making a reservation.
@@ -16,13 +17,18 @@ export function authorise(db, token) {
   check(typeof token === 'string' && /^nk_[\w-]{30,90}$/.test(token), '缺少有效的访问密钥', 'invalid_api_key', 401);
   const k = db.get('SELECT k.*,p.budget projectBudget,p.enabled projectActive FROM keys k JOIN projects p ON p.id=k.project WHERE hash=?', sha(token));
   check(k && k.enabled && !k.revoked && k.projectActive && (k.expires === null || k.expires > now()), '密钥无效、过期或已停用', 'invalid_api_key', 401);
-  return { ...k, models: parse(k.models), modelCaps: parse(k.modelCaps) };
+  const rules=projectRules(db,k.project);
+  check(!rules.expires||rules.expires>now(),'项目服务已到期','project_expired',403);
+  return { ...k, models: parse(k.models), modelCaps: parse(k.modelCaps), projectModels:rules.models, rules };
 }
 export function admit(db, { key, model, endpoint, stream, input, output, idem, requestId = id('req') }) {
   const ts = now();
   const amount = ceiling(model.rate, input, output);
   const dedup = idem ? sha(str(idem, 'Idempotency-Key', 160)) : null;
   return db.tx(() => {
+    check(permitted(key,model.name),'模型不在密钥或项目范围内','model_not_found',404);
+    if (key.rules?.parallel) check(db.get("SELECT count(*) n FROM requests WHERE project=? AND status='pending'",key.project).n<key.rules.parallel,'项目并发数已达上限','project_concurrency',429);
+    if (key.rules?.rpm) check(db.get('SELECT count(*) n FROM requests WHERE project=? AND started>?',key.project,ts-60000).n<key.rules.rpm,'项目请求频率已达上限','project_rate_limit',429);
     if (dedup) {
       const old = db.get('SELECT id,status FROM requests WHERE key=? AND dedup=?', key.id, dedup);
       if (old) throw new Fault(409, 'duplicate_request', '该幂等标识已使用，原请求 ' + old.id, { original: old.id });
@@ -39,6 +45,11 @@ export function admit(db, { key, model, endpoint, stream, input, output, idem, r
     checkCap(db, cap, 'key=? AND model=?', [key.id, model.name], start, amount, '模型');
     db.run("INSERT INTO requests(id,started,key,project,model,endpoint,stream,status,hold,reserved,price,rate,dedup,accountDay) VALUES(?,?,?,?,?,?,?,'pending',?,?,?,?,?,?)",
       requestId, ts, key.id, key.project, model.name, endpoint, +stream, amount, amount, model.priceId, json(model.rate), dedup,periodStart(ts,db.zone,'day'));
+    if (key.rules?.prepaid) {
+      const available=wallet(db,key.project)?.available??0;
+      if (available<amount) throw new Fault(402,'insufficient_balance','项目余额不足以预留本次请求上限',{available,required:amount});
+      reserveFunds(db,key.project,requestId,amount);
+    }
     db.run('UPDATE keys SET lastUsed=? WHERE id=?', ts, key.id);
     return { requestId, ts, amount, rate: model.rate };
   });

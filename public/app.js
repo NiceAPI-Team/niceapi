@@ -7,7 +7,7 @@ const nav=[
     ['home','用量概览','home'],['catalog','模型广场','layers'],['play','体验台','terminal'],['keys','访问密钥','key'],['logs','请求记录','receipt']
   ]],
   ['管理',[
-    ['channels','上游渠道','network',true],['models','模型与定价','stack',true],['projects','项目与成员','users'],['health','运行健康','pulse',true]
+    ['channels','上游渠道','network',true],['models','模型与定价','stack',true],['projects','项目与成员','users'],['wallet','额度与流水','money'],['health','运行健康','pulse',true]
   ]],
   ['系统',[
     ['audit','审计日志','audit',true],['settings','使用与设置','sliders']
@@ -24,8 +24,10 @@ function theme(value) {
   localStorage.setItem('nice-theme',store.theme);
 }
 function auth() {
-  const {setup,demo}=store.me;
-  const title=setup?'创建管理员账号':demo?'本地体验空间':'登录 NiceAPI';
+  const {setup}=store.me;
+  const join=!!store.invitation;
+  const demo=store.me.demo&&!join;
+  const title=join?'接受项目邀请':setup?'创建管理员账号':demo?'本地体验空间':'登录 NiceAPI';
   document.title=title;
   show($('#app'),h`<div class="auth"><div class="auth-card">
     <div class="auth-art">${brand()}
@@ -34,13 +36,14 @@ function auth() {
         <circle cx="524" cy="90" r="15" fill="#ff844d"/><circle cx="524" cy="90" r="26" stroke="#ffffff50"/></svg>
       <div><h2>一处接入，灵活调度。</h2><p>让团队共用一套模型接口，随时看清每次调用的服务质量和费用。</p></div>
     </div>
-    <div class="auth-form">${brand()}<h1>${title}</h1><p>${setup?'从启动终端取得一次性口令，完成首次设置。':demo?'使用内置模拟上游，重启后清空所有改动。':'欢迎回来，继续管理你的模型与应用。'}</p>
+    <div class="auth-form">${brand()}<h1>${title}</h1><p>${join?'设置你的用户名与新密码。接受后此邀请即失效。':setup?'从启动终端取得一次性口令，完成首次设置。':demo?'使用内置模拟上游，重启后清空所有改动。':'欢迎回来，继续管理你的模型与应用。'}</p>
     ${demo?note('请勿在演示环境输入真实凭据或隐私数据。','warn'):''}
-    <form data-form="${setup?'setup':demo?'demo':'login'}">
+    <form data-form="${join?'join':setup?'setup':demo?'demo':'login'}">
       ${setup?field('初始化口令',input('token','','终端显示的一次性口令','password',true,h`autocomplete="off"`)):''}
       ${demo?'':h`${field('用户名',input('name','','输入用户名','text',true,h`autocomplete="username" maxlength="48" minlength="2"`))}
-      ${field('密码',input('password','','至少 12 个字符','password',true,h`minlength="12" maxlength="256" autocomplete="${setup?'new-password':'current-password'}"`))}`}
-      <div class="form-error" role="alert" hidden></div><button class="btn primary large full" type="submit">${setup?'完成设置':demo?'进入演示':'登录'} ${icon('forward',17)}</button>
+      ${field('密码',input('password','','至少 12 个字符','password',true,h`minlength="12" maxlength="256" autocomplete="${setup||join?'new-password':'current-password'}"`))}`}
+      <div class="form-error" role="alert" hidden></div><button class="btn primary large full" type="submit">${join?'创建账号并加入':setup?'完成设置':demo?'进入演示':'登录'} ${icon('forward',17)}</button>
+      ${join?h`<a href="/">返回工作区</a>`:''}
     </form>
     <p class="caption">${setup?'账单时区为 '+store.me.zone+'，首次设置后固定。':demo?'模拟环境仅限本机。':'需要访问权限，请联系工作区管理员。'}</p></div>
   </div></div>`);
@@ -191,8 +194,9 @@ document.addEventListener('submit',async e=>{
   const d=dataOf(f);
   if(submit)submit.disabled=true;
   try {
-    if (['login','setup','demo'].includes(kind)) {
-      store.me=await api(kind,d);
+    if (['login','setup','demo','join'].includes(kind)) {
+      store.me=await api(kind,kind==='join'?{...d,token:store.invitation}:d);
+      store.invitation=null;
       return await render(true,true);
     }
     if (forms[kind]) await forms[kind](f,d,e);
@@ -230,6 +234,11 @@ document.addEventListener('session-end',endSession);
 theme(store.theme);
 try {
   store.me=await api('session');
-  if(store.me.demo&&!store.me.user) store.me=await api('demo',{});
+  if(!store.me.setup && /^#join\/ni_[\w-]{43}$/.test(location.hash)) {
+    store.invitation=location.hash.slice(6);
+    history.replaceState(null,'','/');
+    store.me.user=null;
+  }
+  if(store.me.demo&&!store.me.user&&!store.invitation) store.me=await api('demo',{});
   await render();
 } catch(err) {show($('#app'),empty('alert','无法连接 NiceAPI',err.message,h`<a href="/">重新连接</a>`));}
