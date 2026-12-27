@@ -55,9 +55,10 @@ export async function sendChunk(res, text, signal) {
 }
 
 function capturedOutput(data, endpoint) {
-  if (endpoint === 'messages') return data.type === 'content_block_delta' || data.content_block?.type === 'tool_use';
-  if (endpoint === 'generate') return !!data.candidates?.some(c => c.content?.parts?.length);
-  if (endpoint === 'responses') return data.type?.endsWith?.('.delta') || data.type === 'response.output_item.done';
+  if (endpoint === 'messages') return !!(data.delta?.text || data.delta?.thinking || data.delta?.partial_json ||
+    data.content_block?.text || data.content_block?.type === 'tool_use');
+  if (endpoint === 'generate') return !!data.candidates?.some(c => c.content?.parts?.some(p=>p.text || p.functionCall || p.inlineData));
+  if (endpoint === 'responses') return !!(data.type?.endsWith?.('.delta') && data.delta || data.type === 'response.output_item.done');
   const delta = data.choices?.[0]?.delta;
   return !!(delta?.content || delta?.reasoning_content || delta?.tool_calls?.length || delta?.audio || delta?.refusal);
 }
@@ -74,10 +75,14 @@ function observe(state, provider, data) {
       if (data.type === 'message_delta' && u.output_tokens != null && state.usage) state.finalUsage = true;
     }
   } else {
+    if (data.candidates?.[0]?.finishReason || data.choices?.[0]?.finish_reason) state.finished=true;
     const u = data.usage ?? data.response?.usage ?? data.usageMetadata;
     if (u) {
       state.usage = readUsage(provider, u);
-      state.finalUsage = !!state.usage && (provider!=='gemini' || !!data.candidates?.[0]?.finishReason);
+      const complete = provider==='gemini' ? state.finished :
+        data.response ? ['response.completed','response.incomplete'].includes(data.type) :
+        state.finished || Array.isArray(data.choices) && !data.choices.length;
+      state.finalUsage = !!state.usage && !!complete;
     }
   }
 }
@@ -167,6 +172,7 @@ export async function streamReply(req, channel, upstream, downstream, ticket, si
       if (delta) await send('',chunk(delta));
     } else {
       if (data.model != null) data.model = req.alias;
+      if (data.modelVersion != null) data.modelVersion = req.alias;
       if (data.message?.model != null) data.message.model = req.alias;
       if (data.response?.model != null) data.response.model = req.alias;
       if (chat) {

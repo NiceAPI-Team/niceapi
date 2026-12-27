@@ -1,5 +1,6 @@
 import { $, $$, h, store, show, icon, pill, badge, button, square, heading, section, empty, table, input, select, field, numeric, optionMap, channelById, modelByName, note, dialog, form, foot, confirmAction, def, api, time, ago, num, pct, short, usd, ms, searchBox, toggle, checkOf, choices, policy, reason, kinds, logoText, toast, rateNames, isAdmin, dataOf, submit, saveFile, params, copy, progress } from './ui.js';
 import {usageFields, usageFrom, receiptLines} from './logs.js';
+import {features} from './ui.js';
 const modes={tokens:'按用量',request:'按请求',free:'免费'};
 function priceSummary(r) {
   if (r.mode==='free')return pill('免费','good');
@@ -129,6 +130,7 @@ function simOptions(m) {
     ${field('模拟模式',select('stream',{yes:'流式响应',no:'非流式响应'},['chat','responses'].includes(m.kind)?'yes':'no'))}
     </div>
     <div class="split">${pill(policy[m.policy],'blue')}<small>尝试上限 ${m.attempts} · 观测窗口 ${m.tuning.window} 秒</small></div>
+    ${['chat','responses'].includes(m.kind)?h`<div><small>本次调用需要的能力</small><div class="actions exclusions">${Object.entries(features).filter(([key])=>key!=='stream').map(([key,label])=>h`<label class="check-row"><input type="checkbox" name="feature" value="${key}">${label}</label>`)}</div></div>`:''}
     ${m.policy==='sticky'?h`<div class="cols">${field('密钥',select('key',optionMap(store.data.keys.filter(k=>!k.revoked))))}${field('会话标识',input('session','','X-NiceAPI-Session'))}</div>`:''}
     <div><small>勾选以模拟渠道不可用，不会更改配置</small><div class="actions exclusions">${channels(m).map(c=>h`<label class="check-row"><input type="checkbox" name="exclude" value="${c.id}">${c.name}</label>`)}</div></div>`;
 }
@@ -171,7 +173,7 @@ function simPlan(res) {
 async function calcSimulation(f,d) {
   const stamp=Symbol();store.sim=stamp;
   const data={name:d['route-name'],endpoint:d.endpoint,stream:d.stream==='yes',key:d.key,session:d.session,
-    sample:{input:+d.input,output:+d.output},exclude:new FormData(f).getAll('exclude')};
+    sample:{input:+d.input,output:+d.output},exclude:new FormData(f).getAll('exclude'),required:new FormData(f).getAll('feature')};
   const res=await api('models/simulate',data);
   if(f.isConnected && store.sim===stamp)show($('#sim-plan',f),simPlan(res));
 }

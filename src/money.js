@@ -85,10 +85,11 @@ export function invoice(rate, usage) {
 export function ceiling(rate, input, output) {
   if (rate.mode !== 'tokens') return invoice(rate, {}).amount;
   let max = 0n;
-  const choices = rate.tier ? [rate, rate.tier] : [rate];
+  const choices = rate.tier && input>rate.tier.above ? [rate, rate.tier] : [rate];
   for (const card of choices) {
     const pr = fields.slice(0, 4).reduce((v, k) => units(card[k]) > v ? units(card[k]) : v, 0n);
-    const exposure = BigInt(input) * pr + BigInt(output) * units(card.output);
+    const bound=card===rate && rate.tier ? Math.min(input,rate.tier.above) : input;
+    const exposure = BigInt(bound) * pr + BigInt(output) * units(card.output);
     if (exposure > max) max = exposure;
   }
   return safe((max + 999n) / 1000n);

@@ -7,7 +7,8 @@ import { Router } from './router.js';
 import { client } from './transport.js';
 import { authorise, spent } from './ledger.js';
 import { visibleModels, expandLanes, getModel } from './catalog.js';
-import { endpoints, prepare, supported } from './protocol.js';
+import { endpoints, prepare } from './protocol.js';
+import { requestPlan, priceCheck } from './capabilities.js';
 import { relay, sendJSON } from './relay.js';
 import { manage } from './manage.js';
 import { metrics } from './operations.js';
@@ -36,15 +37,15 @@ function getUsage(db,key) {
   return {id:key.id,name:key.name,prefix:key.prefix,currency:'USD',zone:db.zone,period:key.period,since,expires:key.expires,
     ...format(key.budget),models:Object.fromEntries(Object.entries(key.modelCaps).map(([name,cap])=>[name,format(cap,[name])]))};
 }
-function estimate(ctx,key,data) {
+function estimate(ctx,key,data,headers) {
   const body=record(data.request);
   const endpoint=choice(data.endpoint||'chat',[...endpoints.values(),'generate'],'接口');
   const name=modelName(data.model||body.model);
   const model=getModel(ctx.db,name);
   check(model?.enabled && permitted(key,name),'该模型不可用或未授权','model_not_found',404);
   const req=prepare(model,endpoint,body);
-  const tokens={input:req.input,output:req.output};
-  const plan=ctx.router.plan(model,expandLanes(ctx.db,model),{stream:req.stream,sample:tokens,preview:true,filter:ch=>supported(endpoint,ch.provider)});
+  const condition=priceCheck(headers,model,req,true);
+  const {candidates,required}=requestPlan(ctx.router,model,expandLanes(ctx.db,model),req,{preview:true});
   const limit=ceiling(model.rate,req.input,req.output);
   const balances=[];
   if(key.rules?.prepaid) balances.push(wallet(ctx.db,key.project)?.available??0);
@@ -59,7 +60,7 @@ function estimate(ctx,key,data) {
   if (Object.hasOwn(key.modelCaps,name)) scope(key.modelCaps[name],'key=? AND model=?',[key.id,name],since);
   const available=balances.length?Math.min(...balances):null;
   return {model:name,price_version:model.priceId,currency:'USD',reserve:usd(limit),available:usd(available),
-    budget_ok:available==null||limit<=available,route_available:plan.some(l=>!l.reason),input_estimate:req.input,max_output:req.output};
+    ...condition,required,budget_ok:available==null||limit<=available,route_available:candidates.length>0,input_estimate:req.input,max_output:req.output};
 }
 async function body(req,max) {
   check(/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || ''),'请使用 application/json','invalid_content_type',415);
@@ -149,7 +150,7 @@ async function serve(ctx,req,res) {
     const key = authorise(ctx.db,token);
     if (path==='/v1/estimate' && req.method==='POST') {
       const data=await body(req,ctx.maxBody);
-      return sendJSON(res,200,estimate(ctx,authorise(ctx.db,token),data));
+      return sendJSON(res,200,estimate(ctx,authorise(ctx.db,token),data,req.headers));
     }
     if (req.method==='GET') {
       if (path==='/v1/usage') return sendJSON(res,200,getUsage(ctx.db,key));

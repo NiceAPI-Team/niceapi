@@ -218,6 +218,7 @@ export function incoming(req, channel, data, requestId) {
     if (req.endpoint === 'generate') check(data.candidates || data.promptFeedback, '上游没有返回候选项', 'bad_response', 502);
     payload = { ...data };
     if (data.model != null) payload.model = req.alias;
+    if (data.modelVersion != null) payload.modelVersion = req.alias;
   }
   return { payload, usage, returned };
 }

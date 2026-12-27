@@ -1,7 +1,8 @@
 import { check, Fault, now, modelName, json, str, id } from './lib.js';
 import { getModel, expandLanes } from './catalog.js';
 import { admit, complete, authorise } from './ledger.js';
-import { incoming, outgoing, prepare, supported } from './protocol.js';
+import { incoming, outgoing, prepare } from './protocol.js';
+import { requestPlan, priceCheck } from './capabilities.js';
 import { upstreamJSON } from './transport.js';
 import { streamReply, streamFailure } from './stream.js';
 import { speed } from './performance.js';
@@ -53,11 +54,12 @@ function reserve(ctx, request, res, input, token) {
   const lanes = expandLanes(db, model);
   const session = request.headers['x-niceapi-session'];
   const seed = key.id + ':' + (session ? str(session,'会话标识',160) : '');
-  const plan = router.plan(model,lanes,{ seed, stream:req.stream, sample:{input:req.input,output:req.output},filter:ch=>supported(endpoint,ch.provider) });
-  const choices = plan.filter(p=>!p.reason).slice(0,model.attempts);
+  priceCheck(request.headers,model,req);
+  const {candidates:choices}=requestPlan(router,model,lanes,req,{seed});
   check(choices.length, '暂无符合协议且可用的线路', 'no_route', 503);
   const rid = res.getHeader('x-request-id') || id('req');
   res.setHeader('x-request-id', rid);
+  res.setHeader('x-niceapi-price-version',String(model.priceId));
   const ticket = admit(db, { key, model, endpoint, stream:req.stream, input:req.input, output:req.output, requestId:rid, idem:request.headers['idempotency-key'] });
   return {req,model,choices,lanes,ticket,rid};
 }
@@ -76,15 +78,18 @@ export async function relay(ctx, request, res, input, token) {
   let response;
   try {
     for (const option of choices) {
+      if (trail.length>=model.attempts) break;
       const lane = lanes.find(l=>l.channel === option.channel);
       const channel = lane.target;
+      // Recheck the config before sending a retry to a second provider.
+      if (trail.length && !db.get('SELECT 1 FROM channels WHERE id=? AND enabled=1 AND archived=0 AND version=?',channel.id,channel.version)) continue;
       const slot={tokens:req.input+req.output};
       if (!router.acquire(channel,slot)) continue;
       const started = now();
       const timer = AbortSignal.timeout(channel.timeout * 1000);
       const signal = AbortSignal.any([timer,ctrl.signal]);
       const state = { delivered:false, started:false, finalUsage:false };
-      const attempt = { id:channel.id, name:channel.name, priority:option.priority, upstream:lane.upstream,
+      const attempt = { id:channel.id, name:channel.name, version:channel.version, priority:option.priority, upstream:lane.upstream,
         policy:model.policy, share:option.share, flags:option.flags, exploring:option.exploring, cold:option.cold, rank:option.rank };
       trail.push(attempt);
       const shared = { channel, upstream:lane.upstream, wholesale:lane.cost, trail };
@@ -131,7 +136,7 @@ export async function relay(ctx, request, res, input, token) {
         else if (error instanceof Fault) lastError = error;
         else lastError = new Fault(502, beforeConnect ? 'connection_failed' : 'upstream_io','与上游通信失败');
         health = canceled ? 'cancel' : retryable || lastError.status >= 500 ? 'failed' : 'ignore';
-        const more = retryable && trail.length < choices.length;
+        const more = retryable && trail.length < model.attempts && option!==choices.at(-1);
         attempt.outcome = more ? 'retry' : canceled ? 'cancelled' : 'stop';
         attempt.error = lastError.code;
         final = { ...shared, status:canceled ? 'cancelled' : state.started ? 'partial' : 'failed', error:lastError.code,
@@ -144,13 +149,15 @@ export async function relay(ctx, request, res, input, token) {
         attempt.ttft=state.ttft==null?null:Math.max(0,ticket.ts+state.ttft-started);
         attempt.tps=speed(state);
         attempt.sample=health;
-        const actual=state.usage?totalIn(state.usage)+state.usage.output:!dispatched?0:null;
+        const actual=state.usage && (state.finalUsage || !req.stream) ? totalIn(state.usage)+state.usage.output :
+          !dispatched || [401,403,404,429].includes(attempt.http) ? 0 : null;
         router.finish(channel.id,health,attempt.ttft??attempt.elapsed,retryAfter,{
           upstream:lane.upstream,slot,actual,tps:attempt.tps,elapsed:attempt.elapsed,stream:req.stream,latency:attempt.ttft
         });
       }
     }
   } finally {
+    if (trail.at(-1)?.outcome==='retry') trail.at(-1).outcome='stop';
     res.off('close', close);
     const result = await db.write(()=>complete(db,ticket,final));
     if (!res.headersSent && !res.destroyed) {

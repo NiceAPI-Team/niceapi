@@ -57,9 +57,10 @@ export class Observations {
     };
   }
   restore(db) {
+    const epochs=new Map(db.all("SELECT key,value FROM config WHERE key GLOB 'channel_epoch:*'").map(r=>[r.key.slice(14),Number(r.value)]));
     const rows=db.all("SELECT ended,stream,trail FROM requests WHERE ended>? AND trail!='[]' ORDER BY started DESC LIMIT 5000",this.clock()-86400000);
     for (const row of rows.reverse()) for (const a of JSON.parse(row.trail)) {
-      if (!a.sample) continue;
+      if (!a.sample || (a.version??1)<(epochs.get(a.id)??1)) continue;
       this.add(a.id,a.upstream,{kind:a.sample,at:row.ended,stream:row.stream,latency:a.ttft,tps:a.tps,elapsed:a.elapsed});
     }
   }

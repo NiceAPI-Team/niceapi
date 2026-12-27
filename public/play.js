@@ -1,6 +1,9 @@
 import {$,$$,h,store,show,icon,pill,badge,button,square,heading,section,empty,table,select,optionMap,field,input,numeric,note,dialog,form,foot,confirmAction,def,api,params,time,ago,num,ms,progress,searchBox,toggle,checkOf,choices,providers,logoText,toast,modelByName,usd,decimal,submit,copy,tabs,canEdit,isAdmin,dataOf} from './ui.js';
 
+import {amount} from './ui.js';
 let active, pending;
+const quotes=new WeakMap();
+const checks=new WeakMap();
 const paths={chat:'/v1/chat/completions',responses:'/v1/responses',embedding:'/v1/embeddings',image:'/v1/images/generations',speech:'/v1/audio/speech',rerank:'/v1/rerank',messages:'/v1/messages',generate:'/v1beta/models/'};
 function sample(name,kind) {
   const model=name;
@@ -87,7 +90,9 @@ function play() {
       <div id="key-info" hidden></div>
       <div class="cols">${field('输出上限',numeric('max',Math.min(512,modelByName(name).maxOutput),1,1000000))}
         ${field('温度',input('temperature','','服务商默认','number',false,h`min="0" max="2" step="0.1"`))}</div>
-      <details><summary>系统指令与会话</summary>
+      <details><summary>费用保护、系统指令与会话</summary>
+        ${field('单次费用上限 · USD',amount('requestBudget'),'预留超过上限将拒绝本次请求。对比时每个模型分别受限。')}
+        ${toggle('pinPrice','锁定预检过的价表',true,'价表变化后需重新预检。未预检的模型使用当前售价。')}
         ${field('系统指令',h`<textarea rows="3" name="system" placeholder="可选"></textarea>`)}
         ${field('会话标识',input('session','','用于会话亲和，如 test-1','text',false,h`pattern="[a-zA-Z0-9_.:\-]{1,120}"`))}
       </details>
@@ -104,7 +109,8 @@ function getHeaders(f) {
   const key=f.elements.token.value.trim();
   if(!/^nk_[\w-]{30,90}$/.test(key))throw new Error('请提供有效的 NiceAPI 密钥。');
   const session=f.elements.session.value.trim();
-  return {'Content-Type':'application/json',Authorization:'Bearer '+key,...(session?{'X-NiceAPI-Session':session}:{})};
+  const limit=f.elements.requestBudget.value.trim();
+  return {'Content-Type':'application/json',Authorization:'Bearer '+key,...(session?{'X-NiceAPI-Session':session}:{}),...(limit?{'X-NiceAPI-Max-USD':limit}:{})};
 }
 function requests(d) {
   if (d.model===d.second) throw new Error('对比模型请选另一个名称。');
@@ -126,11 +132,16 @@ async function estimate(_,btn) {
   const f=btn.form;if(!f.reportValidity())return;
   const headers=getHeaders(f);
   const bodies=requests(dataOf(f));
+  const check=Symbol();
+  checks.set(f,check);
   const rows=await Promise.all(bodies.map(request=>fetch('/v1/estimate',{method:'POST',headers,body:JSON.stringify({request})}).then(parseResponse)));
-  if(!f.isConnected)return;
+  if(!f.isConnected || checks.get(f)!==check || active)return;
+  const quote=quotes.get(f)||new Map();
+  for(const row of rows)quote.set(row.model,row.price_version);
+  quotes.set(f,quote);
   show($('#play-results'),h`<div class="panel access-box">
     <h2>预检结果</h2>${note('未调用上游，未占用预算。各项按当前快照独立计算，并发发送的结果可能不同。')}
-    ${rows.map(r=>h`<section class="info-block"><div class="split"><h3>${r.model}</h3>${r.budget_ok&&r.route_available?pill('预算与线路可用','good'):pill(!r.budget_ok?'预算不足':'无可用线路','warn')}</div>
+    ${rows.map(r=>h`<section class="info-block"><div class="split"><h3>${r.model}</h3>${r.budget_ok&&r.route_available&&r.limit_ok?pill('预算与线路可用','good'):pill(!r.limit_ok?'超过单次上限':!r.budget_ok?'预算不足':'无可用线路','warn')}</div>
       <dl>${def('预留上限','$'+r.reserve)}${def('当前可用额度',r.available==null?'不限':'$'+r.available)}${def('输入估计 / 输出上限',r.input_estimate+' / '+r.max_output)}${def('当前价表','#'+r.price_version)}</dl></section>`)}
     <p>输入按请求字节和消息开销保守估计。结算使用供应商返回的用量，预留差额会释放。</p>
     </div>`);
@@ -207,6 +218,7 @@ async function prompt(f,d) {
   const headers=getHeaders(f);
   const tasks=requests(d);
   if(active)throw new Error('上一次请求尚未结束。');
+  checks.delete(f);
   active=new AbortController();
   const target=$('#play-results');
   show(target,h`<div class="response-grid">${tasks.map(b=>h`<section class="panel response">
@@ -219,7 +231,10 @@ async function prompt(f,d) {
   if(innerWidth<840)target.scrollIntoView({block:'start'});
   try {
     const panels=$$('.response',target);
-    await Promise.all(tasks.map((body,i)=>one(body,headers,panels[i],active.signal)));
+    await Promise.all(tasks.map((body,i)=>{
+      const version=d.pinPrice&&quotes.get(f)?.get(body.model);
+      return one(body,version?{...headers,'X-NiceAPI-Price-Version':String(version)}:headers,panels[i],active.signal);
+    }));
   } finally {
     halt.hidden=true;send.hidden=false;active=null;
     for(const el of lock)el.disabled=false;
@@ -230,7 +245,7 @@ export const actions={
   snippet,'play-code':()=>snippet($('[name=model]',$('[data-form=prompt]')).value),
   language:v=>{store.example.lang=v;renderCode();},'copy-snippet':()=>copy($('#snippet').textContent),
   'demo-key':demoKey,'check-key':checkKey,estimate,halt:()=>active?.abort(),
-  'reset-play':()=>{const f=$('[data-form=prompt]');f.reset();f.elements.token.value='';$('#key-info').hidden=true;show($('#play-results'),blank());}
+  'reset-play':()=>{const f=$('[data-form=prompt]');checks.delete(f);quotes.delete(f);f.reset();f.elements.token.value='';$('#key-info').hidden=true;show($('#play-results'),blank());}
 };
 export const forms={prompt};
 export function change(el) {

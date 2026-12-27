@@ -1,7 +1,8 @@
 import { $, $$, h, show, store, api, button, square, icon, pill, heading, table, numeric, select, input, field, amount, toggle, note, choices, kinds, policy, optionMap, modelByName, checkOf, dataOf, dialog, close, form, foot, submit, toast, asJSON, saveFile, decimal, usd, num, rateNames, def, confirmAction } from './ui.js';
 import {usageFields, usageFrom, receiptLines} from './logs.js';
 
-const autoPolicies=['adaptive','latency','throughput'];
+import {features} from './ui.js';
+const autoPolicies=['adaptive','latency','throughput','economy'];
 const descriptions={
   adaptive:'综合首字耗时、预计生成时间、负载和失败率，自动选择最合适的线路。',
   latency:'偏好更快开始回答的线路，适合交互对话。非流式请求使用总响应时间。',
@@ -9,6 +10,7 @@ const descriptions={
   weighted:'同优先级按权重随机分配。权重为零的线路永不参与请求。',
   balanced:'综合权重、近期延迟、并发与失败次数，让不同容量的渠道共同承载。',
   cost:'使用本次输入估计和输出上限计算采购费用，同优先级优先选择低成本线路。',
+  economy:'先排除首字、速度和错误率不达标的线路，再按优先级选择采购成本低的线路。每条可用线路均需填写成本。',
   sticky:'同一访问密钥和 X-NiceAPI-Session 会话尽量命中同一线路，故障时允许切换。'
 };
 const fields=['input','output','read','write','write1h'];
@@ -60,6 +62,14 @@ function laneEditor(lane={},i) {
       ${field('优先级 ↑',numeric(prefix+'priority',lane.priority??1,1,1000))}
       ${field('权重',numeric(prefix+'weight',lane.weight??100,0,10000))}
     </div>
+    <details><summary>能力与长度限制 ${lane.constraints?.context||lane.constraints?.output||lane.constraints?.exclude?.length?'· 已设置':'· 可选'}</summary>
+      <div class="cols">
+        ${field('最大上下文 · Token',numeric(prefix+'context',lane.constraints?.context??0,0,100000000))}
+        ${field('最大输出 · Token',numeric(prefix+'outputLimit',lane.constraints?.output??0,0,1000000))}
+      </div>
+      <small>0 表示不额外限制。上下文按输入估计加输出上限计算。勾选本线路不支持的能力。</small>
+      <div class="actions exclusions">${Object.entries(features).map(([key,label])=>h`<label class="check-row"><input type="checkbox" name="${prefix}exclude" value="${key}" ${lane.constraints?.exclude?.includes(key)?'checked':''}>${label}</label>`)}</div>
+    </details>
     <details><summary>采购成本 ${lane.cost?'· 已设置':'· 可选'}</summary>${rateEditor(prefix+'cost',lane.cost,true)}</details></div>`;
 }
 function strategy(m) {
@@ -88,7 +98,8 @@ function editorValue(f,d) {
     tuning:{maxLatency:+d.maxLatency,minSpeed:+d.minSpeed,maxError:+d.maxError,minSamples:+d.minSamples,window:+d.window,explore:+d.explore,fallback:d.fallback},
     lanes:$$('[data-lane]',f).map(el=>{
       const p=el.dataset.lane;
-      return {channel:d[p+'channel'],upstream:d[p+'upstream'],priority:+d[p+'priority'],weight:+d[p+'weight'],cost:getRate(d,p+'cost')};
+      return {channel:d[p+'channel'],upstream:d[p+'upstream'],priority:+d[p+'priority'],weight:+d[p+'weight'],cost:getRate(d,p+'cost'),
+        constraints:{context:+d[p+'context'],output:+d[p+'outputLimit'],exclude:$$('input:checked[name="'+p+'exclude"]',el).map(x=>x.value)}};
     })
   };
 }

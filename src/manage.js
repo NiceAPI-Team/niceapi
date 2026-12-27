@@ -7,6 +7,7 @@ import {
 } from './catalog.js';
 import { counts, invoice } from './money.js';
 import { supported } from './protocol.js';
+import { capabilityList } from './capabilities.js';
 import { discover } from './transport.js';
 import { overview, report, detail, csv } from './reports.js';
 import { reconcile, refund } from './ledger.js';
@@ -32,7 +33,7 @@ function simulate(ctx,data) {
   const session = data.session ? str(data.session,'会话',160) : '';
   const keyId = data.key ? str(data.key,'密钥',80) : '';
   const plan = ctx.router.plan(model,expandLanes(ctx.db,model),{
-    seed:keyId || session ? keyId+':'+session : '', sample,preview:true,stream:data.stream!==false,
+    seed:keyId || session ? keyId+':'+session : '', sample,preview:true,stream:data.stream!==false,required:capabilityList(data.required),
     filter:ch=>supported(endpoint,ch.provider) && !exclude.has(ch.id)
   }).map(p=>exclude.has(p.channel)?{...p,reason:'simulated'}:p);
   return { plan, enabled:model.enabled, attempts:model.attempts, policy:model.policy, receipt:invoice(model.rate,sample) };

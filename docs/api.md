@@ -28,6 +28,8 @@ async function post(path, body) {
 const preview = await post('/estimate', { request })
 console.log(preview)
 if (preview.route_available && preview.budget_ok) {
+  headers['X-NiceAPI-Price-Version'] = String(preview.price_version)
+  headers['X-NiceAPI-Max-USD'] = preview.reserve
   console.log(await post('/chat/completions', request))
 }
 ```
@@ -51,6 +53,15 @@ if (preview.route_available && preview.budget_ok) {
 
 推荐统一使用 `Authorization: Bearer nk_…`。也可使用上表的密钥请求头。密钥禁止写入 URL。原生协议保留其内部消息结构，外层模型名映射为指定的上游标识。不要把「兼容 Chat」理解为支持每个第三方扩展，特别是实时双工、内置工具、跨会话资源句柄和厂商私有字段。请先用测试项目验证所需功能。
 
+### 费用保护和请求能力
+
+在 `POST /v1/estimate` 和推理调用时可选用以下两个请求头。预检只返回是否符合约束。实际调用会在请求入账和转发前重新检查，账号预算与可用余额仍同时生效。
+
+- `X-NiceAPI-Price-Version` 指定预检返回的 `price_version`。价表更新后预检的 `price_ok` 为 false，实际请求返回 409 和 `price_changed`。仅调整线路且售价不变时继续生效。
+- `X-NiceAPI-Max-USD` 使用最多九位小数的美元字符串。预计预留高于该值时，`limit_ok` 为 false，实际请求返回 402 和 `request_limit_exceeded`。0 仅允许无预留请求。
+
+`required` 列出网关识别出的工具、图像、音频、结构化输出和流式需求。管理员可以在对应模型的线路中勾选不支持的能力，并设定长度上限。上下文按输入估计加最大输出检查。未声明的厂商限制无法从模型名可靠推断。需要协议转换时，网关还会先检查能否保留参数。跳过不兼容的线路不消耗尝试次数。
+
 ### 重试和标识
 
 - `X-NiceAPI-Session` 用于会话亲和，可使用不含客户隐私的短标识。作用域是访问密钥和会话的组合。
@@ -65,9 +76,9 @@ if (preview.route_available && preview.budget_ok) {
 | --- | --- | --- |
 | 400 / 415 | 格式、模型类型或协议转换不支持 | 核对接口、输出上限、Content-Type 和工具字段 |
 | 401 / 403 | 密钥不可用、项目失效或权限不足 | 检查密钥有效期、项目和状态 |
-| 402 | 预算或预付可用余额不足 | 核对 `available` 与 `required`，必要时降低 `max_tokens` |
+| 402 | 单次上限、预算或预付可用余额不足 | 核对错误代码和可用余额，必要时降低 `max_tokens` |
 | 404 | 模型不可用或未授权 | 先查询 `/v1/models` |
-| 409 | 同一幂等标识已经使用 | 用原编号核对状态 |
+| 409 | 同一幂等标识已经使用或价表改变 | 用原编号核对状态，或重新预检价格 |
 | 429 | 当前密钥或项目过载 | 减少并发并退避，检查 RPM |
 | 502 / 503 / 504 | 上游失败、没有合适线路或超时 | 用请求编号查询路径及核对状态，避免无条件重发 |
 

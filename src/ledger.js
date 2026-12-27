@@ -69,15 +69,24 @@ export function complete(db, ticket, result) {
   const billable = successful || result.delivered;
   const uncertain = result.uncertain && !usage;
   const needsUsage = rate.mode === 'tokens' && billable && !usage;
-  const review = needsUsage || (uncertain && amount > 0);
+  let review = needsUsage || (uncertain && amount > 0);
   const actual = usage ? counts(usage) : null;
-  const detail = billable && !review ? receipt(rate, actual ?? {}, amount) : null;
-  const cost = wholesale && (actual || (wholesale.mode !== 'tokens' && successful)) ? invoice(wholesale, actual ?? {}).amount : null;
+  let detail=null, cost=null, issue;
+  try {
+    if (wholesale && (actual || (wholesale.mode !== 'tokens' && successful))) cost=invoice(wholesale,actual??{}).amount;
+    if (billable && !review) detail=receipt(rate,actual??{},amount);
+  } catch (e) {
+    if (e.code!=='amount_out_of_range') throw e;
+    // Implausible vendor totals need review. They must not occupy a pending
+    // concurrency slot, debit the wallet or cause the client to retry.
+    review=true;
+    issue='amount_out_of_range';
+  }
   const state = review ? 'review' : result.status;
   const ended = now();
   const changed = db.run('UPDATE requests SET ended=?,provider=?,channel=?,upstream=?,returned=?,status=?,http=?,error=?,hold=?,charged=?,cost=?,wholesale=?,usage=?,receipt=?,trail=?,input=?,output=?,cached=?,elapsed=?,ttft=?,outcome=? WHERE id=? AND status=?',
     ended, channel?.provider ?? null, channel?.id ?? null, upstream ?? null, returned ?? null, state, code ?? null,
-    error ?? (review ? 'missing_usage' : null), review ? amount : 0, detail?.amount ?? 0, cost, wholesale ? json(wholesale) : null,
+    error ?? issue ?? (review ? 'missing_usage' : null), review ? amount : 0, detail?.amount ?? 0, cost, wholesale ? json(wholesale) : null,
     actual ? json(actual) : null, detail ? json(detail) : null, json(trail), actual ? totalIn(actual) : 0, actual?.output ?? 0, actual?.read ?? 0,
     ended - ts, ttft ?? null, result.status, requestId, 'pending').changes;
   check(changed === 1, '请求已完成，无法重复结算', 'already_settled', 409);

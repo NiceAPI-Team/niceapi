@@ -2,13 +2,18 @@ import { createHash } from 'node:crypto';
 import { invoice, counts, totalIn } from './money.js';
 import { now } from './lib.js';
 import { Observations, assess, thresholds, performanceScore } from './performance.js';
+import { constraintReason } from './capabilities.js';
 
-const automatic = new Set(['adaptive','throughput','latency']);
+const automatic = new Set(['adaptive','throughput','latency','economy']);
 function empty() {
-  return { inFlight:0, failures:0, until:0, latency:null, last:0, half:false, window:[], tokens:0 };
+  return { inFlight:0, failures:0, until:0, latency:null, last:0, half:false, window:[], head:0, tokens:0, generation:0, circuit:0 };
 }
 function expire(s,time) {
-  while (s.window.length && s.window[0].at<=time-60000) s.tokens-=s.window.shift().tokens;
+  while (s.head<s.window.length && s.window[s.head].at<=time-60000) s.tokens-=s.window[s.head++].tokens;
+  if (s.head && (s.head===s.window.length || s.head>512 && s.head>=s.window.length/2)) {
+    s.window=s.window.slice(s.head);
+    s.head=0;
+  }
 }
 function capacity(channel,h,tokens) {
   const {rpm,tpm}=channel.limits||{};
@@ -34,27 +39,29 @@ export class Router {
     const s=this.state(id);
     expire(s,this.clock());
     const state=s.until>this.clock()?'cooling':s.until?'probe':s.failures?'degraded':s.last?'healthy':'unknown';
-    const { window,tokens,...rest }=s;
-    return {...rest,state,rpm:window.length,tpm:tokens};
+    const {window,tokens,head,generation,circuit,...rest}=s;
+    return {...rest,state,rpm:window.length-head,tpm:tokens};
   }
   clear(id) {
     const s=this.state(id);
-    this.stats.set(id,{...empty(),inFlight:s.inFlight,window:s.window,tokens:s.tokens});
+    this.stats.set(id,{...empty(),inFlight:s.inFlight,generation:s.generation+1});
     this.observed.clear(id);
   }
   // Exponential races provide weighted sampling without replacement. A failed
   // request cannot revisit the same upstream channel on a later attempt.
-  plan(model,lanes,{seed='',sample={input:1000,output:300},filter=()=>true,preview=false,stream=true}={}) {
+  plan(model,lanes,{seed='',sample={input:1000,output:300},filter=()=>true,preview=false,stream=true,required=[]}={}) {
     const tuning=thresholds(model.tuning);
     const policy=model.policy;
     const auto=automatic.has(policy);
     const tokens=totalIn(counts(sample))+(sample.output||0);
+    const features=stream && !required.includes('stream') ? [...required,'stream'] : required;
     const rows=lanes.map(lane=>{
       const {target,weight,channel,priority,upstream,cost}=lane;
       const h=this.health(channel);
       const obs=this.observed.window(channel,upstream,tuning.window);
       const {flags,cold}=assess(obs,tuning,stream);
-      const reason=!target?.enabled?'disabled':!weight?'zero_weight':!filter(target)?'protocol':capacity(target,h,tokens)||
+      const reason=!target?.enabled?'disabled':!weight?'zero_weight':!filter(target)?'protocol':
+        constraintReason(lane,features,tokens-(sample.output||0),sample.output||0) || capacity(target,h,tokens)||
         (auto && flags.length && tuning.fallback==='strict'?'threshold':'');
       const estimate=cost?invoice(cost,sample).amount:null;
       const latency=h.latency??850;
@@ -62,8 +69,8 @@ export class Router {
       let effective=weight;
       if (policy==='balanced') effective/=(h.inFlight+1)*(1+h.failures)*Math.sqrt(Math.max(50,latency));
       const lottery=effective?-Math.log(Math.max(1e-12,rand))/effective:Infinity;
-      const rank=auto ? performanceScore(policy,obs,tuning,h.inFlight/(target?.parallel||1),sample.output,stream) :
-        policy==='cost'?estimate:0;
+      const rank=policy==='cost'||policy==='economy'?estimate:
+        auto ? performanceScore(policy,obs,tuning,h.inFlight/(target?.parallel||1),sample.output,stream) : 0;
       return {channel,upstream,priority,weight,reason,latency:h.latency,inFlight:h.inFlight,rpm:h.rpm,tpm:h.tpm,estimate,
         metrics:obs,flags,cold,rank,effective,lottery,breach:auto && flags.length>0};
     });
@@ -96,7 +103,10 @@ export class Router {
     const s=this.state(channel.id);
     if (capacity(channel,this.health(channel.id),slot.tokens||0)) return false;
     s.inFlight++;
-    if (s.until) s.half=true;
+    slot.generation=s.generation;
+    slot.circuit=s.circuit;
+    slot.probe=!!s.until;
+    if (slot.probe) s.half=true;
     slot.at=this.clock();
     slot.tokens=slot.tokens||0;
     s.window.push(slot);
@@ -107,11 +117,19 @@ export class Router {
     const s=this.state(id);
     s.inFlight=Math.max(0,s.inFlight-1);
     const {slot,actual}=info;
+    // A late result for a replaced credential must only free the old slot.
+    if (slot && slot.generation!==s.generation) return;
     if (slot && Number.isFinite(actual) && slot.at>this.clock()-60000) {
       s.tokens+=actual-slot.tokens;
       slot.tokens=actual;
     }
     this.observed.add(id,info.upstream,{kind,latency:ms,...info});
+    // Requests already in flight when a circuit opened cannot close it.
+    // Only a newly admitted half-open probe is allowed to restore traffic.
+    if (slot && slot.circuit!==s.circuit) {
+      if (retryAfter>0) s.until=Math.max(s.until,this.clock()+Math.min(300000,retryAfter));
+      return;
+    }
     s.half=false;
     if (kind==='cancel'||kind==='ignore') return;
     s.last=this.clock();
@@ -124,6 +142,7 @@ export class Router {
       if (s.failures>=3 || retryAfter>0 || s.until) {
         const delay=retryAfter||5000*2**Math.min(6,Math.max(0,s.failures-3));
         s.until=this.clock()+Math.min(300000,Math.max(1000,delay));
+        s.circuit++;
       }
     }
   }

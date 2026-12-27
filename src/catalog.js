@@ -3,6 +3,7 @@ import { price, invoice, counts, usd } from './money.js';
 import { baseURL } from './transport.js';
 import { thresholds } from './performance.js';
 import { permitted } from './teams.js';
+import { constraints } from './capabilities.js';
 
 export function exists(row, name = '记录') {
   check(row, name + '不存在', 'not_found', 404);
@@ -41,7 +42,10 @@ export function saveChannel(ctx, actor, data, cid) {
     else db.run('INSERT INTO channels(id,name,provider,url,secret,enabled,timeout,parallel,version,created) VALUES(?,?,?,?,?,?,?,?,1,?)', channel, name, provider, url, secret, enabled, timeout, parallel, now());
     db.run('UPDATE channels SET limits=? WHERE id=?',limits,channel);
     db.log(actor, old ? 'channel.update' : 'channel.create', channel, { name, enabled: !!enabled, provider, credentialsChanged: secret !== old?.secret });
-    if (old && (old.url!==url || old.secret!==secret || old.provider!==provider || !old.enabled && enabled)) ctx.router.clear(channel);
+    if (old && (old.url!==url || old.secret!==secret || old.provider!==provider || !old.enabled && enabled)) {
+      db.set('channel_epoch:'+channel,old.version+1);
+      ctx.router.clear(channel);
+    }
     return { id: channel };
   });
 }
@@ -75,7 +79,7 @@ export function validateModel(db, data, previous) {
   const name = modelName(data.name);
   const kind = choice(data.kind ?? 'chat', ['chat','embedding','image','rerank','speech','responses'], '模型类型');
   check(!previous || previous.kind === kind, '已有模型不能更换类型');
-  const policy = choice(data.policy ?? 'adaptive', ['adaptive','throughput','balanced','weighted','latency','cost','sticky'], '选路偏好');
+  const policy = choice(data.policy ?? 'adaptive', ['adaptive','throughput','balanced','weighted','latency','cost','economy','sticky'], '选路偏好');
   const tuning = thresholds(data.tuning ?? previous?.tuning);
   const rate = price(data.rate);
   if (['image','speech','rerank'].includes(kind)) check(rate.mode !== 'tokens', '此类模型请选择按请求计价或免费');
@@ -88,12 +92,13 @@ export function validateModel(db, data, previous) {
     if (target.provider === 'gemini') check(/^[\w.-]+$/.test(upstream), 'Gemini 请只填不带路径的模型名');
     const cost = raw.cost != null ? price(raw.cost) : null;
     check(!cost || !['image','speech','rerank'].includes(kind) || cost.mode !== 'tokens', '此类模型的采购成本需按请求计算');
-    return { channel, upstream, priority: integer(raw.priority ?? 1, '优先级', 1, 1000), weight: integer(raw.weight ?? 100, '权重', 0, 10000), cost };
+    return { channel, upstream, priority: integer(raw.priority ?? 1, '优先级', 1, 1000), weight: integer(raw.weight ?? 100, '权重', 0, 10000), cost,
+      constraints:constraints(raw.constraints) };
   });
   uniq(lanes.map(l => l.channel), '同一模型的渠道');
   const enabled = flag(data.enabled);
   check(!enabled || lanes.some(l => l.weight), '发布前需有至少一条权重大于零的线路');
-  check(policy !== 'cost' || lanes.every(l => !l.weight || l.cost), '成本优先需要填写每条可用线路的采购单价');
+  check(!['cost','economy'].includes(policy) || lanes.every(l => !l.weight || l.cost), '按成本选路需要填写每条可用线路的采购单价');
   return { name, kind, policy, rate, enabled, lanes, tuning,
     attempts: integer(data.attempts ?? 2, '最多尝试次数', 1, 8),
     maxOutput: integer(data.maxOutput ?? 4096, '输出上限', 1, 1000000) };

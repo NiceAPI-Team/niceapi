@@ -9,7 +9,8 @@ export const store={
 export const isAdmin=()=>store.me?.user?.role==='admin';
 export const canEdit=()=>store.me?.user?.role!=='viewer';
 export const role={admin:'管理员',member:'项目成员',viewer:'只读成员'};
-export const policy={adaptive:'智能择优',throughput:'生成速度优先',latency:'低延迟优先',balanced:'负载均衡',weighted:'按权重分流',cost:'成本优先',sticky:'会话亲和'};
+export const policy={adaptive:'智能择优',throughput:'生成速度优先',latency:'低延迟优先',economy:'达标后选低价',balanced:'负载均衡',weighted:'按权重分流',cost:'成本优先',sticky:'会话亲和'};
+export const features={tools:'工具调用',vision:'图片理解',structured:'结构化输出',audio:'音频',stream:'流式响应'};
 export const kinds={chat:'对话',responses:'Responses',embedding:'向量',image:'图像',rerank:'重排',speech:'语音'};
 export const providers={openai:'OpenAI 兼容',anthropic:'Anthropic',gemini:'Gemini'};
 export const periods={month:'每月',day:'每日',lifetime:'累计'};
@@ -17,6 +18,7 @@ export const ranges={today:'今天','24h':'近 24 小时','7d':'近 7 天','30d'
 export const colors={ok:'good',unknown:'neutral',healthy:'good',degraded:'warn',cooling:'bad',probe:'warn',pending:'blue',review:'warn',failed:'bad',confirmed:'good',released:'neutral',cancelled:'neutral',partial:'bad'};
 export const status={ok:'成功',pending:'进行中',review:'待核对',failed:'失败',partial:'未完成',cancelled:'已取消',confirmed:'已核实',released:'已释放',healthy:'正常',unknown:'待观测',cooling:'冷却中',probe:'待恢复',degraded:'有波动'};
 export const reason={disabled:'已停用',busy:'并发已满',cooling:'冷却中',zero_weight:'权重为零',protocol:'协议不符',simulated:'模拟停用',rpm:'请求限速',tpm:'用量限速',threshold:'未达目标',slow_first:'首字慢',low_speed:'生成慢',error_rate:'错误率高'};
+Object.assign(reason,{context_limit:'超过上下文上限',output_limit:'超过输出上限'},Object.fromEntries(Object.entries(features).map(([id,label])=>['no_'+id,'不支持'+label])));
 export const rateNames={input:'普通输入',read:'缓存读取',write:'缓存写入',write1h:'1 小时写入',output:'输出',request:'按次',free:'免费'};
 export const filterOptions=(s,keys)=>Object.fromEntries(keys.map(k=>[k,s[k]]));
 export function byId(list,id) {return (list||[]).find(item=>item.id===id);}
