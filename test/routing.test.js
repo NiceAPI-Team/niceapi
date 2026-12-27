@@ -31,12 +31,12 @@ test('weighted route share, zero weight, distinct fallback and sticky stability'
 test('policy responds differently to first-token delay and sustained throughput',()=>{
   const r=new Router();
   samples(r,'a',110,22);
-  samples(r,'b',660,95);
+  samples(r,'b',760,95);
   const pick=(policy,output)=>r.plan({...adaptive,policy},lanes,{preview:true,sample:{input:50,output}})[0].channel;
   assert.equal(pick('latency',400),'a');
   assert.equal(pick('throughput',400),'b');
   assert.equal(pick('adaptive',4096),'b');
-  assert.equal(pick('adaptive',5),'b');
+  assert.equal(pick('adaptive',5),'a');
   assert.equal(speed({usage:{output:51},finalUsage:true,ttft:200,lastOutput:1200,fragments:12}),50);
   assert.equal(speed({usage:{output:51},finalUsage:true,ttft:200,lastOutput:200,fragments:1}),null);
 });

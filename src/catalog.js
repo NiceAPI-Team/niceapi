@@ -97,6 +97,19 @@ export function validateModel(db, data, previous) {
     attempts: integer(data.attempts ?? 2, '最多尝试次数', 1, 8),
     maxOutput: integer(data.maxOutput ?? 4096, '输出上限', 1, 1000000) };
 }
+function replay(db,old,model,limit) {
+  if (!old) return null;
+  const rows=db.all("SELECT usage FROM requests WHERE model=? AND started>=? AND receipt IS NOT NULL AND status NOT IN ('released','review') ORDER BY started DESC LIMIT ?",old.name,now()-7*86400000,limit+1);
+  const result={matched:0,skipped:0,more:rows.length>limit,before:0,after:0};
+  for (const row of rows.slice(0,limit)) {
+    if (!row.usage && (old.rate.mode==='tokens'||model.rate.mode==='tokens')) {result.skipped++;continue;}
+    const usage=row.usage?parse(row.usage):{};
+    const a=invoice(old.rate,usage).amount,b=invoice(model.rate,usage).amount;
+    check(Number.isSafeInteger(result.before+a) && Number.isSafeInteger(result.after+b),'估算金额过大，请减小单价');
+    result.before+=a;result.after+=b;result.matched++;
+  }
+  return result;
+}
 export function batch(db, actor, input, preview = false) {
   const rows = list(input.models, 200, '模型');
   check(rows.length, '没有需要保存的模型');
@@ -111,6 +124,12 @@ export function batch(db, actor, input, preview = false) {
       const priceChanged = json(old?.rate) !== json(model.rate);
       const before = old ? invoice(old.rate, sample).amount : null;
       const after = invoice(model.rate, sample);
+      const history=preview && priceChanged?replay(db,old,model,Math.floor(2000/rows.length)):null;
+      const warnings=[];
+      if (model.enabled && !model.lanes.some(l=>l.weight>0 && db.get('SELECT enabled FROM channels WHERE id=?',l.channel)?.enabled)) warnings.push('所有线路均不可用');
+      if (model.lanes.some(l=>l.weight>0 && l.cost && invoice(l.cost,sample).amount>after.amount)) warnings.push('本次样例中有线路采购成本高于售价');
+      if (old?.enabled && !model.enabled) warnings.push('将暂停该模型的新请求');
+      if (old && old.rate.mode!==model.rate.mode) warnings.push('计费方式发生变化');
       check(!db.get('SELECT archived FROM models WHERE name=?', name)?.archived, '该模型已归档，请使用新标识以免旧密钥获得新权限');
       if (!preview) {
         const { kind, policy, attempts, maxOutput, lanes, enabled, rate } = model;
@@ -120,9 +139,10 @@ export function batch(db, actor, input, preview = false) {
           name, kind, policy, attempts, maxOutput, json(lanes), +enabled, now());
         db.run('UPDATE models SET tuning=? WHERE name=?',json(model.tuning),name);
         if (priceChanged) db.run('INSERT INTO prices(model,rate,at,actor,reason) VALUES(?,?,?,?,?)', name, json(rate), now(), actor, reason);
+        db.run('INSERT INTO model_versions VALUES(?,?,?,?,?,?)',name,(old?.version??0)+1,json(model),now(),actor,reason);
         db.log(actor, old ? 'model.update' : 'model.create', name, { priceChanged, reason, policy, enabled, lanes: lanes.length, version: (old?.version ?? 0) + 1 });
       }
-      return { name, priceChanged, before, after: after.amount, delta: before == null ? null : after.amount - before, lines: after.lines, tier: after.tier, version: old?.version ?? 0 };
+      return { name, priceChanged, history, warnings, before, after: after.amount, delta: before == null ? null : after.amount - before, lines: after.lines, tier: after.tier, version: old?.version ?? 0 };
     });
     uniq(changes.map(x => x.name), '模型');
     return { changes, sample, preview };

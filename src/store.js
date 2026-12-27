@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS prices (
   at INTEGER NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS price_lookup ON prices(model, id DESC);
+CREATE TABLE IF NOT EXISTS model_versions (
+  model TEXT NOT NULL REFERENCES models(name), revision INTEGER NOT NULL, spec TEXT NOT NULL,
+  at INTEGER NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (model,revision)
+) STRICT;
 CREATE TABLE IF NOT EXISTS keys (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, project TEXT NOT NULL REFERENCES projects(id), hash TEXT NOT NULL UNIQUE,
   prefix TEXT NOT NULL, models TEXT NOT NULL, budget INTEGER, period TEXT NOT NULL, modelCaps TEXT NOT NULL,
@@ -56,6 +60,7 @@ CREATE INDEX IF NOT EXISTS request_project ON requests(project,started DESC);
 CREATE INDEX IF NOT EXISTS request_key ON requests(key,started DESC);
 CREATE INDEX IF NOT EXISTS request_key_model ON requests(key,model,started DESC);
 CREATE INDEX IF NOT EXISTS request_status ON requests(status,started DESC);
+CREATE INDEX IF NOT EXISTS request_model ON requests(model,started DESC);
 CREATE INDEX IF NOT EXISTS request_channel ON requests(channel,started DESC);
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL,

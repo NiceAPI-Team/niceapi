@@ -1,16 +1,18 @@
 import http from 'node:http';
 import { readFileSync, readdirSync } from 'node:fs';
 import { extname } from 'node:path';
-import { check, Fault, record, id, parse, periodStart, now, rand, str } from './lib.js';
+import { check, Fault, record, id, parse, periodStart, now, rand, str, modelName, choice } from './lib.js';
 import { Store } from './store.js';
 import { Router } from './router.js';
 import { client } from './transport.js';
 import { authorise, spent } from './ledger.js';
-import { visibleModels, expandLanes } from './catalog.js';
-import { endpoints } from './protocol.js';
+import { visibleModels, expandLanes, getModel } from './catalog.js';
+import { endpoints, prepare, supported } from './protocol.js';
 import { relay, sendJSON } from './relay.js';
 import { manage } from './manage.js';
-import { usd } from './money.js';
+import { metrics } from './operations.js';
+import { same } from './lib.js';
+import { usd, ceiling } from './money.js';
 
 const mimes = {'.js':'text/javascript; charset=utf-8','.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2'};
 function assets() {
@@ -32,6 +34,30 @@ function getUsage(db,key) {
   }
   return {id:key.id,name:key.name,prefix:key.prefix,currency:'USD',zone:db.zone,period:key.period,since,expires:key.expires,
     ...format(key.budget),models:Object.fromEntries(Object.entries(key.modelCaps).map(([name,cap])=>[name,format(cap,[name])]))};
+}
+function estimate(ctx,key,data) {
+  const body=record(data.request);
+  const endpoint=choice(data.endpoint||'chat',[...endpoints.values(),'generate'],'接口');
+  const name=modelName(data.model||body.model);
+  const model=getModel(ctx.db,name);
+  check(model?.enabled && (!key.models.length || key.models.includes(name)),'该模型不可用或未授权','model_not_found',404);
+  const req=prepare(model,endpoint,body);
+  const tokens={input:req.input,output:req.output};
+  const plan=ctx.router.plan(model,expandLanes(ctx.db,model),{stream:req.stream,sample:tokens,preview:true,filter:ch=>supported(endpoint,ch.provider)});
+  const limit=ceiling(model.rate,req.input,req.output);
+  const balances=[];
+  const since=periodStart(now(),ctx.db.zone,key.period);
+  function scope(cap,sql,args,start) {
+    if (cap==null) return;
+    const usage=spent(ctx.db,sql,args,start);
+    balances.push(Math.max(0,cap-usage.spent-usage.held));
+  }
+  scope(key.projectBudget,'project=?',[key.project],periodStart(now(),ctx.db.zone));
+  scope(key.budget,'key=?',[key.id],since);
+  if (Object.hasOwn(key.modelCaps,name)) scope(key.modelCaps[name],'key=? AND model=?',[key.id,name],since);
+  const available=balances.length?Math.min(...balances):null;
+  return {model:name,price_version:model.priceId,currency:'USD',reserve:usd(limit),available:usd(available),
+    budget_ok:available==null||limit<=available,route_available:plan.some(l=>!l.reason),input_estimate:req.input,max_output:req.output};
 }
 async function body(req,max) {
   check(/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || ''),'请使用 application/json','invalid_content_type',415);
@@ -100,6 +126,13 @@ async function serve(ctx,req,res) {
   const url = new URL(req.url,'http://localhost');
   const path = url.pathname;
   if (path==='/healthz') return sendJSON(res,200,{ok:ctx.db.get('SELECT 1 ok').ok===1});
+  if (path==='/metrics' && ctx.metricsToken && req.method==='GET') {
+    check(same(req.headers.authorization,'Bearer '+ctx.metricsToken),'需要指标读取令牌','invalid_api_key',401);
+    const content=metrics(ctx);
+    res.writeHead(200,{'content-type':'text/plain; version=0.0.4; charset=utf-8'});
+    res.end(content);
+    return;
+  }
   if (path.startsWith('/api/')) {
     check(req.method!=='HEAD','请使用 GET 或 POST','method_not_allowed',405);
     const write=req.method==='POST';
@@ -112,6 +145,10 @@ async function serve(ctx,req,res) {
   if (path.startsWith('/v1/') || path.startsWith('/v1beta/')) {
     const token = keyFrom(req);
     const key = authorise(ctx.db,token);
+    if (path==='/v1/estimate' && req.method==='POST') {
+      const data=await body(req,ctx.maxBody);
+      return sendJSON(res,200,estimate(ctx,authorise(ctx.db,token),data));
+    }
     if (req.method==='GET') {
       if (path==='/v1/usage') return sendJSON(res,200,getUsage(ctx.db,key));
       if (path==='/v1/models' || path==='/v1beta/models') {
@@ -144,9 +181,10 @@ export function createApp(opts={}) {
   const origin=opts.origin?originSetting(opts.origin):null;
   check(!opts.demo || !origin,'演示模式仅支持本机访问');
   const setup=opts.setup ? str(opts.setup,'NICEAPI_SETUP_TOKEN',240,16) : rand();
+  const metricsToken=opts.metricsToken?str(opts.metricsToken,'NICEAPI_METRICS_TOKEN',256,24):null;
   const db=opts.db ?? new Store(opts);
   const ctx={db,allow,origin,secure:origin?.startsWith('https://') || false,
-    setup:db.userCount()?null:setup,signins:new Map(),probes:new Set(),demo:!!opts.demo,
+    setup:db.userCount()?null:setup,signins:new Map(),probes:new Set(),demo:!!opts.demo,metricsToken,
     client:client(allow,opts.demo),router:new Router(),static:assets(),maxBody:opts.maxBody??8*1024*1024};
   db.recover();
   ctx.router.observed.restore(db);

@@ -1,0 +1,76 @@
+import { saveChannel, batch, models } from '../src/catalog.js';
+import { saveKey, saveProject } from '../src/access.js';
+import { invoice, totalIn, counts } from '../src/money.js';
+import { json, now, day, id, rand, check } from '../src/lib.js';
+
+const actor={name:'Lin',role:'admin'};
+const token=(input,output,read=input)=>({mode:'tokens',input:String(input),output:String(output),read:String(read)});
+const lane=(channel,upstream,cost,priority=1,weight=100)=>({channel,upstream,cost,priority,weight});
+export function seed(ctx,origin) {
+  const {db}=ctx;
+  check(ctx.demo && db.userCount()===0,'只能在空白演示环境使用样例');
+  db.newUser(actor.name,rand(64));
+  const ch=(name,provider,part)=>saveChannel(ctx,actor.name,{name,provider,url:origin+'/'+part+(provider==='gemini'?'/v1beta':'/v1'),noKey:true,limits:{rpm:500,tpm:2000000}}).id;
+  const e=ch('Aurora · 华东','openai','east'),w=ch('Atlas · 亚太','openai','west');
+  const c=ch('Lumen · 东京','anthropic','claude'),g=ch('Orbit · 新加坡','gemini','gemini');
+  const setting=[
+    {name:'nova-chat',rate:token(1.5,6,.15),lanes:[lane(e,'nova',token(1,4,.1)),lane(w,'nova',token(1.2,4.8,.12)),lane(c,'lumen',token(1.3,5,.13))]},
+    {name:'nova-mini',rate:token(.32,1.2,.08),policy:'throughput',lanes:[lane(e,'nova-mini',token(.25,1,.04),1,65),lane(g,'orbit-flash',token(.2,.9,.04),1,35)]},
+    {name:'lumen-pro',rate:{...token(3,15,.3),write:'3.75',write1h:'6',tier:{above:200000,...token(6,22.5,.6)}},policy:'sticky',lanes:[lane(c,'lumen',token(2,10,.2),2),lane(w,'nova',token(2,9,.2))]},
+    {name:'orbit-flash',rate:token(.45,1.8,.12),policy:'latency',lanes:[lane(g,'orbit-flash',token(.28,1.5,.1)),lane(e,'nova-mini',token(.32,1.2,.08))]},
+    {name:'vector-3',kind:'embedding',rate:token(.03,0),policy:'cost',lanes:[lane(w,'vector-3',token(.017,0)),lane(e,'vector-3',token(.02,0))]}
+  ];
+  batch(db,actor.name,{models:setting,reason:'建立演示模型目录'});
+  batch(db,actor.name,{models:[{...setting[0],version:1,rate:token(1.25,5,.12)}],reason:'同步最新采购折扣'});
+  saveProject(db,actor,{name:'研发工作区',version:1,budget:'450'},'default');
+  const p=saveProject(db,actor,{name:'客户支持',budget:'160'}).id;
+  const q=saveProject(db,actor,{name:'探索实验室',budget:'65'}).id;
+  const issue=(name,project,budget)=>({project,...saveKey(db,actor,{name,project,budget,rpm:240})});
+  const keys=[issue('Studio 生产环境','default','180'),issue('代码助手','default','120'),issue('问答机器人',p,'120'),issue('模型评估',q,'45')];
+  const aliases=models(db);
+  const catalog=Object.fromEntries(aliases.map(m=>[m.name,m]));
+  const channels=new Map(db.all('SELECT id,name,provider FROM channels').map(ch=>[ch.id,ch]));
+  let rng=1337;
+  const random=()=>((rng=rng*16807%2147483647)/2147483647);
+  const int=n=>Math.floor(random()*n);
+  const t=now()-12000;
+  const rows=9600;
+  const targets=[0,0,0,1,0,2,3,1,4,2];
+  const stmt='INSERT INTO requests(id,started,ended,key,project,model,provider,channel,endpoint,stream,upstream,returned,status,outcome,http,error,hold,reserved,charged,cost,price,rate,wholesale,usage,receipt,trail,input,output,cached,ttft,elapsed) VALUES('+Array(31).fill('?').join(',')+')';
+  db.tx(()=>{
+    for(let i=0;i<rows;i++) {
+      const age=i<35?i*36000:i<5750?random()*7*day:7*day+random()*22*day;
+      // Add daily periods of high traffic without tying the chart to a screenshot.
+      const wave=.95+.34*Math.sin(age/13751000)+.16*Math.cos(age/5200000)-.24*(age/(7*day));
+      if(i>35 && random()>.78*(i<5750?wave:.94)) continue;
+      const started=Math.trunc(t-age);
+      const key=keys[int(4)],m=catalog[setting[targets[int(targets.length)]].name];
+      const path=m.lanes[int(m.lanes.length)];
+      const live=channels.get(path.channel);
+      const miss=i===7 || i===45,fail=!miss && (i===12||i>30 && random()<.012);
+      const sse=m.kind==='chat' && random()<.85;
+      const total=counts({input:100+int(1650),output:m.kind==='embedding'?0:20+int(640),read:random()>.35?int(640):0});
+      const bill=invoice(m.rate,total);
+      const reserved=bill.amount+int(2500000);
+      const ttft=120+int(450)+(live.id===w?210:0);
+      const tps=40+int(90);
+      const elapsed=fail?301:sse?ttft+Math.round(total.output/tps*1000):ttft+int(240);
+      const trace={id:live.id,name:live.name,upstream:path.upstream,priority:path.priority,policy:m.policy,
+        elapsed,http:fail?503:200,outcome:fail?'stop':'ok',sample:fail?'failed':'ok',ttft:sse?ttft:null,tps:sse?tps:null};
+      const cost=invoice(path.cost,total).amount;
+      const unknown=fail||miss;
+      db.run(stmt,id('req'),started,started+elapsed,key.id,key.project,m.name,live.provider,live.id,m.kind,+sse,path.upstream,path.upstream,
+        miss?'review':fail?'failed':'ok',fail?'failed':'ok',trace.http,miss?'missing_usage':fail?'upstream_503':null,miss?reserved:0,reserved,
+        unknown?0:bill.amount,unknown?null:cost,m.priceId,json(m.rate),json(path.cost),unknown?null:json(total),
+        unknown?null:json({...bill,reserved,uncovered:0}),json([trace]),unknown?0:totalIn(total),unknown?0:total.output,unknown?0:total.read,fail||!sse?null:ttft,elapsed);
+    }
+    db.run('UPDATE keys SET lastUsed=(SELECT max(started) FROM requests r WHERE r.key=keys.id)');
+    db.run('UPDATE prices SET at=?-id*1000',t-30*day);
+    db.run('UPDATE prices SET at=? WHERE id=(SELECT max(id) FROM prices)',t-29*day);
+    db.run('UPDATE models SET created=?',t-30*day);
+    db.run('UPDATE keys SET created=?',t-30*day);
+  });
+  ctx.router.observed.restore(db);
+  for(const [id] of channels) ctx.router.finish(id,'ok',230+int(260));
+  return {models:aliases.length,rows:db.get('SELECT count(*) n FROM requests').n};
+}

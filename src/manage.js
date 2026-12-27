@@ -10,6 +10,7 @@ import { supported } from './protocol.js';
 import { discover } from './transport.js';
 import { overview, report, detail, csv } from './reports.js';
 import { reconcile, refund } from './ledger.js';
+import { health } from './operations.js';
 
 function state(ctx,user) {
   const { db } = ctx;
@@ -18,6 +19,7 @@ function state(ctx,user) {
   return {
     clock:now(), date:dateKey(now(),db.zone), zone:db.zone, demo:ctx.demo,
     projects:projects(db,user), keys:listKeys(db,user), models:available,
+    hasRequests:!!(root?db.get('SELECT id FROM requests LIMIT 1'):db.get('SELECT id FROM requests WHERE project=? LIMIT 1',user.project)),
     ...(root ? { channels:listChannels(ctx), users:users(db,user), demoOrigin:ctx.demo?[...ctx.allow][0]:undefined } : {})
   };
 }
@@ -70,6 +72,11 @@ export async function manage(ctx,req,res,url,data) {
     }
     admin(user);
     if (path==='audit') return audit(db,q);
+    if (path==='health') return health(ctx,user);
+    if (path==='models/versions') {
+      const name=modelName(q.get('name'));
+      return db.all('SELECT * FROM model_versions WHERE model=? ORDER BY revision DESC LIMIT 100',name).map(x=>({...x,spec:parse(x.spec)}));
+    }
     if (path==='models/history') {
       const name = modelName(q.get('name'));
       return db.all('SELECT * FROM prices WHERE model=? ORDER BY id DESC LIMIT 500',name).map(x=>({...x,rate:parse(x.rate)}));
@@ -77,6 +84,14 @@ export async function manage(ctx,req,res,url,data) {
   } else {
     if (path==='logout') { logout(ctx,res,s); return { ok:true }; }
     if (path==='password') return account(ctx,res,s,data,user.id);
+    if (path==='compare') {
+      const sample=counts(data.sample);
+      const kind=str(data.kind,'模型类型');
+      return visibleModels(db,{models:[]}).filter(m=>m.kind===kind).map(m=>{
+        const quote=invoice(m.rate,sample);
+        return {name:m.name,mode:m.rate.mode,tier:quote.tier,amount:quote.amount};
+      }).sort((a,b)=>a.amount-b.amount);
+    }
     if (path==='quote') {
       const model = exists(getModel(db,modelName(data.name)),'模型');
       check(model.enabled || user.role==='admin','模型已停用');

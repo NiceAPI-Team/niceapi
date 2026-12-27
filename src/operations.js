@@ -1,0 +1,72 @@
+import { now, day, parse } from './lib.js';
+import { models, expandLanes, listChannels } from './catalog.js';
+import { projects, listKeys } from './access.js';
+
+function inspection(db) {
+  return db.all("SELECT coalesce(error,'unknown') error,model,count(*) n FROM requests WHERE started>=? AND outcome IN ('failed','partial') GROUP BY error,model ORDER BY n DESC LIMIT 8",now()-day);
+}
+export function health(ctx,user) {
+  const {db,router}=ctx;
+  const ts=now(), alerts=[];
+  const lines=[];
+  const list=listChannels(ctx);
+  const summary=db.get("SELECT count(*) requests,coalesce(sum(outcome='ok'),0) successes,coalesce(sum(outcome='cancelled'),0) cancelled,coalesce(sum(outcome IN ('failed','partial')),0) failed,coalesce(sum(status='pending'),0) pending,coalesce(sum(json_array_length(trail)>1),0) switched,coalesce(sum(json_array_length(trail)>1 AND outcome='ok'),0) rescued FROM requests WHERE started>=?",ts-day);
+  const review=db.get("SELECT count(*) n, min(started) oldest, coalesce(sum(hold),0) amount FROM requests WHERE status='review'");
+  const add=(level,code,title,hint,action,value='')=>alerts.push({level,code,title,hint,action,value});
+  if (review.n) add('warn','review',review.n+' 笔用量待核对','上游没有给出可靠用量，或请求可能已被接受。请核对后释放或确认。','review-list');
+  for (const c of list) {
+    if (!c.enabled) continue;
+    if (c.health.state==='cooling') add('bad','cooling',c.name+' 暂停接单','正在等待冷却结束。检查上游的认证状态、额度与并发限制。','channel-logs',c.id);
+    if (c.health.inFlight>=c.parallel) add('warn','busy',c.name+' 已满载','可以增加备用渠道，或检查是否存在长时间未完成的请求。','edit-channel',c.id);
+  }
+  for (const m of models(db)) {
+    if (!m.enabled) continue;
+    const stream=['chat','responses'].includes(m.kind);
+    const plan=router.plan(m,expandLanes(db,m),{preview:true,stream});
+    const active=plan.filter(p=>!p.reason);
+    if (!active.length) add('bad','offline',m.name+' 当前没有可用线路','检查是否所有上游均暂停、超出限额或无法达到设定的性能目标。','simulate',m.name);
+    else if(active.length===1 && m.attempts>1) add('neutral','single',m.name+' 仅一条候选线路','此时无法自动切换。需要冗余时请添加第二个渠道。','edit-model',m.name);
+    for(const lane of plan) {
+      const ch=list.find(c=>c.id===lane.channel);
+      if(!ch || !lane.weight || !ch.enabled)continue;
+      lines.push({...lane,model:m.name,name:ch.name,policy:m.policy,window:m.tuning.window});
+      if(lane.flags.length) add('warn','slow',m.name+' 在 '+ch.name+' 未达调度目标','查看选路依据，判断是否需要更换上游或调整目标。','simulate',m.name);
+    }
+  }
+  for (const p of projects(db,user)) {
+    if(p.enabled && p.budget!=null && p.spent+p.held>=.85*p.budget) add('warn','project_limit',p.name+' 的月预算已用至 85% 以上','用量含正在占用的预留。检查近期来源或调整预算。','project-logs',p.id);
+  }
+  for (const k of listKeys(db,user)) {
+    if (k.revoked||!k.enabled) continue;
+    if(k.expires && k.expires>ts && k.expires-ts<3*day) add('warn','expiring',k.name+' 将在三天内到期','到期后调用会被拒绝。如仍在使用，请调整有效期。','edit-key',k.id);
+    if(k.budget!=null && k.spent+k.held>=.85*k.budget) add('warn','key_limit',k.name+' 接近或已达预算上限','检查使用明细和预留。','key-logs',k.id);
+  }
+  const order={bad:0,warn:1,neutral:2};
+  alerts.sort((a,b)=>order[a.level]-order[b.level]);
+  return {
+    summary,lines,signals:alerts.slice(0,100),count:alerts.length,review,errors:inspection(db),at:ts,
+    runtime:{uptime:Math.round(process.uptime()),node:process.version,memory:process.memoryUsage().rss,
+      bytes:db.get('SELECT page_count * page_size size FROM pragma_page_count(), pragma_page_size()').size,
+      modelCount:db.get('SELECT count(*) n FROM models WHERE archived=0').n,channelCount:list.length,healthy:list.filter(c=>c.enabled&&['healthy','unknown'].includes(c.health.state)).length,
+      maxBody:ctx.maxBody,prometheus:!!ctx.metricsToken}
+  };
+}
+
+// Cardinality stays bounded. Never expose names, URLs, query contents or key IDs.
+export function metrics(ctx) {
+  const ts=now(),db=ctx.db;
+  const rows=db.all("SELECT coalesce(outcome,'unknown') outcome,count(*) n FROM requests WHERE started>=? GROUP BY outcome",ts-60000);
+  const byOutcome=new Map(rows.map(row=>[row.outcome,row.n]));
+  const states=db.all("SELECT status,count(*) n,coalesce(sum(hold),0) amount FROM requests WHERE status IN ('pending','review') GROUP BY status");
+  const out=['# TYPE niceapi_requests_last_minute gauge'];
+  for(const key of ['ok','failed','partial','cancelled','unknown']) out.push('niceapi_requests_last_minute{outcome="'+key+'"} '+(byOutcome.get(key)||0));
+  for (const key of ['pending','review']) {
+    const row=states.find(s=>s.status===key);
+    out.push('# TYPE niceapi_'+key+'_requests gauge','niceapi_'+key+'_requests '+(row?.n||0));
+  }
+  const c=listChannels(ctx);
+  out.push('# TYPE niceapi_channels gauge');
+  for(const state of ['healthy','cooling','degraded','probe','unknown']) out.push('niceapi_channels{state="'+state+'"} '+c.filter(x=>x.enabled&&x.health.state===state).length);
+  out.push('# TYPE niceapi_resident_memory_bytes gauge','niceapi_resident_memory_bytes '+process.memoryUsage().rss);
+  return out.join('\n')+'\n';
+}

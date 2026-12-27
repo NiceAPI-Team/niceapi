@@ -106,7 +106,7 @@ export async function relay(ctx, request, res, input, key) {
         signal.throwIfAborted();
         health = 'ok';
         attempt.outcome = 'ok';
-        final = { ...shared, status:'ok', code:200, usage:state.usage, returned:state.returned, ttft:state.ttft ?? now() - ticket.ts };
+        final = { ...shared, status:'ok', code:200, usage:state.usage, returned:state.returned, ttft:state.ttft ?? null };
         break;
       } catch (error) {
         const canceled = ctrl.signal.aborted;
