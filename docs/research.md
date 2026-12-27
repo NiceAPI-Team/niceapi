@@ -29,6 +29,8 @@
 
 ### 扩展用例
 
+- [续期与权限回退 #5561](https://github.com/QuantumNous/new-api/issues/5561)、[短周期额度 #5057](https://github.com/QuantumNous/new-api/issues/5057)和[按月订阅 #2598](https://github.com/QuantumNous/new-api/issues/2598)促成独立的套餐排期。订阅不改项目授权。可在到期后暂停或恢复原规则，退款只冲抵原单和原周期。详见[套餐示例](subscriptions.md)。
+
 - [动态吞吐量调度 #7863](https://github.com/QuantumNous/new-api/issues/7863)、[首包空帧 #8530](https://github.com/QuantumNous/new-api/issues/8530) 和 [逐帧延后 #7005](https://github.com/QuantumNous/new-api/issues/7005) 对应三个独立测量。记录真实首个内容块、完成整个调用的时间以及首尾内容块之间的生成速度。空角色帧不记为首字。用最近一段时间的慢尾部延迟和低分位生成速率做选择，避免只看单次最快值。
 - [Prometheus #2402](https://github.com/QuantumNous/new-api/issues/2402) 和 [重复提醒 #5984](https://github.com/QuantumNous/new-api/issues/5984) 使监控和通知分开设计。当前提供带独立令牌的指标和控制台状态提示，不主动向第三方发告警。
 - [防刷和邀请 #6197](https://github.com/QuantumNous/new-api/issues/6197) 和 [自然日消费 #8828](https://github.com/QuantumNous/new-api/issues/8828) 影响团队默认值。成员凭限时一次性邀请入组，无公开注册奖励。预算按配置时区的自然日计算。

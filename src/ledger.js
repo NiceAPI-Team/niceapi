@@ -1,6 +1,7 @@
 import { Fault, check, id, integer, str, now, json, parse, periodStart, sha } from './lib.js';
 import { counts, totalIn, invoice, ceiling, budget, usd } from './money.js';
-import { projectRules, permitted, reserveFunds, wallet } from './teams.js';
+import { projectRules, permitted } from './teams.js';
+import { reserveCoverage } from './subscriptions.js';
 
 // Admission, holds and settlement are synchronous transactions. No network I/O
 // is performed between checking a budget and making a reservation.
@@ -45,11 +46,7 @@ export function admit(db, { key, model, endpoint, stream, input, output, idem, r
     checkCap(db, cap, 'key=? AND model=?', [key.id, model.name], start, amount, '模型');
     db.run("INSERT INTO requests(id,started,key,project,model,endpoint,stream,status,hold,reserved,price,rate,dedup,accountDay) VALUES(?,?,?,?,?,?,?,'pending',?,?,?,?,?,?)",
       requestId, ts, key.id, key.project, model.name, endpoint, +stream, amount, amount, model.priceId, json(model.rate), dedup,periodStart(ts,db.zone,'day'));
-    if (key.rules?.prepaid) {
-      const available=wallet(db,key.project)?.available??0;
-      if (available<amount) throw new Fault(402,'insufficient_balance','项目余额不足以预留本次请求上限',{available,required:amount});
-      reserveFunds(db,key.project,requestId,amount);
-    }
+    reserveCoverage(db,key,requestId,amount,ts);
     db.run('UPDATE keys SET lastUsed=? WHERE id=?', ts, key.id);
     return { requestId, ts, amount, rate: model.rate };
   });

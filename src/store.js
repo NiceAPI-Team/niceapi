@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { teamsSchema } from './teams.js';
 import { securitySchema } from './security.js';
+import { subscriptionSchema } from './subscriptions.js';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -103,7 +104,7 @@ export class Store {
     try {
       this.db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;');
       const v = this.get('PRAGMA user_version').user_version;
-      check(v <= 4, '数据版本高于当前程序，请使用匹配版本');
+      check(v <= 5, '数据版本高于当前程序，请使用匹配版本');
       this.tx(() => {
         this.db.exec(schema);
         if (v===1 && !this.all('PRAGMA table_info(requests)').some(c=>c.name==='outcome')) {
@@ -132,7 +133,9 @@ export class Store {
         this.db.exec(rollups);
         this.db.exec(teamsSchema);
         this.db.exec(securitySchema);
-        this.db.exec('PRAGMA user_version=4');
+        if (v<5) this.db.exec('DROP TRIGGER IF EXISTS prepaid_move');
+        this.db.exec(subscriptionSchema);
+        this.db.exec('PRAGMA user_version=5');
       });
     } catch (error) { this.close(); throw error; }
   }

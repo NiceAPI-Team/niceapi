@@ -2,6 +2,7 @@ import { check, choice, str, integer, now, day, dateKey, dateStart, periodStart,
 import { usd } from './money.js';
 import { exists } from './catalog.js';
 import { scope } from './access.js';
+import { fundingReceipt } from './subscriptions.js';
 
 export function windowFor(q, zone, ts = now()) {
   const preset = choice(q.get('range') || 'today', ['today','24h','7d','30d','month','custom','all'], '统计周期');
@@ -61,6 +62,7 @@ export function detail(db,user,id) {
   const row = exists(db.get(select(admin) + ',r.usage,r.rate,r.receipt,r.note' + extra +
     ' FROM requests r LEFT JOIN keys k ON k.id=r.key LEFT JOIN projects p ON p.id=r.project LEFT JOIN channels c ON c.id=r.channel WHERE r.id=?',id));
   scope(user,row.project);
+  row.funding=fundingReceipt(db,row);
   for (const col of ['usage','rate','receipt','wholesale','trail']) if (row[col]) row[col] = parse(row[col]);
   if (!admin) {
     delete row.note;

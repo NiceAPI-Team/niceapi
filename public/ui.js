@@ -108,10 +108,11 @@ export const close=()=>$('#modal').close();
 export function toast(message,variant='good') {
   const el=document.createElement('div');
   const container=$('#modal').open?$('#modal'):$('#toasts');
+  for(const item of $$('.toast',container)) if(item.classList.contains(variant)||container.id==='modal') item.remove();
   el.className='toast '+variant;
   show(el,h`${icon(variant==='bad'?'alert':'check',17)}<span>${message}</span>`);
   container.append(el);
-  setTimeout(()=>el.remove(),3600);
+  setTimeout(()=>el.remove(),variant==='bad'?4600:2100);
 }
 export function errorMessage(error,target=$('#modal[open] .form-error')) {
   if (error.name==='AbortError') return;

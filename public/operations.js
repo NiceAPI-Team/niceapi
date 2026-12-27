@@ -7,6 +7,7 @@ const activity={
   'session.login':'账号登录','key.create':'创建密钥','key.rotate':'轮换密钥','key.revoke':'撤销密钥','key.update':'更新密钥','project.create':'创建项目','project.update':'调整项目',
   'user.create':'添加成员','user.update':'调整权限','user.password':'修改密码','setup':'完成初始化','review.confirm':'确认用量','review.release':'释放预留','request.refund':'费用退回',
   'security.confirm':'启用两步验证','security.disable':'关闭两步验证','security.regenerate':'重置恢复码','security.recovery':'使用恢复码','security.logout':'退出登录设备',
+  'plan.create':'创建套餐模板','plan.update':'更新套餐模板','subscription.assign':'发放套餐','subscription.stop':'调整套餐排期',
   'report.export':'导出报表',recover:'恢复在途请求'
 };
 const resolveSubject=r=>{

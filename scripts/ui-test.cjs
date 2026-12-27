@@ -189,7 +189,7 @@ async function security({page,ready,origin,app}) {
   await act('account');await act('security',modal);await modal.getByText('未启用').first().waitFor();
   console.log('Two-factor enrollment, QR, recovery, rotation and disabling OK');
 }
-async function team({page,app,ready}) {
+async function team({page,app,ready,capture}) {
   const {act,nav,field,modal,closed,title,submit}=controls(page);
   await ready();await nav('projects');
   await act('edit-project');await field('prepaid').check();await submit();await closed();
@@ -201,6 +201,31 @@ async function team({page,app,ready}) {
   await act('redeem');await field('token').fill(code);await submit();await closed();
   await page.getByText('兑换入账').first().waitFor();
   assert.equal(app.ctx.db.get('SELECT balance FROM wallets').balance,7500000000);
+  await act('templates');await act('edit-plan',modal);await title('新建套餐模板');
+  await field('name').fill('开发者月包');await field('quota').fill('25');
+  await field('cycle').selectOption('hours');await field('hours').fill('5');
+  await field('overage').selectOption('wallet');await submit();await title('套餐模板');
+  await modal.getByText('开发者月包',{exact:true}).first().waitFor();
+  await act('close',modal);await closed();
+  const order=async()=>{
+    await act('assign-plan');await title('发放套餐');await field('note').fill('demo grant');
+    await submit();await modal.getByText('确认发放').first().waitFor();
+    await submit();await title('套餐周期与续期记录');
+  };
+  await order();
+  await act('close',modal);await closed();
+  await page.locator('.plan-summary').getByText('开发者月包').waitFor();
+  assert.ok(await page.locator('#toasts .toast.good').count()<=1);
+  await page.locator('#toasts .toast').first().waitFor({state:'hidden'});
+  await capture('wallet-active',1440,940,false);
+  await capture('wallet-active-mobile',390,844);
+  assert.ok(await page.locator('.movement-table').evaluate(t=>t.scrollWidth<=t.parentElement.clientWidth+1));
+  await page.setViewportSize({width:1440,height:940});
+  await order();await modal.getByText('待生效').waitFor();
+  await act('end-plan',modal);await field('fallback').selectOption('base');
+  await field('note').fill('fixture cancellation');await submit();await closed();
+  assert.equal(app.ctx.db.get('SELECT count(*) n FROM subscriptions WHERE cancelled IS NOT NULL').n,2);
+  console.log('Plan templates, active allowance, queued renewal and cancellation OK');
   await nav('projects');await act('invitations');await act('invite-create',modal);await submit();await title('邀请链接已生成');
   const link=await modal.locator('#issued').textContent();
   const other=await page.context().browser().newPage();

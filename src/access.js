@@ -3,6 +3,7 @@ import { budget, usd } from './money.js';
 import { current, exists } from './catalog.js';
 import { spent } from './ledger.js';
 import { projectRules, setRules, wallet } from './teams.js';
+import { subscription } from './subscriptions.js';
 
 export function admin(user) { check(user.role === 'admin', '需要管理员权限', 'forbidden', 403); }
 export function scope(user, project) {
@@ -14,7 +15,7 @@ export function canEditKeys(user) {
 export function projects(db, user) {
   const from = periodStart(now(), db.zone);
   const rows = user.role === 'admin' ? db.all('SELECT * FROM projects ORDER BY created') : db.all('SELECT * FROM projects WHERE id=?', user.project);
-  return rows.map(p => ({ ...p, enabled: !!p.enabled, ...spent(db, 'project=?', [p.id], from),...projectRules(db,p.id),wallet:wallet(db,p.id) }));
+  return rows.map(p => ({ ...p, enabled: !!p.enabled, ...spent(db, 'project=?', [p.id], from),...projectRules(db,p.id),wallet:wallet(db,p.id),subscription:subscription(db,p.id) }));
 }
 export function saveProject(db, user, data, pid) {
   admin(user);

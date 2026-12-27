@@ -1,4 +1,5 @@
 import { $, h, store, show, api, isAdmin, canEdit, role, button, square, heading, section, empty, table, select, field, input, numeric, amount, form, foot, dialog, note, pill, def, params, optionMap, byId, time, num, usd, copy, confirmAction, budgetText, toast, submit } from './ui.js';
+import {subscriptionCard} from './subscriptions.js';
 const names={credit:'管理员发放',debit:'管理员扣回',voucher:'兑换入账',usage:'调用扣费',refund:'用量退款'};
 function current() {
   return byId(store.data.projects,store.walletProject)||store.data.projects.find(p=>p.prepaid)||store.data.projects[0];
@@ -12,7 +13,7 @@ async function wallet(signal) {
       <h3>${p.name}</h3><div><small>本月用量与项目上限</small>${budgetText(p)}</div>
       ${button('project-logs','查看项目用量','receipt','small',p.id)}</div>
     <div class="panel project-card"><div class="split"><h3>预付余额</h3>${pill(active?'生效中':'未启用',active?'good':'neutral')}</div>
-      ${w?h`<dl>${def('余额',usd(w.balance,true))}${def('其中已预留',usd(w.held,true))}${def('可用额度',usd(w.available,true))}</dl>`:h`<p>仅使用预算上限，不要求预存余额。</p>`}
+      ${w?h`<dl>${def('余额',usd(w.balance,true))}${def('其中已预留',usd(w.held,true))}${def('可用额度',usd(w.available,true))}</dl>`:h`<p>未启用预付。仍受项目套餐、权限和各级预算约束。</p>`}
       <div class="actions">${isAdmin()&&active?button('adjust','调整余额','sliders','small'):''}${isAdmin()?button('edit-project','配置项目','edit','small',p.id):''}</div></div>
     <div class="panel project-card"><h3>使用规则</h3>
       <dl>${def('模型范围',p.models.length?p.models.length+' 个指定模型':'全部可用模型')}${def('每分钟请求数',p.rpm||'不限')}${def('最大并发',p.parallel||'不限')}${def('服务到期',p.expires?time(p.expires,'long'):'长期有效')}</dl></div>
@@ -24,9 +25,11 @@ async function wallet(signal) {
     ${d.projects.length>1?select('wallet-project',optionMap(d.projects),p.id,'额度项目'):''}
     ${isAdmin()?button('vouchers','兑换码管理','gift'):''}
     ${canEdit()?button('redeem','兑换额度','plus','primary','',!active):''}`)}
+    ${p.subscription?.active||p.subscription?.paused?subscriptionCard(p):''}
     ${cards}
+    ${!p.subscription?.active&&!p.subscription?.paused?subscriptionCard(p):''}
     ${!active?note('预付余额关闭时，不会从余额中扣费。已发起的预付请求仍按原规则结算，旧订单退款仍退回原余额。'):''}
-    ${section('余额流水',rows.length?h`${table(['时间','类型','变动','变动后余额','依据'],rows)}
+    ${section('余额流水',rows.length?h`${table(['时间','类型','变动','变动后余额','依据'],rows,'movement-table')}
       <div class="pager"><small>按入账顺序显示</small><div class="actions">${button('wallet-page','最新流水','','small','',!store.walletBefore)}${button('wallet-page','更早记录','','small',result.rows.at(-1)?.id,!result.more)}</div></div>`:empty('money','暂无余额变动','启用预付后，发放、兑换、消费和退回都会出现在这里。'))}`;
 }
 function adjust() {

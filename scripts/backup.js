@@ -35,8 +35,14 @@ export function verify(db) {
       if(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='wallets' AND type='table'").get()) {
         const inconsistent=db.prepare('SELECT count(*) n FROM wallets w WHERE '+
           'w.balance!=COALESCE((SELECT sum(m.amount) FROM movements m WHERE m.project=w.project),0) OR '+
-          'w.held!=COALESCE((SELECT sum(r.hold) FROM requests r JOIN reservations v ON v.request=r.id WHERE v.project=w.project),0)').get().n;
+          (version>=5?'w.held!=COALESCE((SELECT sum(max(0,r.hold-coalesce(c.reserved,0))) FROM requests r JOIN reservations v ON v.request=r.id LEFT JOIN coverage c ON c.request=r.id WHERE v.project=w.project),0)':
+            'w.held!=COALESCE((SELECT sum(r.hold) FROM requests r JOIN reservations v ON v.request=r.id WHERE v.project=w.project),0)')).get().n;
         check(!inconsistent,'预付余额与资金流水不一致');
+        if(version>=5) {
+          const orphan=db.prepare('SELECT count(*) n FROM coverage c JOIN requests r ON r.id=c.request JOIN subscriptions s ON s.id=c.subscription WHERE r.project!=s.project OR c.reserved>r.reserved').get().n;
+          const diff=db.prepare('SELECT count(*) n FROM cycles a WHERE (a.charged,a.held)!=(SELECT coalesce(sum(min(r.charged,c.reserved)),0),coalesce(sum(min(r.hold,c.reserved)),0) FROM coverage c JOIN requests r ON r.id=c.request WHERE c.subscription=a.subscription AND c.start=a.start)').get().n;
+          check(!orphan&&!diff,'套餐周期与逐笔抵扣不一致');
+        }
       }
     }
     const state=db.prepare("SELECT count(*) requests,coalesce(sum(charged),0) charged,coalesce(sum(hold),0) held,coalesce(sum(status='pending'),0) pending FROM requests").get();

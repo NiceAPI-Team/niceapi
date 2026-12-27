@@ -142,7 +142,9 @@ async function estimate(_,btn) {
   show($('#play-results'),h`<div class="panel access-box">
     <h2>预检结果</h2>${note('未调用上游，未占用预算。各项按当前快照独立计算，并发发送的结果可能不同。')}
     ${rows.map(r=>h`<section class="info-block"><div class="split"><h3>${r.model}</h3>${r.budget_ok&&r.route_available&&r.limit_ok?pill('预算与线路可用','good'):pill(!r.limit_ok?'超过单次上限':!r.budget_ok?'预算不足':'无可用线路','warn')}</div>
-      <dl>${def('预留上限','$'+r.reserve)}${def('当前可用额度',r.available==null?'不限':'$'+r.available)}${def('输入估计 / 输出上限',r.input_estimate+' / '+r.max_output)}${def('当前价表','#'+r.price_version)}</dl></section>`)}
+      <dl>${def('预留上限','$'+r.reserve)}${def('当前可用额度',r.available==null?'不限':'$'+r.available)}
+        ${+r.subscription_reserve?def('其中套餐预留','$'+r.subscription_reserve):''}${+r.wallet_reserve?def('其中余额预留','$'+r.wallet_reserve):''}
+        ${def('输入估计 / 输出上限',r.input_estimate+' / '+r.max_output)}${def('当前价表','#'+r.price_version)}</dl></section>`)}
     <p>输入按请求字节和消息开销保守估计。结算使用供应商返回的用量，预留差额会释放。</p>
     </div>`);
 }

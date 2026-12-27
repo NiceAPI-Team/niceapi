@@ -35,7 +35,9 @@ export function health(ctx,user) {
   }
   for (const p of projects(db,user)) {
     if(p.enabled && p.budget!=null && p.spent+p.held>=.85*p.budget) add('warn','project_limit',p.name+' 的月预算已用至 85% 以上','用量含正在占用的预留。检查近期来源或调整预算。','project-logs',p.id);
-    if(p.enabled && p.prepaid && !p.wallet?.available) add('warn','wallet_empty',p.name+' 可用余额为零','需要预付的请求会因余额不足而暂停。请核对在途预留或补充额度。','go','wallet');
+    if (p.enabled && p.subscription?.paused) add('bad','subscription_expired',p.name+' 的套餐服务已暂停','可发放新套餐，或恢复项目原有规则。','term-list',p.id);
+    if (p.enabled && p.subscription?.active && p.subscription.available<=p.subscription.terms.quota*.15) add('warn','subscription_low',p.name+' 的套餐剩余额度不足 15%','包含在途预留。查看本期用量、下次重置和补差规则。','term-list',p.id);
+    if(p.enabled && p.prepaid && !p.wallet?.available && !p.subscription?.available) add('warn','wallet_empty',p.name+' 可用余额为零','需要预付的请求会因余额不足而暂停。请核对在途预留或补充额度。','go','wallet');
     if(p.enabled && p.expires && p.expires<ts+3*day) add('warn','project_expiry',p.name+(p.expires<ts?' 已到期':' 将在三天内到期'),'服务期限影响该项目的全部访问密钥。','edit-project',p.id);
   }
   for (const k of listKeys(db,user)) {

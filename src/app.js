@@ -12,7 +12,8 @@ import { requestPlan, priceCheck } from './capabilities.js';
 import { relay, sendJSON } from './relay.js';
 import { manage } from './manage.js';
 import { metrics } from './operations.js';
-import { permitted, wallet } from './teams.js';
+import { permitted } from './teams.js';
+import { funding, publicCoverage } from './subscriptions.js';
 import { same } from './lib.js';
 import { usd, ceiling } from './money.js';
 
@@ -35,7 +36,7 @@ function getUsage(db,key) {
     return {limit:usd(limit),spent:usd(charged),held:usd(held),remaining:limit==null?null:usd(Math.max(0,limit-charged-held))};
   }
   return {id:key.id,name:key.name,prefix:key.prefix,currency:'USD',zone:db.zone,period:key.period,since,expires:key.expires,
-    ...format(key.budget),models:Object.fromEntries(Object.entries(key.modelCaps).map(([name,cap])=>[name,format(cap,[name])]))};
+    ...format(key.budget),subscription:publicCoverage(db,key),models:Object.fromEntries(Object.entries(key.modelCaps).map(([name,cap])=>[name,format(cap,[name])]))};
 }
 function estimate(ctx,key,data,headers) {
   const body=record(data.request);
@@ -48,7 +49,8 @@ function estimate(ctx,key,data,headers) {
   const {candidates,required}=requestPlan(ctx.router,model,expandLanes(ctx.db,model),req,{preview:true});
   const limit=ceiling(model.rate,req.input,req.output);
   const balances=[];
-  if(key.rules?.prepaid) balances.push(wallet(ctx.db,key.project)?.available??0);
+  const funds=funding(ctx.db,key);
+  if(funds.available!=null) balances.push(funds.available);
   const since=periodStart(now(),ctx.db.zone,key.period);
   function scope(cap,sql,args,start) {
     if (cap==null) return;
@@ -60,7 +62,8 @@ function estimate(ctx,key,data,headers) {
   if (Object.hasOwn(key.modelCaps,name)) scope(key.modelCaps[name],'key=? AND model=?',[key.id,name],since);
   const available=balances.length?Math.min(...balances):null;
   return {model:name,price_version:model.priceId,currency:'USD',reserve:usd(limit),available:usd(available),
-    ...condition,required,budget_ok:available==null||limit<=available,route_available:candidates.length>0,input_estimate:req.input,max_output:req.output};
+    ...condition,required,budget_ok:!funds.paused&&(available==null||limit<=available),route_available:candidates.length>0,input_estimate:req.input,max_output:req.output,
+    subscription_reserve:usd(funds.s?.active?Math.min(funds.s.available,limit):0),wallet_reserve:usd(funds.wallet?Math.max(0,limit-(funds.s?.available??0)):0)};
 }
 async function body(req,max) {
   check(/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || ''),'请使用 application/json','invalid_content_type',415);

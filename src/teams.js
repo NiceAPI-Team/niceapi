@@ -10,11 +10,6 @@ export const teamsSchema=[
   "CREATE TABLE IF NOT EXISTS reservations (request TEXT PRIMARY KEY REFERENCES requests(id), project TEXT NOT NULL REFERENCES wallets(project)) STRICT;",
   "CREATE TABLE IF NOT EXISTS vouchers (id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL, amount INTEGER NOT NULL, project TEXT REFERENCES projects(id), created INTEGER NOT NULL, expires INTEGER NOT NULL, claimed INTEGER, claimant TEXT REFERENCES users(id), target TEXT REFERENCES projects(id), revoked INTEGER) STRICT;",
   "CREATE INDEX IF NOT EXISTS vouchers_issued ON vouchers(created DESC);",
-  "CREATE TRIGGER IF NOT EXISTS prepaid_move AFTER UPDATE OF charged,hold ON requests "+
-    "WHEN EXISTS(SELECT 1 FROM reservations WHERE request=NEW.id) BEGIN "+
-    "UPDATE wallets SET balance=balance+(OLD.charged-NEW.charged),held=held+(NEW.hold-OLD.hold),version=version+1 WHERE project=NEW.project; "+
-    "INSERT INTO movements(project,at,actor,kind,amount,balance,ref,note) SELECT NEW.project,CAST(unixepoch('subsec')*1000 AS INTEGER),'system',"+
-    "CASE WHEN NEW.charged>OLD.charged THEN 'usage' ELSE 'refund' END,OLD.charged-NEW.charged,balance,NEW.id,'' FROM wallets WHERE project=NEW.project AND OLD.charged!=NEW.charged; END;",
   "CREATE INDEX IF NOT EXISTS request_project_pending ON requests(project) WHERE status='pending';"
 ].join('\n');
 

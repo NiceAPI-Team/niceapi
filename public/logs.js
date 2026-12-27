@@ -78,10 +78,16 @@ function attempts(r) {
 async function receipt(id) {
   const r=await api('logs/'+id);
   store.receipt=r;
-  const bill=h`<div class="split"><div class="price-result"><small>实际支付 · USD</small><strong>${usd(r.charged,true)}</strong></div>
+  const bill=h`<div class="split"><div class="price-result"><small>计费总额 · USD</small><strong>${usd(r.charged,true)}</strong></div>
     <div>${badge(r.status)} ${r.outcome && r.status!==r.outcome?pill('请求'+(status[r.outcome]||r.outcome)):''}</div></div>
     ${r.error?note((title[r.error]||r.error)+' · '+r.error,r.status==='review'?'warn':'neutral','info'):''}
     ${r.status==='review'?note('已保留 '+usd(r.hold,true)+'，未按估算扣费。'+(isAdmin()?'请根据供应商明细补录或释放。':'需要管理员核实用量。'),'warn','alert'):''}
+    ${r.funding?.subscription||r.funding?.wallet||r.funding?.walletHeld?block('结算来源',h`<dl>
+      ${r.funding.name?def('套餐',r.funding.name+' · '+time(r.funding.cycle,'long')):''}
+      ${r.funding.name?def('套餐抵扣',usd(r.funding.covered,true)):''}
+      ${def('预付余额扣款',usd(r.funding.wallet,true))}
+      ${r.funding.planHeld?def('套餐预留',usd(r.funding.planHeld,true)):''}
+      ${r.funding.walletHeld?def('余额预留',usd(r.funding.walletHeld,true)):''}</dl>`):''}
     ${block('计费明细 · 价表 #'+r.price,h`${receiptLines(r.receipt)}
       <dl>${def('请求时预留上限',usd(r.reserved,true))}${def('剩余预留',usd(r.hold,true))}
       ${isAdmin()?def('采购成本',r.cost==null?'未确认':usd(r.cost,true)):''}

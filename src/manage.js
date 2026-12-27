@@ -1,6 +1,7 @@
 import { check, choice, integer, str, modelName, same, parse, list, now, Fault, dateKey } from './lib.js';
 import { session, who, signIn, logout, users, account, updateSecurity } from './session.js';
 import { securityInfo, revokeDevice } from './security.js';
+import { plans, savePlan, timeline, assign, endSchedule } from './subscriptions.js';
 import { admin, projects, saveProject, listKeys, saveKey, changeSecret } from './access.js';
 import {
   exists, current, saveChannel, archiveChannel, listChannels, models, getModel,
@@ -63,6 +64,7 @@ export async function manage(ctx,req,res,url,data) {
   if (read) {
     if (path==='state') return state(ctx,user);
     if (path==='security') return securityInfo(db,s);
+    if (path==='subscriptions') return timeline(db,user,str(q.get('project'),'项目'));
     if (path==='overview') return overview(db,q,user);
     if (path==='logs') return report(db,q,user);
     if (path==='movements') return movements(db,user,str(q.get('project'),'项目'),q.get('before'));
@@ -77,6 +79,7 @@ export async function manage(ctx,req,res,url,data) {
     }
     admin(user);
     if (path==='audit') return audit(db,q);
+    if (path==='plans') return plans(db);
     if (path==='health') return health(ctx,user);
     if (path==='invitations') return invitations(db);
     if (path==='vouchers') return vouchers(db);
@@ -113,6 +116,10 @@ export async function manage(ctx,req,res,url,data) {
     if (path==='redeem') return redeem(db,user,data);
     admin(user);
     if (path==='adjust') return adjust(db,user.name,data);
+    if (group==='plans' && !action) return savePlan(db,user.name,data,item);
+    if (path==='subscriptions/preview') return assign(db,user.name,data,true);
+    if (path==='subscriptions/assign') return assign(db,user.name,data);
+    if (path==='subscriptions/stop') return endSchedule(db,user.name,data);
     if (path==='invitations') return invite(db,user.name,data);
     if (group==='invitations'&&item&&action==='revoke')return revokeInvite(db,user.name,item);
     if (path==='vouchers') return issueCodes(db,user.name,data);
