@@ -53,6 +53,10 @@
 
 [原项目的重试判定](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/service/relay_error.go#L20-L57)和[流式测试](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/relay/channel/claude/relay_claude_test.go#L315-L351)提醒我们要把请求出错、客户端取消、上游已接受但结果未知分开。NiceAPI 将选择策略、实际尝试顺序和结算快照分开记录。
 
+## 如何呈现服务状态
+
+New API 的[官方概览](https://docs.newapi.pro/en/docs/guide/feature-guide/user/overview)和[访客路由](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/router/api-router.go#L28-L37)分别说明公告、Uptime Kuma 和站点状态。对照[流式请求的统计争议 #7637](https://github.com/QuantumNous/new-api/issues/7637)与[历史公告格式问题 #5900](https://github.com/QuantumNous/new-api/issues/5900)，NiceAPI 采用整次请求的最终结果、独立公开名称、纯文本进展和可选维护窗口。公开前展示访客预览。页面只能观察自身能够收到的请求，整站不可达仍需要站外探测。
+
 ## 补充参照
 
 - [OpenRouter 路由文档](https://openrouter.ai/docs/guides/routing/provider-selection)和 [LiteLLM 策略](https://docs.litellm.ai/docs/router/learn/strategies)帮助区分成本、延迟与回退策略。NiceAPI 只在管理员显式关联的候选中选择。

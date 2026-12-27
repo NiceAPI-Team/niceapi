@@ -28,17 +28,8 @@ export const channelById=id=>byId(store.data?.channels,id);
 export const optionMap=(list,key='id')=>Object.fromEntries((list||[]).map(i=>[i[key],i.name]));
 export const sum=(rows,field)=>rows.reduce((n,r)=>n+(r[field]||0),0);
 
-class Markup { constructor(value) {this.value=value;} toString(){return this.value;} }
-function escape(s) {
-  if (s instanceof Markup) return s.value;
-  if (s==null || s===false) return '';
-  if (Array.isArray(s)) return s.map(escape).join('');
-  return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-}
-// Dynamic strings, including all upstream and user data, are escaped by default.
-export function h(parts,...vars) {
-  return new Markup(parts.reduce((text,s,i)=>text+(i>0?escape(vars[i-1]):'')+s,''));
-}
+import {h,escape} from './html.js';
+export {h};
 export const show=(node,contents)=>{if(node) node.innerHTML=escape(contents);};
 export const icon=(name,size=18)=>h`<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${lines[name]||lines.info}"/></svg>`;
 export const brand=()=>h`<span class="brand"><img src="/mark.svg" width="34" height="34" alt="">NiceAPI</span>`;

@@ -16,6 +16,7 @@ import { provision } from './pools.js';
 import { overview, report, detail, csv } from './reports.js';
 import { reconcile, refund } from './ledger.js';
 import { health } from './operations.js';
+import {statusSettings,statusChange,hasPage} from './status.js';
 import { projectKey, invitations, invite, revokeInvite, vouchers, issueCodes, revokeVoucher, redeem, movements, adjust } from './teams.js';
 
 function state(ctx,user) {
@@ -29,7 +30,7 @@ function state(ctx,user) {
     return {name,kind,rate,maxOutput,priceId,enabled:true,nativeCount:tuning.allowCount,routingPreferences};
   });
   return {
-    clock:now(), date:dateKey(now(),db.zone), zone:db.zone, demo:ctx.demo,maxBody:ctx.maxBody,
+    clock:now(),statusPage:hasPage(db), date:dateKey(now(),db.zone), zone:db.zone, demo:ctx.demo,maxBody:ctx.maxBody,
     projects:projects(db,user), keys:listKeys(db,user), models:available,
     hasRequests:!!(root?db.get('SELECT id FROM requests LIMIT 1'):db.get('SELECT id FROM requests WHERE project=? LIMIT 1',user.project)),
     ...(root ? { channels:listChannels(ctx).map(c=>({...c,inventory:catalogStatus.get(c.id)})), users:users(db,user), draftCount:db.get('SELECT count(*) n FROM model_drafts').n, demoOrigin:ctx.demo?[...ctx.allow][0]:undefined } : {})
@@ -77,6 +78,7 @@ export async function manage(ctx,req,res,url,data) {
     if (path==='plans') return plans(db);
     if (path==='imports') return drafts(db);
     if (path==='health') return health(ctx);
+    if(path==='status-page')return statusSettings(db);
     if (path==='alerts') return ctx.alerts.history(q);
     if (group==='pricing'&&!action)return ctx.calendar.read(item,q);
     if (group==='alerts'&&item&&!action) return ctx.alerts.detail(item);
@@ -119,6 +121,7 @@ export async function manage(ctx,req,res,url,data) {
     if (path==='redeem') return redeem(db,user,data);
     admin(user);
     if (path==='alerts/change')return ctx.alerts.change(user.name,data);
+    if(path==='status-page/preview'||path==='status-page/publish')return statusChange(ctx,user.name,data,item==='preview');
     if (group==='pricing'&&item&&!action)return ctx.calendar.write(item,user.name,data);
     if (path==='adjust') return adjust(db,user.name,data);
     if (group==='plans' && !action) return savePlan(db,user.name,data,item);

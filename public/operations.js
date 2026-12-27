@@ -3,6 +3,9 @@ import {reference} from './reference.js';
 import { findings } from './incidents.js';
 
 const activity={
+  'status.settings':'更新状态页','status.post':'发布公告','status.update':'更新公告','status.remove':'撤下公告',
+  'batch.file':'上传批处理输入','batch.file.deleted':'删除批处理文件','batch.created':'创建批次','batch.completed':'完成批次',
+  'batch.failed':'批次失败','batch.cancelled':'取消批次','batch.expired':'批次过期','batch.interrupted':'批次中断',
   'pricing.applied':'整批调价','pricing.scheduled':'计划调价','pricing.conflict':'调价冲突','pricing.cancel':'取消调价','pricing.ack':'知悉调价冲突',
   'alert.ack':'认领告警','alert.mute':'暂时静默','alert.resume':'重新提醒',
   'pool.add':'扩充上游账号','channel.monitor':'更新目录检查','key.retire':'调整密钥过渡期',
@@ -60,7 +63,7 @@ function performance(d) {
 async function health(signal) {
   const d=await api('health',null,signal);
   const s=d.summary,r=d.runtime;
-  return h`${heading('运行健康','过去 24 小时的请求和当前线路观测 · '+time(d.at,'clock')+' 更新',button('refresh','刷新数据','refresh'))}
+  return h`${heading('运行健康','过去 24 小时的请求和当前线路观测 · '+time(d.at,'clock')+' 更新',h`${button('status-console','访客状态页','layers')}${button('refresh','刷新数据','refresh')}`)}
     <div class="stats">${stat('已完成请求',num(s.successes+s.failed),'network')}${stat('经切换恢复',num(s.rescued)+' / '+num(s.switched),'spark')}
     ${stat('用户取消',num(s.cancelled),'pause')}${stat('占用内存',num(r.memory/1048576,1)+' MiB','database')}</div>
     <div class="flow">
@@ -85,7 +88,7 @@ async function settings(signal) {
       ${demo?note('这是本地演示，所有数据仅保存在内存中。请使用正式服务接入生产上游。','warn','alert'):''}
       <div class="cols"><div class="panel access-box"><h2>接入应用</h2><div><small>OpenAI SDK · Base URL</small>
         <div class="secret"><code>${base}</code>${square('copy','copy','复制 Base URL',base)}</div></div>
-        <div class="actions">${button('snippet','接入代码','code','primary','',!d.models.some(m=>m.enabled))}${button('go','访问密钥','key','','keys')}</div>
+        <div class="actions">${button('snippet','接入代码','code','primary','',!d.models.some(m=>m.enabled))}${button('go','访问密钥','key','','keys')}${d.statusPage?h`<a class="btn" href="/status" target="_blank" rel="noopener">服务状态 ${icon('right',16)}</a>`:''}</div>
         <p>使用 NiceAPI 签发的访问密钥。服务商的原始密钥仅保存在上游渠道中。</p></div>
         <div class="panel access-box"><h2>个人账户</h2><dl>${def('用户名',user.name)}${def('权限',role[user.role])}${def('会话到期',time(expires,'long'))}${def('账单时区',zone)}</dl>
           <div class="actions">${button('theme','切换主题','moon')}${demo?'':h`${button('security','账号安全','lock')}${button('password','修改密码','key')}`}${button('logout','退出登录','logout','ghost')}</div></div></div>

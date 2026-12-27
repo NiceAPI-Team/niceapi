@@ -2,6 +2,7 @@ import { saveChannel, batch, models } from '../src/catalog.js';
 import { saveKey, saveProject } from '../src/access.js';
 import { invoice, totalIn, counts } from '../src/money.js';
 import { json, now, day, id, rand, check, periodStart } from '../src/lib.js';
+import {statusChange} from '../src/status.js';
 
 const actor={name:'Lin',role:'admin'};
 const token=(input,output,read=input)=>({mode:'tokens',input:String(input),output:String(output),read:String(read)});
@@ -82,5 +83,17 @@ export function seed(ctx,origin) {
   });
   ctx.router.observed.restore(db);
   for(const [id] of channels) ctx.router.finish(id,'ok',230+int(260));
+  const apply=change=>{
+    const data={version:db.setting('statusPage')?.version||0,change};
+    const {revision}=statusChange(ctx,actor.name,data,true);
+    statusChange(ctx,actor.name,{...data,revision,confirmed:true});
+  };
+  apply({action:'settings',title:'NiceAPI',intro:'本机演示 · 以下为模拟请求和示例公告。',enabled:true,timing:true,
+    services:[{model:'nova-chat',label:'Nova Chat · 通用对话'},{model:'nova-mini',label:'Nova Mini · 快速响应'},
+      {model:'vector-3',label:'Vector 3 · 文本向量'}]});
+  apply({action:'post',title:'新增批处理支持',kind:'notice',message:'可在体验台上传多条请求。任务结束后，请在保留期限内下载结果文件。'});
+  const tomorrow=Date.now()+86400000;
+  apply({action:'post',kind:'maintenance',title:'向量检索线路例行维护',message:'维护期间向量请求可能需要额外的等待时间。对话服务正常提供。',
+    start:tomorrow,end:tomorrow+30*60000,targets:['vector-3']});
   return {models:aliases.length,rows:db.get('SELECT count(*) n FROM requests').n};
 }

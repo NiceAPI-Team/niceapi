@@ -54,6 +54,7 @@ test('online backup, verification, wrong-key refusal, restore to a new directory
   const pricePlan={entries:[{name:'nice',version:1,rate:{...getModel(x.db,'nice').rate,input:'2'}}],scheduled:Date.now()+600000,reason:'later'};
   const preview=await a.ok('pricing/preview',pricePlan);
   await a.ok('pricing/submit',{...pricePlan,revision:preview.revision,confirmed:true});
+  x.db.set('statusPage',{enabled:true,version:5,notices:[],services:[]});
   const {dest,meta}=await snapshot(dir,join(root,'backups'));
   assert.equal(meta.pending,1);
   assert.equal(meta.requests,2);
@@ -76,6 +77,8 @@ test('online backup, verification, wrong-key refusal, restore to a new directory
     assert.equal(job.niceapi.restored,true);
     assert.equal(job.niceapi.remaining_file_available,false);
     assert.equal(restored.get('SELECT status FROM price_releases').status,'conflict');
+    assert.equal(restored.setting('statusPage').enabled,false);
+    assert.equal(x.db.setting('statusPage').enabled,true);
     assert.equal(x.db.get('SELECT status FROM price_releases').status,'scheduled');
     assert.equal(x.db.get('SELECT status FROM batches').status,'in_progress');
     assert.equal(restored.get('SELECT status FROM requests WHERE id=?',ticket.requestId).status,'review');
@@ -120,7 +123,7 @@ test('schema migration reconstructs historical balances in the installation cale
   const dir=temp(t);
   const db=new Store({dir});
   const data=db.db;
-  data.exec("DROP TRIGGER daily_insert; DROP TRIGGER daily_update; DROP TRIGGER request_identity; DROP TABLE usage_daily; ALTER TABLE requests DROP COLUMN accountDay; PRAGMA user_version=3;");
+  data.exec("DROP TRIGGER service_insert; DROP TRIGGER service_add; DROP TRIGGER service_revert; DROP TABLE service_daily; DROP TRIGGER daily_insert; DROP TRIGGER daily_update; DROP TRIGGER request_identity; DROP TABLE usage_daily; ALTER TABLE requests DROP COLUMN accountDay; PRAGMA user_version=3;");
   data.exec("INSERT INTO keys(id,name,project,hash,prefix,models,period,modelCaps,rpm,parallel,enabled,version,created) VALUES('k','key','default','test','test','[]','day','{}',1,1,1,1,0);"+
     "INSERT INTO models(name,kind,policy,attempts,maxOutput,lanes,enabled,version,created) VALUES('m','chat','weighted',1,10,'[]',0,1,0);"+
     "INSERT INTO prices(model,rate,at,actor,reason) VALUES('m','{}',0,'test','test');"+

@@ -22,6 +22,7 @@ import { metrics, inspect } from './operations.js';
 import { AlertCenter } from './alerts.js';
 import { PriceCalendar } from './pricing.js';
 import { destination } from './notify.js';
+import {isStatusPath,serveStatus} from './status.js';
 import { BatchQueue, batchRoute, isBatchPath } from './batches.js';
 import { permitted } from './teams.js';
 import { receipts } from './receipts.js';
@@ -164,6 +165,7 @@ async function serve(ctx,req,res) {
   if(ctx.calendar.next!=null&&ctx.calendar.next<=now()&&!ctx.calendar.failed)ctx.calendar.ensure();
   if(ctx.calendar.failed&&req.method==='POST'&&(/^(?:\/v1\/|\/v1beta\/|\/api\/v3\/)/.test(path)))throw new Fault(503,'price_calendar_failed','调价计划暂时不可用，请稍后重试');
   if (path==='/healthz') return sendJSON(res,200,{ok:ctx.db.get('SELECT 1 ok').ok===1});
+  if(isStatusPath(path))return serveStatus(ctx,req,res,path);
   if (path==='/metrics' && ctx.metricsToken && req.method==='GET') {
     check(same(req.headers.authorization,'Bearer '+ctx.metricsToken),'需要指标读取令牌','invalid_api_key',401);
     const content=metrics(ctx);

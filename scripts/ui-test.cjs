@@ -549,8 +549,61 @@ async function batches({page,ready,app,capture,provider}){
   assert.ok((await modal.locator('#batch-source').textContent()).includes('client.batches.create'));
   console.log('Batch upload, quote, SDK example, result download, history, file deletion and mobile flow OK');
 }
+async function statusPage({origin,page,ready,app,capture}){
+  const {act,field,modal,title,nav,submit}=controls(page);
+  await ready();await nav('health');
+  await act('status-console');await title('访客状态页');
+  await act('status-settings',modal);await title('状态页设置');
+  await field('title').fill('NiceAPI');
+  await modal.locator('[aria-label="nova-chat 的对外名称"]').fill('Nova Chat · 通用对话');
+  await submit();await title('核对访客页面');
+  assert.equal(await modal.locator('.svc-item').count(),3);
+  await act('status-back',modal);await title('状态页设置');
+  await submit();await title('核对访客页面');
+  await field('confirmed').check();
+  await submit();await title('访客状态页');
+  await act('status-new',modal);await title('发布服务动态');
+  await field('title').fill('服务维护演练');
+  await field('message').fill('首字响应时间暂时上升，备用线路已接手。');
+  await field('target').check();
+  await submit();await title('核对访客页面');
+  await modal.locator('.svc-flag').filter({hasText:'性能下降'}).waitFor();
+  await field('confirmed').check();
+  await submit();await title('访客状态页');
+  await act('status-entry',modal);await title('公告与进展');
+  await field('stage').selectOption('resolved');
+  await field('message').fill('已恢复，后续继续观察。');
+  await submit();await title('核对访客页面');
+  await field('confirmed').check();await submit();await title('访客状态页');
+  assert.equal(app.ctx.db.setting('statusPage').notices[0].stage,'resolved');
+  await page.goto(origin+'/status');
+  await page.getByText('Nova Chat · 通用对话',{exact:true}).first().waitFor();
+  const markers=page.locator('.svc-item').first().locator('[data-day]');
+  assert.equal(await markers.count(),30);
+  await capture('service-status',1440,1020);
+  await markers.nth(10).click();
+  const read=await markers.nth(10).getAttribute('data-day');
+  assert.equal(await page.locator('.svc-reading').filter({hasText:read}).count(),3);
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await markers.nth(11).getAttribute('aria-pressed'),'true');
+  await page.locator('.svc-post summary').first().click();
+  await page.getByText('首字响应时间暂时上升',{exact:false}).first().waitFor();
+  await page.emulateMedia({colorScheme:'dark'});
+  await capture('service-status-dark',1280,900);
+  await page.emulateMedia({colorScheme:'light'});
+  await capture('service-status-mobile',390,844);
+  const noJS=await page.context().browser().newContext({javaScriptEnabled:false});
+  try{
+    const client=await noJS.newPage();
+    const result=await client.goto(origin+'/status');
+    assert.equal(result.status(),200);
+    assert.equal(await client.locator('.svc-item').count(),3);
+    assert.ok(!(await client.locator('body').innerText()).includes('Aurora'));
+  }finally{await noJS.close();}
+  console.log('Visitor status, privacy preview, incident updates, keyboard history, dark, mobile and server-side rendering OK');
+}
 async function run() {
-  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}],[policies,{demo:true}],[media,{demo:true}],[accounts,{demo:true}],[alerts,{demo:true}],[pricing,{demo:true}],[batches,{demo:true}]]) {
+  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}],[policies,{demo:true}],[media,{demo:true}],[accounts,{demo:true}],[alerts,{demo:true}],[pricing,{demo:true}],[batches,{demo:true}],[statusPage,{demo:true}]]) {
     if(process.argv[2]&&process.argv[2]!==fn.name)continue;
     await browserTest(async c=>{
       try {await fn(c);}

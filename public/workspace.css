@@ -350,3 +350,10 @@ dialog.prices{width:min(1200px,calc(100% - 36px));max-height:94dvh}
   .batch-cost{grid-template-columns:repeat(2,minmax(0,1fr))}
   .batch-cost>div:last-child{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center}
 }
+dialog.status-dialog{width:min(990px,calc(100% - 22px))}
+.svc-service-list{display:grid;gap:8px;max-height:35dvh;overflow:auto;padding:5px}
+.svc-service-list>div{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:center;min-width:0}
+.svc-service-list>div .check-row{min-width:0;overflow-wrap:anywhere}
+.svc-service-list input:not([type=checkbox]){min-width:0;width:100%;padding:8px 10px;border-radius:8px}
+.svc-preview{background:var(--page);border:1px solid var(--line);border-radius:16px}
+@media(max-width:550px){.svc-service-list>div{grid-template-columns:minmax(0,1fr);gap:5px}.svc-service-list{max-height:42dvh}.status-dialog .form-body{padding-inline:9px}}

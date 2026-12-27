@@ -46,7 +46,7 @@ function auth() {
       <div class="form-error" role="alert" hidden></div><button class="btn primary large full" type="submit">${join?'创建账号并加入':setup?'完成设置':demo?'进入演示':'登录'} ${icon('forward',17)}</button>
       ${join?h`<a href="/">返回工作区</a>`:''}
     </form>
-    <p class="caption">${setup?'账单时区为 '+store.me.zone+'，首次设置后固定。':demo?'模拟环境仅限本机。':'需要访问权限，请联系工作区管理员。'}</p></div>
+    <p class="caption">${setup?'账单时区为 '+store.me.zone+'，首次设置后固定。':demo?'模拟环境仅限本机。':'需要访问权限，请联系工作区管理员。'}</p>${store.me.statusPage?h`<a href="/status">查看服务状态 ${icon('right',15)}</a>`:''}</div>
   </div></div>`);
 }
 function navList(p) {
@@ -92,6 +92,7 @@ function command() {
   if (canEdit()) items.unshift({title:'创建访问密钥',category:'快速操作',action:'new-key',ico:'key'});
   if (isAdmin()) items.push({title:'添加上游渠道',category:'快速操作',action:'new-channel',ico:'network'},{title:'创建模型',category:'快速操作',action:'new-model',ico:'stack'});
   if(isAdmin())items.push({title:'定价台 · 批量调价',category:'快速操作',action:'bulk-price',ico:'tag'},{title:'定价发布记录',category:'快速操作',action:'price-history',ico:'calendar'});
+  if(isAdmin())items.push({title:'访客状态页 · 服务公告',category:'快速操作',action:'status-console',ico:'layers'});
   for(const m of store.data.models) if(m.enabled) items.push({title:m.name,category:'试用模型',action:'play',value:m.name,ico:'play'});
   dialog('搜索操作',h`<div class="command-input">${searchBox('command','搜索页面、操作或模型')}</div><div class="command-list"></div>`);
   const field=$('[name=command]'),list=$('.command-list');
