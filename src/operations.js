@@ -1,3 +1,4 @@
+import {monitorIssues} from './check-plans.js';
 import { now, day, parse } from './lib.js';
 import { models, expandLanes, listChannels } from './catalog.js';
 import { projects, listKeys } from './access.js';
@@ -18,6 +19,12 @@ export function inspect(ctx,user) {
   const add=(level,code,title,hint,action,value='',subject=value)=>alerts.push({level,code,title,hint,action,value,subject});
   if (review.n) add('warn','review',review.n+' 笔用量待核对','上游没有给出可靠用量，或请求可能已被接受。请核对后释放或确认。','review-list');
   if(ctx.batches?.failed)add('bad','batch_worker','批处理遇到内部错误','查看审计日志中的中断记录，核对数据库空间与待核对请求。修复后重启服务。','review-list');
+  if(ctx.monitor?.failed)add('bad','monitor_stopped','主动实测已停止','请检查数据库状态和磁盘空间。重启后复核进行中计划，避免重复调用。','lane-monitor');
+  for(const p of monitorIssues(db)){
+    if(p.enabled)add('warn','monitor_failed',p.model+' · '+p.name+' 连续 '+p.failures+' 次实测失败','查看最近错误，核对上游能力、凭据、超时和额度。','lane-monitor',p.id);
+    else add(p.reason==='overrun'?'bad':'neutral','monitor_paused',p.model+' · '+p.name+' 实测已暂停',
+      p.reason==='overrun'?'记录的采购成本超出预估，请核实上游用量和采购价。':'请复核配置后再启用实测。','lane-monitor',p.id);
+  }
   for (const c of list) {
     if (!c.enabled) continue;
     const snapshot=inventory.get(c.id);
@@ -101,6 +108,10 @@ export function metrics(ctx) {
   out.push('# TYPE niceapi_batches_running gauge','niceapi_batches_running '+queue.n);
   out.push('# TYPE niceapi_batch_items_queued gauge','niceapi_batch_items_queued '+(queue.remaining-queue.active));
   out.push('# TYPE niceapi_batch_worker_ok gauge','niceapi_batch_worker_ok '+(ctx.batches?.failed?0:1));
+  const checks=db.get('SELECT count(*) active,coalesce(sum(failures>=2),0) failing FROM monitors WHERE enabled=1');
+  out.push('# TYPE niceapi_monitors_enabled gauge','niceapi_monitors_enabled '+checks.active);
+  out.push('# TYPE niceapi_monitors_failing gauge','niceapi_monitors_failing '+checks.failing);
+  out.push('# TYPE niceapi_monitor_worker_ok gauge','niceapi_monitor_worker_ok '+(ctx.monitor?.failed?0:1));
   out.push('# TYPE niceapi_resident_memory_bytes gauge','niceapi_resident_memory_bytes '+process.memoryUsage().rss);
   return out.join('\n')+'\n';
 }

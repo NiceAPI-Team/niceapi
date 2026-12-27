@@ -38,7 +38,10 @@ test('online backup, verification, wrong-key refusal, restore to a new directory
   const x=await lab(t,{app:{memory:false,dir,batchAuto:false}});
   t.after(()=>cleanup(root));
   const a=x.browser();await a.setup();
-  const c=x.channel();x.model([c]);
+  const c=x.channel();x.model([c],{lanes:[{channel:c,upstream:'up-0',cost:price}]});
+  const monitor={model:'nice',channel:c,minutes:5,dailyBudget:'0.25'};
+  const view=await a.ok('monitor/preview',monitor);
+  await a.ok('monitor/configure',{...monitor,confirmed:true,revision:view.revision});
   const r=await x.call();
   const req=x.read(r);
   const ticket=admit(x.db,{model:getModel(x.db,'nice'),key:authorise(x.db,x.k1.token),endpoint:'chat',input:100,output:100,stream:true});
@@ -78,6 +81,9 @@ test('online backup, verification, wrong-key refusal, restore to a new directory
     assert.equal(job.niceapi.remaining_file_available,false);
     assert.equal(restored.get('SELECT status FROM price_releases').status,'conflict');
     assert.equal(restored.setting('statusPage').enabled,false);
+    assert.equal(restored.get('SELECT reason FROM monitors').reason,'backup');
+    assert.equal(restored.get('SELECT due FROM monitors').due,null);
+    assert.equal(x.db.get('SELECT enabled FROM monitors').enabled,1);
     assert.equal(x.db.setting('statusPage').enabled,true);
     assert.equal(x.db.get('SELECT status FROM price_releases').status,'scheduled');
     assert.equal(x.db.get('SELECT status FROM batches').status,'in_progress');

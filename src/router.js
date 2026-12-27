@@ -60,7 +60,9 @@ export class Router {
       const {target,weight,channel,priority,upstream,cost}=lane;
       const cached=snapshot?.get(channel);
       const h=cached?.h??this.health(channel);
-      const obs=cached?.obs??this.observed.window(channel,upstream,tuning.window);
+      const obs=cached?.obs??this.observed.window(channel,upstream,tuning.window,{
+        model:model.name,modelVersion:model.version,channelVersion:target?.version,minimum:tuning.minSamples,stream
+      });
       if(!cached&&snapshot)snapshot.set(channel,{h,obs});
       const {flags,cold}=assess(obs,tuning,stream);
       const reason=!target?.enabled?'disabled':!weight?'zero_weight':!filter(target)?'protocol':

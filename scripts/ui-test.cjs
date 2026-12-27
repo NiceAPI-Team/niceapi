@@ -119,7 +119,7 @@ async function demo({page,ready,app,capture}) {
   await title('用量收据');await act('close',modal);
   await nav('projects');await act('new-project');await field('name').fill('Web QA');await field('budget').fill('50');
   await submit();await closed();await page.getByText('Web QA').first().waitFor();
-  await nav('health');await page.getByText('线路实测').waitFor();
+  await nav('health');await page.getByText('线路表现').waitFor();
   await nav('audit');await act('audit-detail');await modal.locator('pre').waitFor();await act('close',modal);
   await nav('settings');await act('snippet');await title('接入示例');
   await modal.locator('[data-value=python]').click();assert.match(await modal.locator('#snippet').innerText(),/os.environ/);
@@ -654,8 +654,45 @@ async function insights({page,ready,capture,app}){
   console.log('Insights, calendar, drill-down, errors, refund export, receipt and mobile flows OK');
 }
 
+async function monitor({page,ready,app,capture,provider}){
+  const {modal,act,field,title,submit,closed,nav}=controls(page);
+  await ready();await nav('channels');
+  await page.locator('main [data-action=go][data-value=monitor]').first().click();
+  await page.locator('main h1').getByText('主动实测').waitFor();
+  const before=provider.count,db=app.ctx.db;
+  const rows=db.get('SELECT count(*) n FROM requests').n;
+  await act('new-check');await title('新建实测计划');
+  await field('monitorModel').selectOption('nova-chat');
+  await field('minutes').fill('5');await field('when').selectOption('idle');
+  await field('participate').check();await submit();
+  await title('确认实测计划');
+  assert.equal(provider.count,before);
+  await capture('monitor-preview',1344,940,false);
+  await submit();await modal.locator('.form-error:visible').waitFor();
+  await act('check-back',modal);await title('新建实测计划');
+  assert.equal(await field('minutes').inputValue(),'5');
+  await submit();await title('确认实测计划');
+  await field('confirmMonitor').check();await submit();await closed();
+  await page.locator('.monitor-plan').waitFor();assert.equal(provider.count,before);
+  await act('send-check');await title('立即实测一次');await submit();
+  await title('实测记录');await modal.locator('.monitor-history .pill.good').waitFor();
+  assert.equal(provider.count,before+1);
+  assert.equal(db.get('SELECT count(*) n FROM requests').n,rows);
+  await act('close',modal);await closed();
+  await page.setViewportSize({width:390,height:844});
+  await capture('monitor-mobile',390,844,false);
+  await act('pause-check');await title('暂停主动实测');await submit();
+  await closed();await page.locator('.monitor-plan').getByText('已暂停').waitFor();
+  assert.equal(db.get('SELECT enabled FROM monitors').enabled,0);
+  await act('edit-check');await title('调整实测计划');await field('minutes').fill('0');await submit();
+  await title('确认实测计划');await field('confirmMonitor').check();await submit();await closed();
+  await page.locator('.monitor-plan').getByText('手动',{exact:true}).waitFor();
+  assert.equal(db.get('SELECT due FROM monitors').due,null);assert.equal(provider.count,before+1);
+  console.log('Opt-in lane measurement, preview, real HTTP fixture, bill isolation, pause and mobile resume OK');
+}
+
 async function run() {
-  for(const [fn,options] of [[insights,{demo:true}],[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}],[policies,{demo:true}],[media,{demo:true}],[accounts,{demo:true}],[alerts,{demo:true}],[pricing,{demo:true}],[batches,{demo:true}],[statusPage,{demo:true}]]) {
+  for(const [fn,options] of [[monitor,{demo:true}],[insights,{demo:true}],[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}],[policies,{demo:true}],[media,{demo:true}],[accounts,{demo:true}],[alerts,{demo:true}],[pricing,{demo:true}],[batches,{demo:true}],[statusPage,{demo:true}]]) {
     if(process.argv[2]&&process.argv[2]!==fn.name)continue;
     await browserTest(async c=>{
       try {await fn(c);}

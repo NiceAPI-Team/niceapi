@@ -14,8 +14,8 @@ const nav=[
   ]]
 ];
 const pages=()=>nav.flatMap(([group,items])=>items.map(([route,name,symbol,root])=>({route,name,symbol,root,group}))).filter(p=>!p.root||isAdmin());
-const secondary={insights:{name:'用量分析',parent:'home'},refunds:{name:'退款流水',parent:'logs'}};
-const page=route=>Object.hasOwn(secondary,route)?{route,group:'工作区',...secondary[route]}:pages().find(p=>p.route===route);
+const secondary={monitor:{name:'主动实测',parent:'health',group:'管理',root:true},insights:{name:'用量分析',parent:'home'},refunds:{name:'退款流水',parent:'logs'}};
+const page=route=>Object.hasOwn(secondary,route)&&(!secondary[route].root||isAdmin())?{route,group:'工作区',...secondary[route]}:pages().find(p=>p.route===route);
 const merge=name=>Object.assign({},...modules.map(m=>m[name]));
 const views={home,...merge('views')};
 let controller;
@@ -96,6 +96,7 @@ function command() {
   if (isAdmin()) items.push({title:'添加上游渠道',category:'快速操作',action:'new-channel',ico:'network'},{title:'创建模型',category:'快速操作',action:'new-model',ico:'stack'});
   if(isAdmin())items.push({title:'定价台 · 批量调价',category:'快速操作',action:'bulk-price',ico:'tag'},{title:'定价发布记录',category:'快速操作',action:'price-history',ico:'calendar'});
   if(isAdmin())items.push({title:'访客状态页 · 服务公告',category:'快速操作',action:'status-console',ico:'layers'});
+  if(isAdmin())items.push({title:'主动实测 · 低流量线路',category:'管理',action:'go',value:'monitor',ico:'pulse'});
   for(const m of store.data.models) if(m.enabled) items.push({title:m.name,category:'试用模型',action:'play',value:m.name,ico:'play'});
   dialog('搜索操作',h`<div class="command-input">${searchBox('command','搜索页面、操作或模型')}</div><div class="command-list"></div>`);
   const field=$('[name=command]'),list=$('.command-list');

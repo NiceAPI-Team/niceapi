@@ -51,7 +51,7 @@ function channels() {
     ${store.data.draftCount?note(h`有 ${store.data.draftCount} 个模型待核对。 ${button('draft-list','查看迁入草稿','stack','text')}`):''}
     <div class="toolbar">${searchBox('channel-search','搜索名称、地址或协议',store.query)}
     ${select('channel-group',{'':'全部渠道',pools:'账号组成员',watch:'定时检查中',changes:'目录变更或异常',paused:'暂停调度'},store.channelGroup||'')}
-    <div class="end">${button('batch-check','批量检查','pulse','small','',!store.data.channels.some(c=>!c.missing))}${button('go','运行健康','pulse','text','health')}</div></div>
+    <div class="end">${button('batch-check','批量查目录','pulse','small','',!store.data.channels.some(c=>!c.missing))}${button('go','主动实测','clock','small','monitor')}${button('go','运行健康','pulse','text','health')}</div></div>
     <div id="channel-list">${channelList()}</div>
     ${note('打开渠道右下角的更多操作，可以批量添加同一服务的账号，或定时检查模型目录。')}`;
 }

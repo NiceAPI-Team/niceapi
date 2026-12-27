@@ -79,6 +79,7 @@ export async function manage(ctx,req,res,url,data) {
     if (path==='plans') return plans(db);
     if (path==='imports') return drafts(db);
     if (path==='health') return health(ctx);
+    if (path==='monitor') return ctx.monitor.status(q.get('id'));
     if(path==='status-page')return statusSettings(db);
     if (path==='alerts') return ctx.alerts.history(q);
     if (group==='pricing'&&!action)return ctx.calendar.read(item,q);
@@ -143,6 +144,10 @@ export async function manage(ctx,req,res,url,data) {
     if(path==='pools/preview'||path==='pools/provision')return provision(ctx,user.name,data,item==='preview');
     if(path==='inventory/check')return ctx.checks.batch(user.name,data);
     if(path==='inventory/configure')return ctx.checks.configure(user.name,data);
+    if(path==='monitor/preview'||path==='monitor/configure')return ctx.monitor.configure(user.name,data,item==='preview');
+    if(path==='monitor/pause')return ctx.monitor.pause(user.name,data);
+    if(path==='monitor/ack')return ctx.monitor.keepPaused(user.name,data);
+    if(path==='monitor/run')return ctx.monitor.run(user.name,data);
     if (group==='channels') {
       if (!action) return saveChannel(ctx,user.name,data,item);
       if (item && action==='archive') { archiveChannel(db,user.name,item,data);return {ok:true}; }

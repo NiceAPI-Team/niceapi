@@ -61,6 +61,12 @@ New API 的[官方概览](https://docs.newapi.pro/en/docs/guide/feature-guide/us
 
 [多维筛选 #5432](https://github.com/QuantumNous/new-api/issues/5432)、[退款核对 #3286](https://github.com/QuantumNous/new-api/issues/3286)、[缓存读取 #4963](https://github.com/QuantumNous/new-api/issues/4963) 和[写入量 #5069](https://github.com/QuantumNous/new-api/issues/5069)提出了不同的分析需求。[请求计数讨论 #5253](https://github.com/QuantumNous/new-api/issues/5253)也提示了“执行成功”和“费用已结算”的区别。NiceAPI 分开记录这两种状态，比较费用时用实付，估计响应表现时只看成功样本，单列原请求退款和到账流水。[实现口径](insights.md)给出了跨日对账示例。
 
+## 主动实测与备用渠道
+
+New API 的[任务调度](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/controller/system_task_handlers.go#L50-L92)和[渠道选择](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/controller/channel-test.go#L1109-L1178)已支持自动检测的间隔、并发与不同执行模式。手动停用的渠道会被排除。早期问题单是需求背景，不能直接代表当前版本仍有同样的问题。
+
+[检查成本 #3454](https://github.com/QuantumNous/new-api/issues/3454)、[跳过自动测试 #5205](https://github.com/QuantumNous/new-api/issues/5205)、[并发控制 #5033](https://github.com/QuantumNous/new-api/issues/5033)及[流式渠道测试 #3298](https://github.com/QuantumNous/new-api/issues/3298)促使 NiceAPI 采用[逐模型逐渠道授权](operations.md#主动实测)。用户可以限制预算和次数，忙时让路，只在缺样本时补充选路数据，并能区分普通请求与实测的证据。
+
 ## 补充参照
 
 - [OpenRouter 路由文档](https://openrouter.ai/docs/guides/routing/provider-selection)和 [LiteLLM 策略](https://docs.litellm.ai/docs/router/learn/strategies)帮助区分成本、延迟与回退策略。NiceAPI 只在管理员显式关联的候选中选择。

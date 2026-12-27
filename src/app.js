@@ -24,6 +24,7 @@ import { PriceCalendar } from './pricing.js';
 import { destination } from './notify.js';
 import {isStatusPath,serveStatus} from './status.js';
 import { BatchQueue, batchRoute, isBatchPath } from './batches.js';
+import {LaneMonitor} from './live-checks.js';
 import { permitted } from './teams.js';
 import { receipts } from './receipts.js';
 import {ReportRunner} from './report-runner.js';
@@ -267,6 +268,7 @@ export function createApp(opts={}) {
   ctx.batches=new BatchQueue(ctx,opts);
   ctx.reports=new ReportRunner(db);
   ctx.router.observed.restore(db);
+  ctx.monitor=new LaneMonitor(ctx);
   const pending=new Set();
   const server = http.createServer({requestTimeout:60000,headersTimeout:15000,maxHeaderSize:16*1024},(req,res)=>{
     const work=serve(ctx,req,res).catch(error=>{
@@ -288,6 +290,7 @@ export function createApp(opts={}) {
           server.removeListener('error',reject);
           ctx.jobs.schedule();
           ctx.checks.schedule();
+          ctx.monitor.start();
           ctx.calendar.start();
           ctx.alerts.start();
           ctx.batches.start();
@@ -297,7 +300,7 @@ export function createApp(opts={}) {
     },
     async close() {
       ctx.calendar.close();
-      await Promise.all([ctx.batches.close(),ctx.jobs.close(),ctx.checks.close(),ctx.alerts.close()]);
+      await Promise.all([ctx.batches.close(),ctx.jobs.close(),ctx.checks.close(),ctx.monitor.close(),ctx.alerts.close()]);
       if (server.listening) await new Promise(resolve=>server.close(resolve));
       await Promise.allSettled(pending);
       await ctx.reports.close();

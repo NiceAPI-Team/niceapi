@@ -96,7 +96,7 @@ function planView(res) {
         <small>${p.upstream} · 优先级 ${p.priority} · 权重 ${p.weight} · 预计采购 ${usd(p.estimate,true)}</small>
         ${progress(p.share,1)}
         <div class="route-metrics">${[...details,['错误率',percent(m.errorRate)],['在途',p.inFlight],['样本',m.count]].map(([name,n])=>h`<span><small>${name}</small><b>${n}</b></span>`)}</div>
-        <div class="actions">${p.flags.map(x=>pill(reason[x],'warn'))}${p.cold?pill('样本不足'):''}</div>
+        <div class="actions">${m.synthetic?pill(m.synthetic+' 个主动实测样本','blue'):''}${p.flags.map(x=>pill(reason[x],'warn'))}${p.cold?pill('样本不足'):''}</div>
       </div>`;
     })}</div>
     ${res.network?note('该项目启用了来源限制，实际请求还需通过 IP 检查。'):''}

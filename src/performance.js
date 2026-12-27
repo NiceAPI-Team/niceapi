@@ -29,8 +29,28 @@ function percentile(sorted,p) {
 const numbers=a=>a.filter(Number.isFinite).sort((x,y)=>x-y);
 const capped=40;
 export class Observations {
-  constructor(clock=now) { this.clock=clock; this.byChannel=new Map(); }
-  clear(id) {this.byChannel.delete(id);}
+  constructor(clock=now) { this.clock=clock; this.byChannel=new Map();this.checks=new Map(); }
+  clear(id) {
+    this.byChannel.delete(id);
+    this.checks.delete(id);
+  }
+  forgetCheck(model,channel){this.checks.get(channel)?.delete(model);}
+  addCheck(plan,result){
+    if(!['failed','ok'].includes(result.status))return;
+    if(!this.checks.has(plan.channel))this.checks.set(plan.channel,new Map());
+    const checks=this.checks.get(plan.channel);
+    let lane=checks.get(plan.model);
+    if(!lane||lane.version!==plan.version){
+      lane={version:plan.version,channelVersion:plan.channelVersion,modelVersion:plan.modelVersion,rows:[]};
+      checks.set(plan.model,lane);
+    }
+    lane.rows.push({at:result.ended,stream:!!result.stream,ok:result.status==='ok',
+      latency:result.ttft,tps:result.tps,elapsed:result.elapsed});
+    if(lane.rows.length>capped)lane.rows.shift();
+  }
+  recent(id,upstream,since,stream){
+    return !!this.byChannel.get(id)?.get(upstream)?.some(x=>x.ok&&x.stream===stream&&x.at>=since);
+  }
   add(id,upstream,obs) {
     if (!['ok','failed'].includes(obs.kind) || !upstream) return;
     if (!this.byChannel.has(id)) this.byChannel.set(id,new Map());
@@ -44,19 +64,31 @@ export class Observations {
     samples.push({at:obs.at??this.clock(),ok:obs.kind==='ok',stream:!!obs.stream,latency:obs.latency,tps:obs.tps,elapsed:obs.elapsed});
     if (samples.length>capped) samples.shift();
   }
-  window(id,upstream,seconds=900) {
+  window(id,upstream,seconds=900,route){
     const samples=this.byChannel.get(id)?.get(upstream)||[];
-    const rows=samples.filter(x=>x.at>=this.clock()-seconds*1000);
+    const since=this.clock()-seconds*1000;
+    const rows=samples.filter(x=>x.at>=since);
+    let synthetic=0;
+    const lane=route&&this.checks.get(id)?.get(route.model);
+    if(lane&&lane.channelVersion===route.channelVersion&&lane.modelVersion===route.modelVersion){
+      // Fill only the missing sample slots of this output mode. Once the
+      // real sample minimum is met, synthetic observations have zero weight.
+      const needed=route.minimum-rows.filter(x=>x.stream===route.stream).length;
+      if(needed>0&&rows.length<capped){
+        const extra=lane.rows.filter(x=>x.at>=since&&x.stream===route.stream).slice(-Math.min(needed,capped-rows.length));
+        rows.push(...extra);synthetic=extra.length;
+      }
+    }
     const success=rows.filter(x=>x.ok);
     const latency=numbers(success.filter(x=>x.stream).map(x=>x.latency));
     const speed=numbers(success.filter(x=>x.stream).map(x=>x.tps));
     const response=numbers(success.filter(x=>!x.stream).map(x=>x.elapsed));
     return {
-      count:rows.length, errors:rows.length-success.length,
+      count:rows.length,...(synthetic?{synthetic}:{}), errors:rows.length-success.length,
       errorRate:rows.length ? Math.round((1-success.length/rows.length)*1000)/10 : null,
       streams:latency.length, speeds:speed.length, responses:response.length,
       ttft:percentile(latency,.5), p90:percentile(latency,.9), tps:percentile(speed,.5), p10:percentile(speed,.1),
-      response:percentile(response,.5), last:rows.at(-1)?.at ?? null
+      response:percentile(response,.5), last:rows.length?Math.max(...rows.map(x=>x.at)):null
     };
   }
   restore(db) {

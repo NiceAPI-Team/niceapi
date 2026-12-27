@@ -8,6 +8,7 @@ const activity={
   'batch.failed':'批次失败','batch.cancelled':'取消批次','batch.expired':'批次过期','batch.interrupted':'批次中断',
   'pricing.applied':'整批调价','pricing.scheduled':'计划调价','pricing.conflict':'调价冲突','pricing.cancel':'取消调价','pricing.ack':'知悉调价冲突',
   'alert.ack':'认领告警','alert.mute':'暂时静默','alert.resume':'重新提醒',
+  'monitor.configure':'启用主动实测','monitor.pause':'暂停主动实测','monitor.ack':'确认暂停实测','monitor.start':'发起实测','monitor.finish':'完成实测','monitor.interrupt':'实测中断',
   'pool.add':'扩充上游账号','channel.monitor':'更新目录检查','key.retire':'调整密钥过渡期',
   'wallet.credit':'发放余额','wallet.debit':'扣回余额','wallet.voucher':'兑换入账','voucher.issue':'生成兑换码','voucher.revoke':'撤销兑换码',
   'invite.create':'邀请加入','invite.accept':'接受邀请','invite.revoke':'撤销邀请','backup.restore':'恢复备份',
@@ -54,7 +55,7 @@ function performance(d) {
     return h`<tr><td><b>${r.model}</b><small class="sub">${r.name}</small></td>
       <td>${policy[r.policy]}<small class="sub">${r.upstream}</small>${r.example?h`<small class="sub">样例 ${r.example.spec} · ${r.example.quantity}${r.example.unit==='image'?' 张':' 秒'}</small>`:''}</td>
       <td>${ms(p.p90)}</td><td>${p.p10==null?'—':num(p.p10,1)+' t/s'}</td><td>${p.errorRate==null?'—':p.errorRate+'%'}</td>
-      <td>${p.count}<small class="sub">${r.window/60} 分钟内</small></td>
+      <td>${p.count}<small class="sub">${r.window/60} 分钟内${p.synthetic?' · 含 '+p.synthetic+' 笔主动实测':''}</small></td>
       <td>${r.reason?pill(reason[r.reason],'warn'):r.flags.length?r.flags.map(s=>pill(reason[s],'warn')):r.cold?pill('待观测'):pill('达标','good')}</td>
       <td>${square('simulate','network','模拟调度',r.model)}</td></tr>`;
   });
@@ -68,7 +69,8 @@ async function health(signal) {
     ${stat('用户取消',num(s.cancelled),'pause')}${stat('占用内存',num(r.memory/1048576,1)+' MiB','database')}</div>
     <div class="flow">
       ${findings(d)}
-      ${section('线路实测',performance(d),button('simulate','路由模拟','network','text','',!store.data.models.length))}
+      ${section('线路表现',performance(d),h`<div class="actions">${button('go','主动实测','pulse','small','monitor')}
+        ${button('simulate','路由模拟','network','text','',!store.data.models.length)}</div>`)}
       <p class="caption">每条线路最多取窗口内最近 40 次。P90 首字延迟越低越好，P10 持续速度越高越好。速度估算依赖上游最终 Token 数和有效片段间隔。没有样本时留空。</p>
       <div class="cols">
         ${section('常见失败',d.errors.length?table(['错误码','模型','次数',''],d.errors.map(e=>h`<tr><td>${e.error}</td><td>${e.model}</td><td>${e.n}</td>

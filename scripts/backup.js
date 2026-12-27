@@ -7,6 +7,7 @@ import {check,rand,secretKey,vault,parse} from '../src/lib.js';
 import {Store} from '../src/store.js';
 import {recoverBatches} from '../src/batch-store.js';
 import {verifyServiceDaily} from '../src/service-health.js';
+import {pauseMonitors} from '../src/check-plans.js';
 import {verifyRefunds} from '../src/refunds.js';
 
 async function digest(path) {
@@ -112,7 +113,8 @@ export async function restore(dir,out,keyFile,master=process.env.NICEAPI_MASTER_
       const releases=db.run("UPDATE price_releases SET status='conflict',finished=?,issue=? WHERE status='scheduled'",t,'从备份恢复，原调价计划已停止，请核对后重新排期').changes;
       const site=db.setting('statusPage');
       if(site?.enabled)db.set('statusPage',{...site,enabled:false,updated:t,version:site.version+1});
-      db.log('system','backup.restore','database',{version:info.version,records:info.requests,batches,releases,unpublished:!!site?.enabled});
+      const monitors=pauseMonitors(db,'backup');
+      db.log('system','backup.restore','database',{monitors,version:info.version,records:info.requests,batches,releases,unpublished:!!site?.enabled});
     });
     return verify(db.db);
   } finally {db.close();}
