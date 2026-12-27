@@ -279,9 +279,14 @@ export function createApp(opts={}) {
     listen(port=0,host='127.0.0.1') {
       check(!opts.demo || host==='127.0.0.1','演示仅允许绑定本机');
       return new Promise((resolve,reject)=>{
-        server.once('error',reject);
-        server.listen(port,host,()=>{
-          server.removeListener('error',reject);
+        // A second listen after EADDRINUSE must not run the previous
+        // ready callback and accidentally start background work twice.
+        const failed=error=>{
+          server.off('listening',ready);
+          reject(error);
+        };
+        const ready=()=>{
+          server.off('error',failed);
           ctx.jobs.schedule();
           ctx.checks.schedule();
           ctx.monitor.start();
@@ -289,7 +294,11 @@ export function createApp(opts={}) {
           ctx.alerts.start();
           ctx.batches.start();
           resolve(origin||'http://'+(host.includes(':')?'['+host+']':host)+':'+server.address().port);
-        });
+        };
+        server.once('error',failed);
+        server.once('listening',ready);
+        try {server.listen(port,host);}
+        catch(error){server.off('error',failed);failed(error);}
       });
     },
     async close() {
