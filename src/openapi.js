@@ -2,6 +2,7 @@ import {endpoints} from './protocol.js';
 import {videoPaths} from './video.js';
 import {adaptivePolicies} from './preferences.js';
 import {batchEndpoints} from './batch-input.js';
+import {vectorRoutes} from './vectors.js';
 
 // This document is shared with the settings page. Only static metadata goes
 // here. It must never reflect private model names, prices, origins or keys.
@@ -87,7 +88,9 @@ const schemas={
   Responses:typedModel({input:oneOf(string,array(object())),prompt:object(),previous_response_id:string,store:flag,stream:flag,tools:array(object()),max_output_tokens:positive}),
   Completion:typedModel({...generation,prompt:input},['prompt']),
   Gemini:object({contents:list(object()),systemInstruction:object(),tools:array(object()),generationConfig:object({maxOutputTokens:positive})},['contents']),
-  Embedding:typedModel({input,dimensions:positive},['input']),
+  Embedding:typedModel({input,dimensions:positive,encoding_format:options('float','base64')},['input']),
+  GeminiEmbedding:object({model,content:object({parts:list(object())},['parts']),taskType:string,title:string,outputDimensionality:positive},['content']),
+  GeminiVector:object({values:list(number)},['values']),
   Moderation:typedModel({input},['input']),
   Speech:typedModel({input:string,voice:oneOf(string,object()),response_format:string,speed:number},['input']),
   Transcription:typedModel({file:attachment,language:string,prompt:string,response_format:string},['file']),
@@ -171,6 +174,14 @@ export function openapi(){
     const params=streaming?[alias,query('alt',options('sse'),'流式事件')]:[alias];
     post('/v1beta/models/{alias}:'+action,action,count?'计数':'对话',count?'计算 Gemini 输入 Token':streaming?'Gemini 流式生成':'Gemini 原生生成',
       {body,relay:true,format:streaming?'stream':undefined,params});
+  }
+  for(const [i,base] of vectorRoutes.entries()){
+    const prefix=['','v1_','express_','expressBeta_'][i];
+    post(base+'{alias}:embedContent',prefix+'embedContent','数据','Gemini 单条向量',
+      {body:ref('GeminiEmbedding'),params:[alias],relay:true,result:object({embedding:ref('GeminiVector')},['embedding'])});
+    post(base+'{alias}:batchEmbedContents',prefix+'batchEmbedContents','数据','Gemini 批量向量',
+      {body:object({requests:{...list(ref('GeminiEmbedding')),maxItems:100}},['requests']),
+        params:[alias],relay:true,result:object({embeddings:list(ref('GeminiVector'))},['embeddings'])});
   }
   post('/v1/responses/forget','forgetResponse','对话','清除本地会话续接映射',{body:object({id:string},['id']),result:object({forgotten:flag,deleted_upstream:flag})});
   const page=[query('after',string,'前一页的 last_id'),query('order',options('asc','desc'),'按创建时间排序'),query('limit',{...positive,maximum:100},'每页条数')];

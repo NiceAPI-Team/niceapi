@@ -1,5 +1,8 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-node scripts/demo.js
+setlocal
+set "NICE_NODE=node"
+if exist "%~dp0runtime\node.exe" set "NICE_NODE=%~dp0runtime\node.exe"
+"%NICE_NODE%" scripts/demo.js
 if errorlevel 1 pause

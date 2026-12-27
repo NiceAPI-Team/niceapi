@@ -25,11 +25,13 @@ export function requirements(req) {
     body.generationConfig?.responseMimeType==='application/json' || body.output_config?.format) set.add('structured');
   const part=p=>{
     if (!p || typeof p!=='object') return;
-    const mime=String(p.inlineData?.mimeType || p.fileData?.mimeType || '');
+    const mime=String(p.inlineData?.mimeType || p.fileData?.mimeType || p.inline_data?.mime_type || p.file_data?.mime_type || '');
     if (p.image_url || ['image','input_image'].includes(p.type) || mime.startsWith('image/')) set.add('vision');
     if (p.input_audio || p.type==='input_audio' || mime.startsWith('audio/')) set.add('audio');
     if (['function_call','function_call_output','tool_use','tool_result'].includes(p.type) || p.functionCall || p.functionResponse) set.add('tools');
   };
+  if(req.endpoint==='embedContent')body.content.parts.forEach(part);
+  if(req.endpoint==='batchEmbedContents')for(const row of body.requests)row.content.parts.forEach(part);
   const messages=body.messages??body.contents??body.input;
   if (Array.isArray(messages)) for(const message of messages) {
     part(message);
@@ -57,7 +59,7 @@ export function requestPlan(router,model,lanes,req,{seed='',preview=false}={}) {
   let failure;
   const filter=ch=>{
     if (!supported(req.endpoint,ch.provider)) return false;
-    if (req.endpoint!=='chat' || ch.provider==='openai') return true;
+    if (!['chat','embedding'].includes(req.endpoint) || ch.provider==='openai') return true;
     if (!checked.has(ch.provider)) {
       try {
         outgoing(req,{target:ch,upstream:'compatibility-check'});

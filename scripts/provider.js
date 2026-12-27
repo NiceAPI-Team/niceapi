@@ -69,7 +69,18 @@ export async function fixture({delay=0,capture=false,override}={}) {
       return data({object:'list',data:list.map(id=>({id,object:'model'}))});
     }
     if (delay) await wait(delay*3);
-    if (path.endsWith('/embeddings')) return data({object:'list',model,data:[{object:'embedding',index:0,embedding:[0.01,0.99]}],usage:{prompt_tokens:16,total_tokens:16}});
+    const vect=(i,n=2)=>Array.from({length:Math.min(n,4096)},(_,j)=>(i+1)/(j+2));
+    if(path.endsWith(':embedContent')||path.endsWith(':batchEmbedContents')){
+      const batch=path.endsWith(':batchEmbedContents');
+      const rows=batch?body.requests:[body];
+      const items=rows.map((row,i)=>({values:vect(i,row.outputDimensionality??row.output_dimensionality)}));
+      return data({...(batch?{embeddings:items}:{embedding:items[0]}),...(missing?{}:{usageMetadata:{promptTokenCount:16*rows.length}})});
+    }
+    if(path.endsWith('/embeddings')){
+      const rows=Array.isArray(body.input)&&!body.input.every(Number.isInteger)?body.input:[body.input];
+      return data({object:'list',model,data:rows.map((_,index)=>({object:'embedding',index,embedding:vect(index,body.dimensions)})),
+        usage:{prompt_tokens:16*rows.length,total_tokens:16*rows.length}});
+    }
     if (path.endsWith('/images/generations')||path.endsWith('/images/edits')) return data({data:[{url:'https://example.invalid/demo-image'}]});
     if(path.endsWith('/audio/transcriptions')||path.endsWith('/audio/translations')){
       const text='这是一段演示转写。';

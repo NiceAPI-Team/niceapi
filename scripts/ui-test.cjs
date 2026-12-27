@@ -358,6 +358,9 @@ async function studio({page,ready,capture,provider}){
   await page.locator('#lab-output').getByText(/input_tokens/).waitFor();
   await field('model',g).selectOption('sample/moderation');await submit(g);
   await page.locator('#lab-output').getByText(/flagged/).waitFor();
+  await field('model',g).selectOption('vector-3');await field('endpoint',g).selectOption('batchEmbedContents');
+  await act('lab-quote',g);await page.getByText('预检结果').waitFor();
+  await submit(g);await page.locator('#lab-output').getByText(/embeddings/).waitFor();
   await nav('home');await nav('play');
   assert.equal(await field('token',f).inputValue(),'');
   console.log('Local context, multipart preflight and send, mobile, SDKs and native counters OK');

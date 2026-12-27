@@ -24,7 +24,7 @@ function scope(db,data,name,ts) {
 function trial(model,data){
   const draft=record(data.tuning??{});
   const tuning=thresholds({...model.tuning,...draft,allowCount:model.tuning.allowCount,allowPreference:model.tuning.allowPreference,
-    continuationHours:model.tuning.continuationHours});
+    vectorSize:model.tuning.vectorSize,continuationHours:model.tuning.continuationHours});
   const policy=choice(data.policy??model.policy,policies,'策略');
   check(!priced(policy)||hasCost(model),'此策略要求所有非零权重线路已配置采购成本');
   return {...model,policy,tuning};
@@ -39,7 +39,7 @@ export function simulate(ctx,data) {
   const sample=counts(data.sample??{input:1000,output:Math.min(300,model.maxOutput)});
   const ts=now(),access=scope(db,data,model.name,ts);
   const exclude=new Set(list(data.exclude??[],32,'模拟停用'));
-  const endpoint=choice(data.endpoint||model.kind,model.kind==='chat'?['chat','messages','generate','responses']:[model.kind],'请求类型');
+  const endpoint=choice(data.endpoint||model.kind,model.kind==='chat'?['chat','messages','generate','responses']:model.kind==='embedding'?['embedding','embedContent','batchEmbedContents']:[model.kind],'请求类型');
   const session=data.session?str(data.session,'会话',160):'';
   const text=['chat','responses','completion'].includes(model.kind);
   const stream=text && data.stream!==false;

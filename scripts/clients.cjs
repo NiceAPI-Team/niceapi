@@ -71,7 +71,12 @@ async function verify(){
     for await(const chunk of await google.models.generateContentStream(gem))complete+=chunk.text||'';
     assert.equal(complete,result.text);
     assert.equal((await google.models.get({model:gem.model})).name,'models/'+gem.model);
-    console.log('Google: model detail, generateContent, countTokens and stream OK');
+    const nativeEmb=await google.models.embedContent({model:'vector-3',contents:['a','b'],config:{outputDimensionality:8}});
+    assert.deepEqual(nativeEmb.embeddings.map(x=>x.values.length),[8,8]);
+    assert.equal(nativeEmb.usageMetadata.promptTokenCount,32);
+    const openEmb=await client.embeddings.create({model:'vector-3',input:['a','b'],dimensions:8});
+    assert.deepEqual(openEmb.data.map(x=>x.embedding.length),[8,8]);
+    console.log('Google: model detail, generateContent, countTokens, stream and vectors OK');
     assert.equal(upstream.count,paths.length-3);
     const before=upstream.count;
     const endpoint='/v1/chat/completions';

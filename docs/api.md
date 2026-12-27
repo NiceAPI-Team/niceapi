@@ -53,7 +53,9 @@ if (preview.route_available && preview.budget_ok) {
 | `POST /v1/messages` | Anthropic | 原生消息和 SSE，接受 `x-api-key` |
 | `POST /v1beta/models/{alias}:generateContent` | Gemini | 接受 `x-goog-api-key`，流式使用 `:streamGenerateContent?alt=sse` |
 | `POST /v1/responses` | OpenAI 兼容 | 原生 Responses 和 SSE，要求对应渠道也提供此接口 |
-| `POST /v1/embeddings` | OpenAI 兼容 | 文本向量，按输入用量、按次或免费 |
+| `POST /v1/embeddings` | OpenAI 兼容、Gemini | 文本向量，按输入用量、按次或免费，支持指定维度、float 和 base64 |
+| `POST /v1beta/models/{alias}:embedContent` | Gemini | 单条向量，可带文本或上游支持的媒体片段 |
+| `POST /v1beta/models/{alias}:batchEmbedContents` | Gemini | 同步批量向量，一批 1 至 100 条 |
 | `POST /v1/rerank` | OpenAI 兼容路径 | `query` 与 `documents`，要求上游返回 `results` |
 | `POST /v1/images/generations` | OpenAI 兼容 | 单张生成，可按次、规格或免费 |
 | `POST /v1/video/tasks` | 火山方舟 | [视频任务与规格计费](tasks.md)，GET 读取列表，GET 追加任务编号获取状态和结果 |
@@ -83,7 +85,7 @@ curl http://127.0.0.1:4198/v1/audio/transcriptions \
   -F 'file=@voice.wav'
 ```
 
-`/v1/estimate` 不连接上游。`endpoint` 可填 `chat`、`responses`、`messages`、`generate`、`completion`、`embedding`、`rerank`、`moderation`、`speech`、`image`、`imageEdit`、`transcription`、`translation`、`countMessages`、`countResponses` 或 `countGenerate`。上传类预检仅需 JSON 表单参数，不检查文件和上游实际解码。Gemini 可用顶层 `model` 指定别名。
+`/v1/estimate` 不连接上游。`endpoint` 可填 `chat`、`responses`、`messages`、`generate`、`completion`、`embedding`、`embedContent`、`batchEmbedContents`、`rerank`、`moderation`、`speech`、`image`、`imageEdit`、`transcription`、`translation`、`countMessages`、`countResponses` 或 `countGenerate`。上传类预检仅需 JSON 表单参数，不检查文件和上游实际解码。Gemini 可用顶层 `model` 指定别名。
 
 三种厂商计数会把请求实际发往上游，需管理员为对话或 Responses 模型勾选「开放厂商 Token 计数」。该选项默认关闭。计数仍校验授权、限流和并发，按单独的免费记录记账，计数结果不会重复累加到推理用量中。请先确认上游价格和支持情况。独立计数时的采购成本记为未知。体验台多轮对话只在当前表单内暂存，每个模型最近 6 轮，最多 12 个模型。切换密钥、清空、刷新、切换体验模式或离开页面会清空上下文。重新发送的上下文会计入下一次费用。
 
@@ -186,6 +188,20 @@ curl -sS "$NICEAPI_ORIGIN/v1/refunds?limit=25&from_ms=1704067200000&to_ms=173568
 | 409 | 同一幂等标识已经使用或价表改变 | 用原编号核对状态，或重新预检价格 |
 | 429 | 当前密钥或项目过载 | 减少并发并退避，检查 RPM |
 | 502 / 503 / 504 | 上游失败、没有合适线路或超时 | 用请求编号查询路径及核对状态，避免无条件重发 |
+
+## 向量接口
+
+配置「向量」模型时，可把同一模型的多个部署放在一起，支持 OpenAI 兼容和 Gemini 渠道。向量库依赖相同的模型版本和向量空间，维数相同无法保证语义一致。可选固定维数，客户端遗漏时网关自动补充，输入与要求不符时在调用上游前拒绝。返回的数量、索引和维度也会核对。若供应商没有明确的索引，按其返回顺序关联输入。
+
+```sh
+curl http://127.0.0.1:4198/v1beta/models/my-vector:batchEmbedContents \
+  -H "x-goog-api-key: $NICEAPI_KEY" -H 'Content-Type: application/json' \
+  -d '{"requests":[{"content":{"parts":[{"text":"价格"}]}},{"content":{"parts":[{"text":"用量"}]}}]}'
+```
+
+同样提供 `/v1/models/`、`/v1/publishers/google/models/`、`/v1beta1/publishers/google/models/` 三种前缀下的两个向量方法。客户端使用网关密钥和别名，目标由渠道固定。Gemini Developer API 渠道地址通常到 `/v1beta`，使用 API Key 的 Google Cloud Express 渠道到 `/v1/publishers/google`。标准云项目 IAM、带项目和地区的路径、`:predict` 与异步批量接口不在此转换范围内。输入字段需适配实际模型。原生媒体还要满足请求大小和项目保护规则。
+
+OpenAI 文本输入可转换为 Gemini 的单条或批量请求。Token ID、用户字段或其他无法无损转换的选项会跳过 Gemini 路线。按次价格对一次 HTTP 请求只收一次，包括批量输入。按量优先取整批 `usageMetadata.promptTokenCount`，缺失时要求每一项均有有效统计，否则保留预留、列入核对，不从文本字节数推定实际消费。
 
 ## 账单口径
 

@@ -2,13 +2,14 @@ import { check, choice, integer, list, record, str, Fault, id } from './lib.js';
 import { readUsage, totalIn,selectModel } from './money.js';
 import { buildUpload, uploads } from './uploads.js';
 import {arkPath,videoInput} from './video.js';
+import {geminiVector,validateVectors,vectorTarget,vectorReply} from './vectors.js';
 
 const paths = { chat: '/chat/completions', messages: '/messages', responses: '/responses', embedding: '/embeddings',
   rerank: '/rerank', image: '/images/generations', speech: '/audio/speech',video:arkPath,
   transcription:'/audio/transcriptions', translation:'/audio/translations', imageEdit:'/images/edits',
   moderation:'/moderations', completion:'/completions', countMessages:'/messages/count_tokens', countResponses:'/responses/input_tokens' };
 export const endpoints = new Map(Object.entries(paths).map(([k,v]) => ['/v1' + v, k]));
-const aliasKind = { messages:'chat', generate:'chat', countMessages:'chat', countGenerate:'chat', countResponses:'responses' };
+const aliasKind = { embedContent:'embedding',batchEmbedContents:'embedding',messages:'chat', generate:'chat', countMessages:'chat', countGenerate:'chat', countResponses:'responses' };
 const counters=new Set(['countMessages','countGenerate','countResponses']);
 export const modelKinds=['chat','embedding','image','rerank','speech','responses','completion','moderation','video',...uploads];
 export const flatKinds=new Set(['image','speech','rerank','moderation','video',...uploads]);
@@ -17,7 +18,8 @@ const unsupported = message => { throw new Fault(400, 'unsupported_conversion', 
 export function supported(endpoint, provider) {
   if (endpoint === 'chat') return true;
   if (endpoint === 'messages' || endpoint==='countMessages') return provider === 'anthropic';
-  if (endpoint === 'generate' || endpoint==='countGenerate') return provider === 'gemini';
+  if (geminiVector.has(endpoint) || endpoint === 'generate' || endpoint==='countGenerate') return provider === 'gemini';
+  if(endpoint==='embedding')return provider==='openai'||provider==='gemini';
   return provider === 'openai';
 }
 export function prepare(model, endpoint, body, forcedStream) {
@@ -62,11 +64,12 @@ export function prepare(model, endpoint, body, forcedStream) {
   } else if (['embedding','speech','moderation'].includes(endpoint)) check(body.input != null, '需要 input');
   else if (endpoint === 'image') str(body.prompt?.replace?.(/[\r\n\t]/g, ' '), 'prompt', 50000);
   else if (endpoint === 'rerank') check(typeof body.query === 'string' && Array.isArray(body.documents), '需要 query 和 documents');
+  if(kind==='embedding')validateVectors(model,endpoint,body);
   if (body.tools != null) list(body.tools, 256, 'tools');
   // Reserve against bytes, not an under-specified tokenizer. Remote media and
   // stateful handles can exceed it, so the final debit is bounded separately.
   const input = Buffer.byteLength(JSON.stringify(body)) + 128 + (body.messages?.length ?? 0) * 12;
-  return { stream, output:counting?0:output, input, endpoint, body, alias: model.name, counting };
+  return { stream, output:counting?0:output, input, endpoint, body, vectorSize:kind==='embedding'?model.tuning?.vectorSize||0:0, alias: model.name, counting };
 }
 
 // A count is still an authenticated upstream request. Record it separately so
@@ -177,6 +180,7 @@ export function outgoing(req, lane) {
   const upstream = lane.upstream;
   const { endpoint, stream, output } = req;
   if (uploads.has(endpoint)) return {path:paths[endpoint],body:buildUpload(req.entries,upstream),converted:false};
+  if(provider==='gemini'&&(endpoint==='embedding'||geminiVector.has(endpoint)))return vectorTarget(req,lane);
   const converted = endpoint === 'chat' && provider !== 'openai';
   const body = converted ? fromChat(req, provider) : { ...req.body };
   if(req.chain?.remote)body.previous_response_id=req.chain.remote;
@@ -192,6 +196,7 @@ export function outgoing(req, lane) {
     path = '/models/' + encodeURIComponent(upstream) + (stream ? ':streamGenerateContent?alt=sse' : ':generateContent');
   } else {
     body.model = upstream;
+    if(endpoint==='embedding'&&req.vectorSize)body.dimensions=req.vectorSize;
     if (req.counting) return {path,body,converted};
     if (provider === 'anthropic') {
       path = '/messages';
@@ -251,7 +256,8 @@ export function incoming(req, channel, data, requestId) {
   const provider = channel.provider;
   const declared = data.model ?? data.modelVersion;
   const returned = typeof declared === 'string' ? declared.slice(0,150) : null;
-  const usage = readUsage(req.endpoint === 'embedding' ? 'embedding' : provider, data.usage ?? data.usageMetadata);
+  if(req.endpoint==='embedding'||geminiVector.has(req.endpoint))return {...vectorReply(req,provider,data),returned};
+  const usage = readUsage(provider,data.usage??data.usageMetadata);
   let payload;
   if (req.endpoint === 'chat' && provider !== 'openai') {
     const choice = convertAnswer(provider, data);
@@ -260,7 +266,6 @@ export function incoming(req, channel, data, requestId) {
   } else {
     if (req.endpoint === 'chat') check(data.choices?.[0]?.message, '上游未返回聊天消息', 'bad_response', 502);
     if (req.endpoint === 'responses') check(data.object === 'response' || Array.isArray(data.output), '上游未返回 Responses 对象', 'bad_response', 502);
-    if (req.endpoint === 'embedding') check(Array.isArray(data.data), '上游未返回向量列表', 'bad_response', 502);
     if (['image','imageEdit'].includes(req.endpoint)) check(Array.isArray(data.data)&&data.data.some(p=>p?.url||p?.b64_json),'上游没有返回图片','bad_response',502);
     if (['transcription','translation'].includes(req.endpoint)) check(typeof data.text==='string','上游没有返回转写文本','bad_response',502);
     if (req.endpoint==='moderation') check(Array.isArray(data.results)&&data.results.length>0&&data.results.every(r=>typeof r?.flagged==='boolean'),'上游没有返回审核结果','bad_response',502);

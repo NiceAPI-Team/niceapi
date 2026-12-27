@@ -20,6 +20,7 @@ export function thresholds(raw={}) {
     allowCount:flag(v.allowCount,false),
     allowPreference:flag(v.allowPreference,false),
     continuationHours:integer(v.continuationHours??0,'会话续接时长',0,720),
+    vectorSize:integer(v.vectorSize??0,'固定向量维度',0,65536),
     fallback:choice(v.fallback??'best',['best','strict'],'无达标线路时')
   };
 }

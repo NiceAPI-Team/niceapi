@@ -85,7 +85,7 @@ function request(f,d,preview) {
   try {data=JSON.parse(d.payload);} catch {throw new Error('参数不是有效的 JSON，请检查引号与逗号。');}
   if(!data||typeof data!=='object'||Array.isArray(data))throw new Error('参数应为 JSON 对象。');
   if(data.stream)throw new Error('当前调试视图仅支持非流式调用，请关闭 stream。');
-  if(['generate','countGenerate'].includes(kind))delete data.model;
+  if(['generate','countGenerate','embedContent','batchEmbedContents'].includes(kind))delete data.model;
   else data.model=d.model;
   if(preview)return JSON.stringify({request:data,model:d.model,endpoint:kind});
   if(!multipart.has(kind))return JSON.stringify(data);

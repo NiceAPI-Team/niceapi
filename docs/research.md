@@ -73,6 +73,10 @@ New API 的[任务调度](https://github.com/QuantumNous/new-api/blob/47c2452666
 
 NiceAPI 将周期发放额度、消费上限、补差授权分开。管理员能对所有密钥统一设限，成员可以进一步收紧。发放订单时冻结规则。逐笔受理只需一次事务，预检和实际受理共用预算计算。回归测试覆盖夏令时、按旧日历退回、并发竞争、余额补差、模板更新和备份汇总损坏。
 
+## 向量请求兼容
+
+[原生向量请求 #8681](https://github.com/QuantumNous/new-api/issues/8681) 涉及多模态、批量和用量差异。对照 [Google 向量 API](https://ai.google.dev/api/embeddings) 与 [Express 模式地址](https://docs.cloud.google.com/gemini/platform/models/start/express-mode)，使用官方 JavaScript 客户端对接本机模拟服务。实现两种同步原生方法与 OpenAI 文本到 Gemini 的转换，增加索引、维度和用量完整性检查。具体范围见[向量接口](api.md#向量接口)，标准云项目 IAM 还需独立适配。
+
 ## 补充参照
 
 - [OpenRouter 路由文档](https://openrouter.ai/docs/guides/routing/provider-selection)和 [LiteLLM 策略](https://docs.litellm.ai/docs/router/learn/strategies)帮助区分成本、延迟与回退策略。NiceAPI 只在管理员显式关联的候选中选择。

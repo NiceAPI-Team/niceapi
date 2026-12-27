@@ -9,6 +9,7 @@ import { authorise, spent, budgetForecast } from './ledger.js';
 import {keyWindows,externalWindow} from './windows.js';
 import { visibleModels, expandLanes, getModel } from './catalog.js';
 import { endpoints, prepare, rated } from './protocol.js';
+import {geminiVector,vectorRoutes} from './vectors.js';
 import { uploads, upload } from './uploads.js';
 import { bindContext,forget } from './continuity.js';
 import { videoPaths } from './video.js';
@@ -60,7 +61,7 @@ function getUsage(db,key) {
 }
 function estimate(ctx,key,data,headers) {
   const body=record(data.request);
-  const endpoint=choice(data.endpoint||'chat',[...endpoints.values(),'generate','countGenerate'],'接口');
+  const endpoint=choice(data.endpoint||'chat',[...endpoints.values(),'generate','countGenerate',...geminiVector],'接口');
   const name=modelName(data.model||body.model);
   const config=getModel(ctx.db,name);
   check(config?.enabled && permitted(key,name),'该模型不可用或未授权','model_not_found',404);
@@ -122,7 +123,7 @@ function errorResponse(res,e,path) {
   if (e.required!=null) Object.assign(error,{currency:'USD',limit:usd(e.limit),available:usd(e.available),required:usd(e.required)});
   if(e.constraint)error.constraint=e.constraint;
   if (path?.startsWith('/v1/messages')) return sendJSON(res,e.status,{type:'error',error,request_id:rid});
-  if (path?.startsWith('/v1beta/')) return sendJSON(res,e.status,{error:{...error,reason:e.code,code:e.status,status:e.status===401?'UNAUTHENTICATED':e.status===429?'RESOURCE_EXHAUSTED':e.status>=500?'UNAVAILABLE':'INVALID_ARGUMENT'}});
+  if (path?.startsWith('/v1beta/')||path?.startsWith('/v1beta1/')||path?.startsWith('/v1/publishers/google/')||path?.match(/:(?:batchEmbedContents|embedContent)$/)) return sendJSON(res,e.status,{error:{...error,reason:e.code,code:e.status,status:e.status===401?'UNAUTHENTICATED':e.status===429?'RESOURCE_EXHAUSTED':e.status>=500?'UNAVAILABLE':'INVALID_ARGUMENT'}});
   return sendJSON(res,e.status,{error});
 }
 function originSetting(origin) {
@@ -156,7 +157,7 @@ async function serve(ctx,req,res) {
   const path = url.pathname;
   if(req.method==='DELETE')check(/^\/v1\/files\/[^/]+$/.test(path),'请求方法不支持','method_not_allowed',405);
   if(ctx.calendar.next!=null&&ctx.calendar.next<=now()&&!ctx.calendar.failed)ctx.calendar.ensure();
-  if(ctx.calendar.failed&&req.method==='POST'&&(/^(?:\/v1\/|\/v1beta\/|\/api\/v3\/)/.test(path)))throw new Fault(503,'price_calendar_failed','调价计划暂时不可用，请稍后重试');
+  if(ctx.calendar.failed&&req.method==='POST'&&(/^(?:\/v1\/|\/v1beta1?\/|\/api\/v3\/)/.test(path)))throw new Fault(503,'price_calendar_failed','调价计划暂时不可用，请稍后重试');
   if (path==='/healthz') return sendJSON(res,200,{ok:ctx.db.get('SELECT 1 ok').ok===1});
   if(isStatusPath(path))return serveStatus(ctx,req,res,path);
   if (path==='/metrics' && ctx.metricsToken && req.method==='GET') {
@@ -176,7 +177,7 @@ async function serve(ctx,req,res) {
     if (!res.writableEnded) sendJSON(res,200,result ?? {ok:true});
     return;
   }
-  if (path.startsWith('/v1/') || path.startsWith('/v1beta/') || videoPath) {
+  if (path.startsWith('/v1/') || path.startsWith('/v1beta/') || path.startsWith('/v1beta1/publishers/google/') || videoPath) {
     const token = keyFrom(req);
     req.nicePeer=clientAddress(req,ctx.trusted);
     const key = authorise(ctx.db,token,req.nicePeer);
@@ -211,18 +212,21 @@ async function serve(ctx,req,res) {
           return sendJSON(res,200,item);
         };
         if (path.startsWith('/v1beta/')) {
-          const candidates=available.filter(m=>m.kind==='chat'&&allowedLanes(key,expandLanes(ctx.db,m)).some(l=>l.target?.enabled && l.weight && l.target.provider==='gemini'));
-          return render(candidates.map(m=>({name:'models/'+m.name,displayName:m.name,outputTokenLimit:m.maxOutput,
-            supportedGenerationMethods:['generateContent','streamGenerateContent',...(m.tuning?.allowCount?['countTokens']:[])]})),true);
+          const candidates=available.filter(m=>['chat','embedding'].includes(m.kind)&&allowedLanes(key,expandLanes(ctx.db,m)).some(l=>l.target?.enabled && l.weight && l.target.provider==='gemini'));
+          return render(candidates.map(m=>({name:'models/'+m.name,displayName:m.name,...(m.kind==='embedding'?{}:{outputTokenLimit:m.maxOutput}),
+            supportedGenerationMethods:m.kind==='embedding'?[...geminiVector]:['generateContent','streamGenerateContent',...(m.tuning?.allowCount?['countTokens']:[])]})),true);
         }
         return render(available.map(m=>({id:m.name,object:'model',created:Math.floor(m.created/1000),owned_by:'niceapi',kind:m.kind,max_output_tokens:m.maxOutput,
           native_count:!!m.tuning?.allowCount&&['chat','responses'].includes(m.kind),continuation_hours:m.tuning?.continuationHours??0,
+          ...(m.kind==='embedding'?{dimensions:m.tuning.vectorSize||null}:{}),
           routing_preferences:preferences(m),
           pricing:{currency:'USD',unit:m.rate.mode==='tokens'?'1M tokens':'request',version:m.priceId,...m.rate}})));
       }
     }
-    const match=path.match(/^\/v1beta\/models\/(.+):(generateContent|streamGenerateContent|countTokens)$/);
-    const endpoint=match?(match[2]==='countTokens'?'countGenerate':'generate'):endpoints.get(path);
+    const prefix=vectorRoutes.find(v=>path.startsWith(v));
+    const vector=prefix&&path.slice(prefix.length).match(/^(.+):(embedContent|batchEmbedContents)$/);
+    const match=vector||path.match(/^\/v1beta\/models\/(.+):(generateContent|streamGenerateContent|countTokens)$/);
+    const endpoint=vector?vector[2]:match?(match[2]==='countTokens'?'countGenerate':'generate'):endpoints.get(path);
     check(req.method==='POST' && endpoint,'未找到中转接口','not_found',404);
     const data=await body(ctx,req,ctx.maxBody,endpoint);
     const input=uploads.has(endpoint)?{endpoint,...data}:{endpoint,body:data};

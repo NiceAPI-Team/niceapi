@@ -26,6 +26,7 @@ test('下载的 OpenAPI 入口逐项发起实际 HTTP 请求，检查操作可�
     s.model(kind==='chat'?channels:[channels[0]],{name,kind,rate:{mode:'request',each:'0.012345'},tuning:{allowCount:true,continuationHours:2,allowPreference:true}});
   }
   s.model([channels[0]],{name:hidden});
+  s.model([channels[2]],{kind:'embedding',name:'native-vector'});
   const r=await fetch(s.url+'/openapi.json');
   assert.equal(r.status,200);
   assert.match(r.headers.get('content-type'),/application\/json/);
@@ -88,6 +89,12 @@ test('下载的 OpenAPI 入口逐项发起实际 HTTP 请求，检查操作可�
   await run('forgetResponse',{id:response.id});
   await run('countResponses',input);
   for(const action of ['generateContent','streamGenerateContent','countTokens'])await run(action,{contents});
+  for(const prefix of ['','v1_','express_','expressBeta_']){
+    const row={model:'models/native-vector',content:{parts:[{text:'hello'}]}};
+    const args={alias:'native-vector'};
+    await run(prefix+'embedContent',row,{},args);
+    await run(prefix+'batchEmbedContents',{requests:[row,row]},{},args);
+  }
   for(const kind of ['embedding','moderation','speech'])await run(kind,{model:kind,input:'sample'});
   await run('rerank',{model:'rerank',query:'text',documents:['text','data']});
   await run('completion',{model:'completion',prompt:'sample'});

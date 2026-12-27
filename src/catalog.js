@@ -101,7 +101,7 @@ export function validateModel(db, data, previous) {
     record(raw);
     const channel = str(raw.channel, '渠道');
     const target = exists(db.get('SELECT provider,enabled FROM channels WHERE id=? AND archived=0', channel), '渠道');
-    check(kind === 'chat' || target.provider === 'openai', '此类模型需要 OpenAI 兼容渠道');
+    check(kind === 'chat' || target.provider === 'openai' || kind==='embedding' && target.provider==='gemini', '此类模型需要 OpenAI 兼容渠道');
     const upstream = modelName(raw.upstream);
     if (target.provider === 'gemini') check(/^[\w.-]+$/.test(upstream), 'Gemini 请只填不带路径的模型名');
     const cost = raw.cost != null ? price(raw.cost) : null;

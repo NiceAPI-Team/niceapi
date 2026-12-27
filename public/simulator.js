@@ -11,6 +11,7 @@ let last,request;
 function options(m){
   const t=m.tuning;
   const endpoints=m.kind==='chat'?{chat:'Chat · 自动转换',responses:'Responses',messages:'Messages',generate:'Gemini'}:{[m.kind]:kinds[m.kind]};
+  if(m.kind==='embedding')Object.assign(endpoints,{embedContent:'Gemini · 单条向量',batchEmbedContents:'Gemini · 批量向量'});
   const rated=m.lanes.every(l=>!l.weight||l.cost);
   const available=Object.fromEntries(Object.entries(policy).filter(([id])=>rated||!['cost','economy'].includes(id)));
   const projects=store.data.projects;

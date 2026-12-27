@@ -2,6 +2,7 @@ export const paths={
   chat:'/v1/chat/completions',responses:'/v1/responses',embedding:'/v1/embeddings',image:'/v1/images/generations',
   speech:'/v1/audio/speech',rerank:'/v1/rerank',messages:'/v1/messages',generate:'/v1beta/models/{model}:generateContent',
   countMessages:'/v1/messages/count_tokens',countResponses:'/v1/responses/input_tokens',countGenerate:'/v1beta/models/{model}:countTokens',
+  embedContent:'/v1beta/models/{model}:embedContent',batchEmbedContents:'/v1beta/models/{model}:batchEmbedContents',
   transcription:'/v1/audio/transcriptions',translation:'/v1/audio/translations',imageEdit:'/v1/images/edits',
   moderation:'/v1/moderations',completion:'/v1/completions',video:'/v1/video/tasks'
 };
@@ -9,6 +10,7 @@ export const multipart=new Set(['transcription','translation','imageEdit']);
 export const pathFor=(name,kind)=>paths[kind].replace('{model}',encodeURIComponent(name));
 export function protocols(m) {
   const opts=m.kind==='chat'?{chat:'Chat Completions',messages:'Anthropic Messages',generate:'Gemini 原生',responses:'Responses'}:{[m.kind]:paths[m.kind]};
+  if(m.kind==='embedding')Object.assign(opts,{embedContent:'Gemini · 单条向量',batchEmbedContents:'Gemini · 批量向量'});
   if(m.tuning?.allowCount||m.nativeCount) {
     if(m.kind==='chat')Object.assign(opts,{countMessages:'Messages 输入计数',countGenerate:'Gemini 输入计数'});
     if(['chat','responses'].includes(m.kind))opts.countResponses='Responses 输入计数';
@@ -75,6 +77,8 @@ export function sample(name,kind) {
     case 'responses':return {model,input:messages[0].content};
     case 'speech':return {model,input:'Hello',voice:'alloy'};
     case 'embedding':return {model,input:'NiceAPI'};
+    case 'embedContent':return {content:{parts:[{text:'NiceAPI'}]}};
+    case 'batchEmbedContents':return {requests:['搜索文档','查询价格'].map(text=>({model:'models/'+name,content:{parts:[{text}]}}))};
     case 'rerank':return {model,query:'API gateway',documents:['NiceAPI','Coffee']};
     case 'image':return {model,prompt:'A blue ceramic teapot on a table',n:1};
     default:return {model,messages,max_tokens:128};

@@ -102,6 +102,7 @@ function editorValue(f,d) {
     tuning:{maxLatency:+d.maxLatency,minSpeed:+d.minSpeed,maxError:+d.maxError,minSamples:+d.minSamples,window:+d.window,explore:+d.explore,fallback:d.fallback,
       allowPreference:autoPolicies.includes(d.policy)&&checkOf(f,'allowPreference'),
       allowCount:['chat','responses'].includes(prev?.kind||d.kind)&&checkOf(f,'allowCount'),
+      vectorSize:(prev?.kind||d.kind)==='embedding'?+d.vectorSize:0,
       continuationHours:['chat','responses'].includes(prev?.kind||d.kind)?+d.continuationHours:0},
     lanes:$$('[data-lane]',f).map(el=>{
       const p=el.dataset.lane;
@@ -126,6 +127,10 @@ function openModel(name,id,upstream='',template) {
     ${field('单次最大输出 · Token',numeric('maxOutput',m.maxOutput||4096,1,1000000))}
     ${toggle('enabled','允许调用',m.enabled??true,'暂停后不会接收新请求。')}
     </div><section class="info-block">${rateEditor('sell',m.rate)}
+    <div id="vector-config" ${m.kind==='embedding'?'':'hidden'}>
+      ${field('固定向量维度',numeric('vectorSize',m.tuning?.vectorSize||0,0,65536),'0 跟随调用方。固定后自动补充维度，拒绝不匹配的输入和返回值。')}
+      ${note('支持 OpenAI 兼容和 Gemini 原生渠道。同一路由的线路务必提供相同模型与向量空间，维度相同也可能无法混用。')}
+    </div>
     <div id="count-config" ${['chat','responses'].includes(m.kind||'chat')?'':'hidden'}>${toggle('allowCount','开放厂商 Token 计数',m.tuning?.allowCount??false,'仅对支持此接口的上游生效。计数会发送输入给厂商，计入限流，对调用方免费。请先确认上游费用。')}
       ${field('Responses 续接有效期 · 小时',numeric('continuationHours',m.tuning?.continuationHours??0,0,720),'0 表示关闭。启用后调用方仍需显式传 store: true。上游会保存对话，网关只保留加密标识和用量。关闭将清除已有续接标识。')}</div></section>
     <section class="info-block"><h3>智能调度</h3>${strategy(m)}</section>
@@ -237,6 +242,7 @@ export function change(el) {
     $('#auto-options').hidden=!autoPolicies.includes(el.value);
   }
   if(el.name==='kind'&&$('#count-config'))$('#count-config').hidden=!['chat','responses'].includes(el.value);
+  if(el.name==='kind'&&$('#vector-config'))$('#vector-config').hidden=el.value!=='embedding';
   if(el.name==='kind'){changeKind(f,el.value);syncChoices();}
   const r=el.closest('.rate-editor');
   if(!r)return;
