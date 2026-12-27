@@ -36,7 +36,7 @@ if (preview.route_available && preview.budget_ok) {
 
 ## 中转接口
 
-`GET /openapi.json` 下载网关的 [OpenAPI 3.1.1](https://spec.openapis.org/oas/v3.1.1.html) 文件，服务器地址取当前服务根路径。文档不含账户、渠道、密钥或私有模型。在「使用与设置 → 接口索引」可按用途、路径、类别筛选。文件描述网关的公共参数与媒体类型，供应商特有字段和返回结构仍应核对对应原生文档。
+`GET /openapi.json` 下载网关的 [OpenAPI 3.1.1](https://spec.openapis.org/oas/v3.1.1.html) 文件，服务器地址取当前服务根路径。文档不含账户、渠道、密钥或私有模型。在「接入与帮助 → 接口索引」可按用途、路径、类别筛选。文件描述网关的公共参数与媒体类型，供应商特有字段和返回结构仍应核对对应原生文档。
 
 | 路径 | 支持的渠道 | 说明 |
 | --- | --- | --- |
@@ -230,3 +230,16 @@ OpenAI 文本输入可转换为 Gemini 的单条或批量请求。Token ID、用
 ## 控制台接口
 
 控制台使用独立的 HttpOnly 会话。`GET /api/session` 返回初始化状态、已登录角色和 CSRF 令牌。变更请求使用 `POST`、`application/json`、`X-NiceAPI: 1` 与登录后返回的 `X-CSRF-Token`，并由服务端核对来源。模型批量预览和发布分别使用 `/api/models/preview` 和 `/api/models/publish`，旧版本的提交返回 409。普通转发密钥不能访问管理接口。
+
+控制台内使用以下路由。它们随界面一起升级，应用集成请使用上文列出的网关接口。
+
+| 用途 | 读取 | 提交 |
+| --- | --- | --- |
+| 访客首页 | `/api/site` 仅返回已公开的纯文本、模型别名和基础价格 | 管理员在 `/api/homepage` 获取版本并发布 |
+| 个人中心与工作台 | `/api/profile`、`/api/desk?project=…` | `/api/profile` 按当前用户、字段白名单和版本保存 |
+| 钱包 | `/api/commerce?project=…`、`/api/deposits?project=…`。`/api/movements` 和 `/api/movements.csv` 共享项目、类型与日期筛选 | `/api/commerce` 配置项目，`/api/deposits` 申请，`/api/deposits/decide` 审批或撤销 |
+| 套餐自购 | 通过项目钱包获取可售模板 | `/api/purchase/preview`、`/api/purchase/confirm` 复核金额、各项版本、排期和订单标识 |
+| 好友推荐及签到 | `/api/rewards`、管理员的 `/api/referrals` 和 `/api/reward-program` | `/api/referrals/link`、`/api/enroll`、`/api/referrals/decide`、`/api/rewards/daily`、`/api/rewards/transfer` |
+| 可选托管支付 | 充值记录返回本站订单号与状态 | `/api/checkout/start`、`/api/checkout/sync`。`POST /webhooks/stripe` 仅接受支付服务端的签名通知 |
+
+项目成员邀请使用 `/api/join`，好友推荐使用 `/api/enroll`。两者在未登录时凭相应链接办理，不能混用。站点设置、权限、订单状态与使用边界见[工作区与钱包](workspace.md)。

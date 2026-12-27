@@ -3,9 +3,11 @@ import {DatabaseSync} from 'node:sqlite';
 import {Fault,check} from './lib.js';
 import {report,overview,csv} from './reports.js';
 import {creditReport,creditCSV,insights} from './insights.js';
+import {movements,statementCSV} from './statements.js';
 
 const queries=new Map([
   ['overview',overview],['logs',report],['insights',insights],['refunds',creditReport],
+  ['movements',movements],['movements.csv',statementCSV],
   ['export.csv',(db,q,user)=>{
     const rows=report(db,q,user,true);
     return {kind:'requests',filename:'usage',body:csv(rows,user.role==='admin'),count:rows.length};

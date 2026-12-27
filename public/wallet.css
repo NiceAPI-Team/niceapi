@@ -1,0 +1,107 @@
+.wallet-page,.wallet-top,.offer-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+.wallet-page>.heading,.wallet-page>.plan-summary{margin-bottom:0}
+.wallet-page>.heading select{width:auto;max-width:225px}
+.wallet-page>.heading .actions>b{overflow-wrap:anywhere}
+.wallet-top{grid-template-columns:minmax(0,1.42fr) minmax(325px,1fr)}
+.credit-card,.cash-summary{padding:23px clamp(21px,2vw,32px) 24px;border-radius:20px}
+.credit-card{position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(124deg,#2534cb,#394dff 60%,#628bff);color:white;border:none;box-shadow:0 5px 17px #1c39e817;display:flex;flex-direction:column;justify-content:center}
+.card-art{position:absolute;inset:0 0 0 auto;width:78%;height:100%;pointer-events:none;z-index:-1;mask-image:linear-gradient(97deg,transparent 3%,#000 77%)}
+.credit-card>strong{display:block;font-size:clamp(31px,3.3vw,48px);line-height:1.2;color:white;letter-spacing:-.035em;margin:6px 0 11px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.wallet-label,.wallet-meta,.cash-summary header,.wallet-limit,.offer-section header,.offer>div,.wallet-policy,.wallet-policy>span,.movement-ref,.order-row small,.value-pick{display:flex;align-items:center;gap:10px}
+.wallet-label{color:#eff2ff;font-size:14px}
+.wallet-label .square{color:white;width:29px;height:29px;min-height:29px}
+.wallet-label .square:hover{background:#ffffff24}
+.wallet-meta{gap:6px 25px;flex-wrap:wrap;color:#eef2ff;font-size:13px;margin-bottom:26px}
+.wallet-meta b{margin-left:3px;color:white}
+.credit-card .btn{min-height:37px;padding-inline:14px;border-radius:10px;font-size:13px}
+.credit-card .solid{color:#2539de;background:white;border-color:white}
+.credit-card .glass{color:white;background:#2432a45c;border-color:#ffffff43}
+.credit-card .solid:hover{background:#edf0ff}
+.credit-card .glass:hover{background:#1729a3b5}
+.credit-card>small{display:block;margin-top:15px;color:#edf1ff}
+.cash-summary header,.wallet-limit,.offer-section header,.wallet-policy{justify-content:space-between;flex-wrap:wrap}
+.cash-summary{display:flex;flex-direction:column;justify-content:center}
+.cash-summary .ghost,.wallet-policy .ghost{font-size:13px;min-height:31px;padding:4px 8px}
+.cash-summary dl{padding:11px 0;margin:0 0 13px;border-bottom:1px solid var(--line)}
+.cash-summary .def{padding:7px 0;border:none;font-size:14px;display:flex;justify-content:space-between;color:var(--muted)}
+.cash-summary dd{color:var(--ink);font-weight:610;font-variant-numeric:tabular-nums}
+.wallet-limit{font-size:13px}
+.cash-summary progress{margin-top:10px;width:100%;height:6px}
+.cash-summary>small{margin-top:11px}
+.wallet-policy{padding:0 3px;font-size:13px}
+.wallet-policy span{flex-wrap:wrap;gap:6px}
+.wallet-policy .actions{gap:2px}
+.wallet-policy>span>.ico{color:var(--blue)}
+.offer-grid{grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:13px}
+.offer-section header{padding:3px 2px 13px}
+.offer{padding:19px;display:grid;gap:14px;grid-template-rows:auto 1fr auto;transition:box-shadow .23s,border-color .23s}
+.offer h3{overflow-wrap:anywhere;min-width:0}
+.offer strong{margin-left:auto;font-size:20px;color:var(--ink);font-variant-numeric:tabular-nums}
+.offer p{font-size:13px;line-height:1.7}
+.offer .btn{justify-self:start}
+.movement-ref{font-size:13px;white-space:normal;overflow-wrap:anywhere}
+.movement-ref .square{flex:none}
+.movement-ref .ico,.order-row small .ico{width:15px;height:15px}
+.order-row{display:grid;gap:4px}
+.order-row p,.order-row h3{overflow-wrap:anywhere}
+.order-row .actions{justify-content:flex-end}
+.value-pick{gap:7px;flex-wrap:wrap}
+.value-pick .btn{flex:1}
+.order-quote{display:grid;gap:5px;border-radius:15px;padding:18px;background:var(--blue-bg)}
+.order-quote strong{font-size:27px;color:var(--blue)}
+.statement-range{display:flex;gap:10px;padding:4px 18px 12px;align-items:center;flex-wrap:wrap}
+.wallet-history .panel-head,.wallet-history .panel-head>.actions{flex-wrap:wrap}
+@media(prefers-reduced-motion:no-preference){
+ .card-art{animation:draw-card .65s var(--ease)}
+ .offer{animation:appear .25s var(--ease) both}
+ .offer:nth-child(2){animation-delay:.045s}
+}
+@media(hover:hover){
+ .offer:hover{border-color:color-mix(in srgb,var(--blue) 42%,var(--line));box-shadow:0 6px 17px #2c4eb110}
+}
+@keyframes draw-card{from{opacity:0;translate:20px 0}to{opacity:1;translate:0}}
+@media(max-width:1210px){
+ .wallet-top{grid-template-columns:minmax(0,1.25fr) minmax(300px,1fr);gap:14px}
+ .credit-card,.cash-summary{padding:18px}
+ .credit-card .btn{padding-inline:11px}
+ .credit-card .actions{gap:7px}
+}
+@media(max-width:1040px) and (min-width:921px),(max-width:790px){
+ .wallet-top{grid-template-columns:1fr}
+ .wallet-page>.heading{align-items:stretch;flex-direction:column;gap:11px}
+ .wallet-page>.heading .actions{justify-content:flex-start}
+}
+@media(max-width:620px){
+ .wallet-page{gap:14px}
+ .wallet-page>.heading select{max-width:min(40vw,130px);font-size:12px;min-height:35px}
+ .wallet-page>.heading button{min-height:35px;font-size:12px;padding-inline:9px}
+ .wallet-page>.heading .actions{gap:7px}
+ .credit-card,.cash-summary{border-radius:16px}
+ .credit-card .btn{padding-inline:10px;font-size:12px}
+ .credit-card>.actions{gap:6px}
+ .credit-card>small,.cash-summary>small{font-size:11px}
+ .wallet-meta{margin-bottom:19px}
+ .wallet-policy{gap:8px}
+ .wallet-policy .btn{font-size:12px;padding:4px 6px}
+ .cash-summary .def{padding-block:4px;font-size:13px}
+ .wallet-page .plan-summary{padding:15px;gap:13px}
+ .wallet-page .plan-summary .actions{gap:6px}
+ .wallet-history .panel-head{padding:14px;gap:9px;min-height:0}
+ .wallet-history .panel-head>.actions{gap:6px;width:100%;flex-wrap:wrap}
+ .wallet-history .panel-head .btn{font-size:12px;min-height:32px;padding:5px 9px}
+ .wallet-history .panel-head .small-select{flex:1;min-width:74px;width:0}
+ .wallet-history .pager{flex-wrap:wrap}
+ .statement-range{padding:0 12px 12px}
+ .wallet-history .small-select{font-size:12px}
+ .offer{padding:15px;gap:10px}
+ .offer-grid{gap:11px}
+ .offer-section header{padding-bottom:10px}
+ .offer-section header small{font-size:11px}
+}
+@media(max-width:400px){
+ .credit-card .btn .ico{display:none}
+ .credit-card .btn{padding-inline:8px}
+ .wallet-page>.heading .ico{display:none}
+ .wallet-policy .btn{font-size:11px}
+ .wallet-history .panel-head .btn .ico{display:none}
+}

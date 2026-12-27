@@ -71,7 +71,9 @@ export function savePlan(db,actor,data,pid) {
   const overage=choice(data.overage??'stop',['stop','wallet'],'额度不足时');
   const enabled=+flag(data.enabled);
   const windows=data.windows===undefined?(old?parse(old.terms).windows||{}:{}):parseWindows(data.windows);
-  const terms={unit,length,cycle,hours,quota,overage,windows};
+  const price=data.price===undefined?(old?parse(old.terms).price:null):budget(data.price);
+  if(price!=null)check(price>0,'自助购买价格必须大于零');
+  const terms={unit,length,cycle,hours,quota,overage,windows,...(price?{price}:{})};
   const key=old?.id||id('plan');
   return db.tx(()=>{
     if(old)db.run('UPDATE plans SET name=?,terms=?,enabled=?,version=version+1 WHERE id=?',name,json(terms),enabled,key);
@@ -195,20 +197,28 @@ export function endSchedule(db,actor,data,ts=now()) {
 
 export function funding(db,key,ts=now()) {
   const s=subscription(db,key.project,ts);
-  const prepaid=!!key.rules?.prepaid;
-  if (s?.paused) return {s,paused:true,available:0,wallet:false};
-  const useWallet=prepaid && (!s?.active || s.terms.overage==='wallet');
+  const prepaid=!!key.rules?.prepaid,billing=prepaid?key.rules.billing??'auto':'auto';
+  const walletOnly=billing==='wallet';
+  const required=billing==='plan'&&!s?.active;
+  const blocked=walletOnly&&s?.active&&s.terms.overage!=='wallet';
+  if(s?.paused||required||blocked)return {s,paused:true,available:0,wallet:false,reason:required?'当前仅用套餐，暂无生效套餐':blocked?'当前仅用余额，但套餐禁止余额补差':null};
+  const useWallet=prepaid&&billing!=='plan'&&(!s?.active||s.terms.overage==='wallet');
   const balance=useWallet?wallet(db,key.project)?.available??0:0;
-  return {s,wallet:useWallet,available:s?.active?s.available+balance:prepaid?balance:null};
+  return {s,wallet:useWallet,billing,balance,available:s?.active&&!walletOnly?s.available+balance:prepaid?balance:null};
+}
+export function planShare(f,amount){
+  if(!f.s?.active||f.paused||f.billing==='wallet'||(f.billing==='prefer_wallet'&&f.wallet&&f.balance>=amount))return 0;
+  return Math.min(f.s.available,amount);
 }
 export function reserveCoverage(db,key,requestId,amount,ts,f=funding(db,key,ts)) {
-  check(!f.paused,'项目套餐已到期，服务暂停','subscription_expired',403);
+  check(!f.paused,f.reason||'项目套餐已到期，服务暂停','subscription_expired',403);
   if (f.available!==null && amount>f.available) throw new Fault(402,
     f.s?.active?'subscription_limit':'insufficient_balance',f.s?.active?'本期套餐与可用补差额度不足':'项目余额不足以预留本次请求上限',{available:f.available,required:amount});
   const s=f.s;
   let share=0;
   if(s?.active) {
-    share=Math.min(s.available,amount);
+    // A zero plan share still records the request in the plan's time windows.
+    share=planShare(f,amount);
     db.run('INSERT INTO cycles(subscription,start,end,quota,held,charged) VALUES(?,?,?,?,0,0) ON CONFLICT(subscription,start) DO NOTHING',s.id,s.start,s.end,s.terms.quota);
     const result=db.run('UPDATE cycles SET held=held+? WHERE subscription=? AND start=? AND charged+held+?<=quota',share,s.id,s.start,share);
     check(result.changes===1,'套餐可用额度已变动','subscription_limit',402);
@@ -228,5 +238,5 @@ export function publicCoverage(db,key) {
   const s=subscription(db,key.project);
   if(!s?.active) return s?.paused ? {active:false,paused:true} : null;
   return {active:true,expires:s.ends,cycle_start:s.start,cycle_end:s.end,quota:usd(s.terms.quota),available:usd(s.available),
-    windows:s.windows.map(externalWindow),charged:usd(s.charged),held:usd(s.held),wallet_overage:!!key.rules?.prepaid&&s.terms.overage==='wallet'};
+    windows:s.windows.map(externalWindow),charged:usd(s.charged),held:usd(s.held),billing:key.rules?.billing||'auto',wallet_overage:!!key.rules?.prepaid&&key.rules.billing!=='plan'&&s.terms.overage==='wallet'};
 }

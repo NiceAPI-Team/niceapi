@@ -2,8 +2,13 @@ import { saveChannel, batch, models } from '../src/catalog.js';
 import { saveKey, saveProject } from '../src/access.js';
 import { invoice, totalIn, counts, usd } from '../src/money.js';
 import {refund} from '../src/ledger.js';
-import { json, now, day, id, rand, check, periodStart } from '../src/lib.js';
+import { json, now, day, dateKey, id, rand, check, periodStart } from '../src/lib.js';
 import {statusChange} from '../src/status.js';
+import {saveSite} from '../src/portal.js';
+import {adjust} from '../src/teams.js';
+import {savePlan} from '../src/subscriptions.js';
+import {saveCommerce} from '../src/commerce.js';
+import {setProgram,signDay} from '../src/rewards.js';
 
 const actor={name:'Lin',role:'admin'};
 const token=(input,output,read=input)=>({mode:'tokens',input:String(input),output:String(output),read:String(read)});
@@ -11,7 +16,7 @@ const lane=(channel,upstream,cost,priority=1,weight=100)=>({channel,upstream,cos
 export function seed(ctx,origin) {
   const {db}=ctx;
   check(ctx.demo && db.userCount()===0,'只能在空白演示环境使用样例');
-  db.newUser(actor.name,rand(64));
+  const owner={...actor,id:db.newUser(actor.name,rand(64))};
   const ch=(name,provider,part)=>saveChannel(ctx,actor.name,{name,provider,url:origin+'/'+part+(provider==='gemini'?'/v1beta':'/v1'),noKey:true,limits:{rpm:500,tpm:2000000}}).id;
   const e=ch('Aurora · 华东','openai','east'),w=ch('Atlas · 亚太','openai','west');
   const c=ch('Lumen · 东京','anthropic','claude'),g=ch('Orbit · 新加坡','gemini','gemini');
@@ -31,7 +36,7 @@ export function seed(ctx,origin) {
   for(const m of setting) if(!m.kind)m.tuning={...m.tuning,allowCount:true};
   batch(db,actor.name,{models:setting,reason:'建立演示模型目录'});
   batch(db,actor.name,{models:[{...setting[0],version:1,rate:token(1.25,5,.12)}],reason:'同步最新采购折扣'});
-  saveProject(db,actor,{name:'研发工作区',version:1,budget:'450',protection:{batches:true}},'default');
+  saveProject(db,actor,{name:'研发工作区',version:1,budget:'450',prepaid:true,protection:{batches:true}},'default');
   const p=saveProject(db,actor,{name:'客户支持',budget:'160'}).id;
   const q=saveProject(db,actor,{name:'探索实验室',budget:'65'}).id;
   const issue=(name,project,budget)=>({project,...saveKey(db,actor,{name,project,budget,rpm:240})});
@@ -87,6 +92,17 @@ export function seed(ctx,origin) {
   for(const [i,row] of examples.entries())refund(db,actor.name,row.id,
     {expected:row.charged,note:'本机退款示例',amount:usd(Math.floor(row.charged/(i%3+1)))});
   ctx.router.observed.restore(db);
+  saveSite(db,actor,{version:0,published:true,models:['nova-chat','lumen-pro','orbit-flash','vector-3','sample/video','sample/image']});
+  adjust(db,actor.name,{version:1,project:'default',direction:'credit',amount:'48',note:'体验空间预付示例'});
+  saveCommerce(db,owner,{project:'default',requests:true,plans:true,billing:'auto',version:0});
+  savePlan(db,actor.name,{name:'轻享周包',length:7,unit:'days',quota:'10',cycle:'term',price:'8',overage:'wallet'});
+  savePlan(db,actor.name,{name:'灵感月包',length:1,unit:'months',quota:'2',cycle:'day',price:'28',overage:'stop'});
+  setProgram(db,owner,{version:0,daily:'0.05',bonus:'1',gift:'0.5',cap:'100',referrals:true,
+    limit:8,capacity:80,models:['nova-chat','nova-mini'],monthly:'10',confirmed:true});
+  for(const days of [8,7,5,4,3,2,1]){
+    const ts=now()-days*day;
+    signDay(db,owner,{day:dateKey(ts,db.zone),expected:5e7},ts);
+  }
   for(const [id] of channels) ctx.router.finish(id,'ok',230+int(260));
   const apply=change=>{
     const data={version:db.setting('statusPage')?.version||0,change};

@@ -85,6 +85,20 @@ NiceAPI 将周期发放额度、消费上限、补差授权分开。管理员能
 
 [流式空回 #2989](https://github.com/QuantumNous/new-api/issues/2989) 提醒我们，HTTP 200 与角色事件都不足以证明有有效回答。NiceAPI 在明确开启首字等待上限的纯文本请求里暂存空事件，允许首条线路停滞时取消并切换。把部分输出、工具调用、明确拒答和客户端取消作为禁止按此规则重发的场景测试。取消后的上游费用可能仍存在，需要独立核对。
 
+## 访客、成员与站点运营
+
+第二轮对照了 [New API 首页](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/web/src/features/home/index.tsx)、[个人设置](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/web/src/features/profile/index.tsx)、[签到日历](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/web/src/features/profile/components/checkin-calendar-card.tsx)、[钱包](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/web/src/features/wallet/index.tsx)、[推荐处理](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/web/src/features/wallet/hooks/use-affiliate.ts)和[套餐卡片](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/web/src/features/wallet/components/subscription-plans-card.tsx)。阅读[钱包说明](https://docs.newapi.pro/en/docs/guide/feature-guide/user/wallet)与[个人设置说明](https://docs.newapi.pro/zh/docs/guide/feature-guide/user/personal-setting)后，按用户任务设计了以下验收场景。
+
+| 任务 | NiceAPI 的验收方式 |
+| --- | --- |
+| 接入前判断是否合用 | 访客只看运营者选定的模型和基础价。临时查密钥用量只访问本站，不产生上游请求。 |
+| 每天反复使用 | 登录后从常用入口和星标模型继续。低余额、预算、到期和待核对通知能直达对应项目。系统减少动态效果时停用转场。 |
+| 确定套餐能否覆盖下一次请求 | 参考[有关余额与套餐切换的反馈](https://github.com/QuantumNous/new-api/issues/6911)，在四种偏好下对比实际预留、费用预检、退款与用量窗口。 |
+| 决定是否续费 | [自动续费建议](https://github.com/QuantumNous/new-api/issues/7850)反映了续订需求。本版先让用户预览排期与剩余余额，确认一次购买后不再持续扣款。 |
+| 推荐新用户 | 好友有独立项目，不能借此查看邀请人的请求、余额或密钥。审批和两份奖励一并提交。奖励池不足时全部回滚。 |
+
+以上议题用于挑选测试场景，不判定上游当前版本仍存在同类问题。实现和可复查的测试分别见[工作区指南](workspace.md)、[浏览器流程](../scripts/portal-ui.cjs)、[奖励测试](../test/rewards.test.js)与[钱包测试](../test/commerce.test.js)。
+
 ## 补充参照
 
 - [OpenRouter 路由文档](https://openrouter.ai/docs/guides/routing/provider-selection)和 [LiteLLM 策略](https://docs.litellm.ai/docs/router/learn/strategies)帮助区分成本、延迟与回退策略。NiceAPI 只在管理员显式关联的候选中选择。

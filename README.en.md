@@ -2,7 +2,7 @@
 <h1 align="center">NiceAPI</h1>
 <p align="center"><strong>Keep one model name as your providers change.</strong><br>A lightweight, self-hosted AI gateway for developers and teams</p>
 <p align="center">
-  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.1.0-alpha.1"><strong>Download v0.1.0-alpha.1</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.1.0-alpha.2"><strong>Download v0.1.0-alpha.2</strong></a> &nbsp;·&nbsp;
   <a href="#try-it-locally">Demo</a> &nbsp;·&nbsp;
   <a href="#connect-a-provider">First request</a> &nbsp;·&nbsp;
   <a href="docs/api.md">API reference (中文)</a> &nbsp;·&nbsp;
@@ -15,14 +15,14 @@ Route OpenAI, Anthropic and Gemini requests through a single gateway. Simulate a
   <source media="(max-width: 540px) and (prefers-color-scheme: dark)" srcset="brand/cover-mobile-dark.png">
   <source media="(max-width: 540px)" srcset="brand/cover-mobile.png">
   <source media="(prefers-color-scheme: dark)" srcset="brand/cover-dark.png">
-  <img src="brand/cover-light.png" width="100%" alt="NiceAPI demo showing spend, success rate, time to first content and cache usage">
+  <img src="brand/cover-light.png" width="100%" alt="NiceAPI home page with an interactive routing example for latency, throughput and price">
 </picture>
 
 > **Alpha** · For single-host testing with a fresh data directory. The console and detailed guides are currently in Simplified Chinese. One process serves the API and UI with embedded SQLite. No runtime npm install, front-end build or Redis service is required.
 
 ## Try it locally
 
-Download the matching [release archive](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.1.0-alpha.1) and `SHA256SUMS`. Verify the SHA-256 of the archive using `Get-FileHash`, `sha256sum` or `shasum -a 256`. Extract the full archive. Each portable package includes Node.js 24.19.0 and its license. The archives are unsigned.
+Download the matching [release archive](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.1.0-alpha.2) and `SHA256SUMS`. Verify the SHA-256 of the archive using `Get-FileHash`, `sha256sum` or `shasum -a 256`. Extract the full archive. Each portable package includes Node.js 24.19.0 and its license. The archives are unsigned.
 
 | System | Architecture | Demo | Persistent instance |
 | --- | --- | --- | --- |
@@ -38,7 +38,15 @@ cd niceapi
 node scripts/demo.js
 ```
 
-Open the local URL printed in your terminal, usually [127.0.0.1:4199](http://127.0.0.1:4199/). The demo uses a loopback provider and an in-memory database. Local users can enter the sample administrator account. Keep it on your machine and use synthetic data.
+Open the local URL printed in your terminal, usually [127.0.0.1:4199](http://127.0.0.1:4199/). The demo uses a loopback provider and an in-memory database. Local users can enter the sample administrator account. Keep it on your machine and use synthetic data. Select **进入演示** to open the workspace.
+
+### Member workspace
+
+[Dashboard](brand/desk.png) · [Profile](brand/profile.png) · [Wallet](brand/wallet.png) · [Invitations and rewards](brand/rewards.png) · [Workflow guide in Chinese](docs/workspace.md)
+
+Pin models, choose a starting page, set budget and expiry reminders, and switch between projects. Members can review holds and charges, redeem vouchers and preview subscription purchases. Personal rewards stay separate until the user confirms a transfer to a shared project. Approved referrals start with a separate project and an explicit model list.
+
+The sample data enables these flows for the demo. In a new installation, administrators opt in to publishing models, accepting top-up requests, member purchases, check-ins and referrals.
 
 1. **Compare two models.** Open 体验台 (Playground), create a demo key, pick a second model, preview the cost, and stream both answers. Open the receipt for a breakdown.
 2. **Simulate a failure.** In 模型与定价 (Models & pricing), click a model's route count and disable the first choice in the [simulator](brand/simulator.png). Adjust the speed or latency target and compare the next choices.
@@ -75,7 +83,7 @@ The OpenAI-compatible base URL is `http://127.0.0.1:4198/v1`. Download the serve
 
 ## Scope and verification
 
-Use one writer per SQLite data directory. Internal balances track credit only. External payment processing, multi-host writes and an independent security audit are outside this release. The importer reads a New API SQLite snapshot or a reviewed JSON export and creates disabled providers and model drafts. Credentials must be provisioned separately.
+Use one writer per SQLite data directory. The wallet uses internal USD credits by default. Optional Stripe Checkout has only been tested with local simulated responses and events. Handle cash refunds and disputes separately. Multi-host writes are unsupported. This Alpha has no independent security audit. The importer reads a New API SQLite snapshot or a reviewed JSON export and creates disabled providers and model drafts. Credentials must be provisioned separately.
 
 Run `npm test` and `npm run smoke` in a checkout. The [test notes](README.md#开发与验证) cover optional browser, OpenAPI and SDK checks against local fixtures. The [benchmark](docs/benchmark.md) includes raw measurements, slower cases and reproduction steps. Real upstream limits, pricing, region availability and latency depend on your provider.
 

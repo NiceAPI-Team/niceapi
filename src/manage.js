@@ -1,6 +1,10 @@
 import { check, integer, str, modelName, same, parse, now, Fault, dateKey } from './lib.js';
 import { session, who, signIn, logout, users, account, updateSecurity } from './session.js';
+import {desk,profile,saveProfile,publicSite,siteConfig,saveSite} from './portal.js';
 import { securityInfo, revokeDevice } from './security.js';
+import {rewardState,rewards,program,setProgram,signDay,transfer,referralLink,decide,reviews} from './rewards.js';
+import {commerce,saveCommerce,orders,manualDeposit,decideDeposit,buyPlan,pendingDeposits} from './commerce.js';
+import {startCheckout,syncCheckout} from './checkout.js';
 import { plans, savePlan, timeline, assign, endSchedule } from './subscriptions.js';
 import { drafts, stage, discard } from './imports.js';
 import { admin, projects, saveProject, listKeys, saveKey, changeSecret, retirePrevious } from './access.js';
@@ -18,7 +22,7 @@ import { reportPaths } from './report-runner.js';
 import { reconcile, refund } from './ledger.js';
 import { health } from './operations.js';
 import {statusSettings,statusChange,hasPage} from './status.js';
-import { projectKey, invitations, invite, revokeInvite, vouchers, issueCodes, revokeVoucher, redeem, movements, adjust } from './teams.js';
+import { projectKey, invitations, invite, revokeInvite, vouchers, issueCodes, revokeVoucher, redeem, adjust } from './teams.js';
 
 function state(ctx,user) {
   const { db } = ctx;
@@ -32,6 +36,10 @@ function state(ctx,user) {
   });
   return {
     clock:now(),statusPage:hasPage(db), date:dateKey(now(),db.zone), zone:db.zone, demo:ctx.demo,maxBody:ctx.maxBody,
+    viewerId:user.id,profile:profile(db,user,available), rewards:rewardState(db,user),
+    depositQueue:root?pendingDeposits(db):0,
+    hasReview:!!(root?db.get("SELECT 1 FROM requests WHERE status='review' LIMIT 1"):
+      db.get("SELECT 1 FROM requests WHERE status='review' AND project=? LIMIT 1",user.project)),
     projects:projects(db,user), keys:listKeys(db,user), models:available,
     hasRequests:!!(root?db.get('SELECT id FROM requests LIMIT 1'):db.get('SELECT id FROM requests WHERE project=? LIMIT 1',user.project)),
     ...(root ? { channels:listChannels(ctx).map(c=>({...c,inventory:catalogStatus.get(c.id)})), users:users(db,user), draftCount:db.get('SELECT count(*) n FROM model_drafts').n, demoOrigin:ctx.demo?[...ctx.allow][0]:undefined } : {})
@@ -52,7 +60,8 @@ export async function manage(ctx,req,res,url,data) {
   const read = req.method === 'GET';
   const s = session(ctx,req);
   if (read && path==='session') return who(ctx,s);
-  if (!read && ['demo','login','setup','join'].includes(path)) return signIn(ctx,req,res,path,data);
+  if (read && path==='site') return publicSite(db);
+  if (!read && ['demo','login','setup','join','enroll'].includes(path)) return signIn(ctx,req,res,path,data);
   check(s,'请先登录','unauthorized',401);
   if (!read) check(same(req.headers['x-csrf-token'],s.csrf),'会话令牌已变动，请刷新页面','bad_csrf',403);
   const { user } = s;
@@ -60,6 +69,9 @@ export async function manage(ctx,req,res,url,data) {
   check(extra === undefined,'路径无效','not_found',404);
   if (read) {
     if (path==='state') return state(ctx,user);
+    if (path==='profile') return profile(db,user);
+    if (path==='desk') return desk(db,user,q.get('project')?str(q.get('project'),'项目',128):'');
+    if (path==='rewards')return rewards(db,user,q);
     if (path==='security') return securityInfo(db,s);
     if (path==='subscriptions') return timeline(db,user,str(q.get('project'),'项目'));
     if (reportPaths.has(path)) {
@@ -72,7 +84,8 @@ export async function manage(ctx,req,res,url,data) {
       res.end(reply.body);
       return;
     }
-    if (path==='movements') return movements(db,user,str(q.get('project'),'项目'),q.get('before'));
+    if (path==='commerce')return commerce(db,user,str(q.get('project'),'项目'),ctx.checkout?.mode);
+    if (path==='deposits')return orders(db,user,q);
     if (group==='logs' && item && !action) return detail(db,user,item);
     admin(user);
     if (path==='audit') return audit(db,q);
@@ -81,6 +94,9 @@ export async function manage(ctx,req,res,url,data) {
     if (path==='health') return health(ctx);
     if (path==='monitor') return ctx.monitor.status(q.get('id'));
     if(path==='status-page')return statusSettings(db);
+    if(path==='homepage')return siteConfig(db);
+    if (path==='reward-program')return program(db);
+    if (path==='referrals')return reviews(db,user);
     if (path==='alerts') return ctx.alerts.history(q);
     if (group==='pricing'&&!action)return ctx.calendar.read(item,q);
     if (group==='alerts'&&item&&!action) return ctx.alerts.detail(item);
@@ -98,6 +114,7 @@ export async function manage(ctx,req,res,url,data) {
   } else {
     if (path==='logout') { logout(ctx,res,s); return { ok:true }; }
     if (path==='password') return account(ctx,res,s,data,user.id,req);
+    if (path==='profile') return saveProfile(db,user,data);
     if (path==='security/logout') return revokeDevice(db,s,data);
     if (group==='security' && !action) return updateSecurity(ctx,req,res,s,item,data);
     if (path==='compare') {
@@ -121,11 +138,23 @@ export async function manage(ctx,req,res,url,data) {
       if (item && ['rotate','revoke'].includes(action)) return changeSecret(db,user,item,data,action==='rotate');
     }
     if (path==='redeem') return redeem(db,user,data);
+    if (path==='rewards/daily')return signDay(db,user,data);
+    if (path==='rewards/transfer')return transfer(db,user,data);
+    if (path==='referrals/link')return referralLink(db,user,data);
+    if (path==='deposits')return manualDeposit(db,user,data);
+    if (path==='deposits/decide')return decideDeposit(db,user,data);
+    if (path==='purchase/preview'||path==='purchase/confirm')return buyPlan(db,user,data,item==='preview');
+    if (path==='checkout/start')return startCheckout(ctx,user,data);
+    if (path==='checkout/sync')return syncCheckout(ctx,user,data);
     admin(user);
+    if (path==='homepage')return saveSite(db,user,data);
+    if (path==='reward-program')return setProgram(db,user,data);
+    if (path==='referrals/decide')return decide(db,user,data);
     if (path==='alerts/change')return ctx.alerts.change(user.name,data);
     if(path==='status-page/preview'||path==='status-page/publish')return statusChange(ctx,user.name,data,item==='preview');
     if (group==='pricing'&&item&&!action)return ctx.calendar.write(item,user.name,data);
     if (path==='adjust') return adjust(db,user.name,data);
+    if(path==='commerce')return saveCommerce(db,user,data,ctx.checkout?.mode);
     if (group==='plans' && !action) return savePlan(db,user.name,data,item);
     if (path==='subscriptions/preview') return assign(db,user.name,data,true);
     if (path==='subscriptions/assign') return assign(db,user.name,data);

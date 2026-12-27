@@ -1,6 +1,3 @@
-@import url('/views.css');
-@import url('/insights.css');
-@import url('/monitor.css');
 :root{
   color-scheme:light;
   --page:#f7f8fc;--surface:#fff;--raise:#fff;--soft:#f5f6fa;--ink:#171d34;--text:#343d55;
@@ -99,7 +96,7 @@ textarea{resize:vertical;min-height:94px;line-height:1.7}
 .field small{font-weight:400}
 .switch-row{display:flex;align-items:flex-start;gap:11px;font-size:13px;cursor:pointer;position:relative}
 .switch-row input{position:absolute;inset:0;opacity:0;width:35px;height:22px}
-.switch-row .switch{width:34px;height:20px;background:var(--line2);border-radius:20px;padding:3px;flex:none;transition:background .2s}
+.switch-row .switch{pointer-events:none;width:34px;height:20px;background:var(--line2);border-radius:20px;padding:3px;flex:none;transition:background .2s}
 .switch-row .switch:before{content:'';display:block;width:14px;height:14px;background:white;box-shadow:0 1px 4px #1d203733;border-radius:50%;transition:transform .2s}
 .switch-row input:checked+.switch{background:var(--brand)}
 .switch-row input:checked+.switch:before{transform:translateX(14px)}
@@ -188,6 +185,10 @@ td .btn.text{font-weight:550}
 .empty .actions{margin-top:9px;justify-content:center}
 .empty p{font-size:13px}
 dl{margin:0}
+.quota-row{display:grid;gap:8px}
+.quota-row b{overflow-wrap:anywhere;min-width:0}
+.quota-row progress{width:100%}
+.usage-link{margin-top:9px;min-height:32px;font-size:13px}
 .def{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;padding:8px 0;font-size:13px}
 .def dt{color:var(--muted);flex:none}.def dd{text-align:right;color:var(--ink);overflow-wrap:anywhere}
 .loader{display:grid;place-items:center;min-height:40dvh}
@@ -243,4 +244,38 @@ dialog .toast{position:fixed;bottom:28px;left:50%;translate:-50% 0;z-index:9;max
   td,th{padding-inline:11px}
   .empty{padding:32px 16px}
 }
+/* Entry screen */
+.auth{display:grid;place-items:center;min-height:100dvh;background:var(--surface);padding:24px}
+.auth-card{width:min(1080px,100%);display:grid;grid-template-columns:1.05fr 1fr;min-height:min(680px,calc(100dvh - 80px));gap:36px}
+.auth-art{position:relative;background:linear-gradient(147deg,#2533db 0%,#3346f7 57%,#1f2fb2 100%);overflow:hidden;color:white;border-radius:28px;padding:44px;display:flex;flex-direction:column;justify-content:space-between;isolation:isolate}
+.auth-art .brand{color:white}.auth-art .brand img{background:white;outline:2px solid #ffffff66}
+.auth-art:before{content:'';position:absolute;inset:0;z-index:-1;opacity:.18;background-image:radial-gradient(#fcfcff 1px,transparent 1.4px);background-size:23px 23px;mask-image:linear-gradient(transparent,#000 48%,transparent)}
+.auth-art>svg{position:absolute;width:116%;left:-11%;top:13%;height:58%;z-index:-1}
+.auth-art h2{color:white;font-size:clamp(25px,2.5vw,36px);line-height:1.4;letter-spacing:-1.4px}
+.auth-art p{margin-top:12px;font-size:14px;color:#e7e9ff;line-height:1.8;max-width:312px}
+.auth-form{max-width:385px;width:100%;margin:auto}
+.auth-form .brand{display:none;margin-bottom:44px}
+.auth-form h1{margin-bottom:10px;font-size:27px}
+.auth-form form{display:grid;gap:19px;margin-top:32px}
+.auth-form input{min-height:45px;font-size:14px}
+.auth-form .form-error{margin:0}
+.auth-form .caption{margin-top:21px}
+.auth-form .note{margin-top:21px}
+.auth-form .auth-back{display:inline-flex;align-items:center;gap:6px;margin:0 0 25px;color:var(--muted);font-size:13px}
+.auth-back:hover{color:var(--blue)}
+.auth-art>a{width:fit-content}
+.field>label:first-child{font-weight:560;color:var(--text)}
+.password-input{position:relative}
+.password-input input{padding-right:44px}
+.password-input .square{position:absolute;inset:0 4px 0 auto;margin-block:auto;height:34px;z-index:1}
+.password-input input::-ms-reveal{display:none}
+.copied .ico{color:var(--green)}
+@media(prefers-reduced-motion:no-preference){
+  .copied .ico{animation:confirm-copy .22s var(--ease)}
+  .auth-form{animation:appear .24s var(--ease)}
+}
+@keyframes confirm-copy{from{scale:.5;opacity:.3}to{scale:1;opacity:1}}
+@media(max-width:1000px){.auth-card{gap:26px}.auth-art{padding:30px}}
+@media(max-width:760px){.auth-card{min-height:auto;display:block}.auth-art{display:none}.auth-form .brand{display:flex;margin-bottom:22px}}
+:root[data-motion=reduce] *, :root[data-motion=reduce] *:before, :root[data-motion=reduce] *:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

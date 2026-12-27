@@ -15,9 +15,10 @@ export const teamsSchema=[
   "CREATE INDEX IF NOT EXISTS request_project_pending ON requests(project) WHERE status='pending';"
 ].join('\n');
 
+export const commercePolicy=(db,pid)=>db.setting('commerce:'+pid)||{version:0,billing:'auto',requests:false,plans:false,checkout:false};
 export function projectRules(db,pid) {
   const row=db.get('SELECT models,rpm,parallel,expires,prepaid,windows,perKey FROM project_rules WHERE project=?',pid);
-  return row?{...row,windows:parse(row.windows),perKey:parse(row.perKey),models:parse(row.models),prepaid:!!row.prepaid,protection:db.setting('policy:'+pid)}:{models:[],rpm:0,parallel:0,expires:null,prepaid:false};
+  return row?{...row,billing:commercePolicy(db,pid).billing,windows:parse(row.windows),perKey:parse(row.perKey),models:parse(row.models),prepaid:!!row.prepaid,protection:db.setting('policy:'+pid)}:{models:[],rpm:0,parallel:0,expires:null,prepaid:false};
 }
 export function setRules(db,pid,data) {
   const merged={...projectRules(db,pid),...data};
@@ -57,13 +58,8 @@ export function reserveFunds(db,pid,requestId,amount) {
   db.run('INSERT INTO reservations VALUES(?,?)',requestId,pid);
   db.run('UPDATE wallets SET held=held+?,version=version+1 WHERE project=?',amount,pid);
 }
-export function movements(db,user,pid,before) {
-  check(user.role==='admin'||user.project===pid,'项目权限不足','forbidden',403);
-  const cursor=integer(Number(before||Number.MAX_SAFE_INTEGER),'翻页',1,Number.MAX_SAFE_INTEGER);
-  const rows=db.all("SELECT id,at,kind,amount,balance,ref"+(user.role==='admin'?',actor,note':'')+" FROM movements WHERE project=? AND id<? ORDER BY id DESC LIMIT 51",pid,cursor);
-  return {wallet:wallet(db,pid),rows:rows.slice(0,50),more:rows.length>50};
-}
-function post(db,actor,pid,kind,amount,ref,note) {
+// Call inside the same transaction as the originating grant or order.
+export function post(db,actor,pid,kind,amount,ref,note) {
   const w=wallet(db,pid);
   check(w && projectRules(db,pid).prepaid,'请先为该项目启用预付余额');
   const balance=w.balance+amount;

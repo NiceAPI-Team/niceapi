@@ -112,6 +112,8 @@ export function bindChart() {
     el.onpointerenter=()=>point(el);el.onfocus=()=>point(el);el.onclick=()=>point(el);el.onblur=reset;
   }
 }
+export const views={home};
+export function mounted(route){if(route==='home')bindChart();}
 function ring(d) {
   const r=d.summary, total=r.input+r.output;
   const pie=[
@@ -128,6 +130,7 @@ function ring(d) {
   </svg><div><strong>${short(total)}</strong><small>Tokens</small></div></div>
   <dl>${pie.map(([label,n],i)=>h`<div><dt><i class="legend color-${i}"></i>${label}</dt><dd title="${num(n)}">${short(n)}</dd><dd>${total?pct(n/total):'—'}</dd></div>`)}</dl></div>`;
 }
+
 function ranking(d) {
   const options=isAdmin()?groups:filterOptions(groups,['model','key']);
   const body=d.groups.length?table([groups[store.group],'请求量','成功率','首字时间','Token','实付费用',''],d.groups.slice(0,6).map((g,i)=>h`<tr>

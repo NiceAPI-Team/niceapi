@@ -85,15 +85,15 @@ async function settings(signal) {
   const {user,zone,expires,demo}=store.me;
   const d=store.data,base=location.origin+'/v1';
   const index=await reference(signal);
-  return h`${heading('使用与设置','接入地址、账户安全、使用规则和部署信息。')}
+  return h`${heading('接入与帮助','接口地址、使用示例与常见问题。',isAdmin()?button('site-edit','编辑站点首页','edit'):'')}
     <div class="flow">
       ${demo?note('这是本地演示，所有数据仅保存在内存中。请使用正式服务接入生产上游。','warn','alert'):''}
       <div class="cols"><div class="panel access-box"><h2>接入应用</h2><div><small>OpenAI SDK · Base URL</small>
         <div class="secret"><code>${base}</code>${square('copy','copy','复制 Base URL',base)}</div></div>
-        <div class="actions">${button('snippet','接入代码','code','primary','',!d.models.some(m=>m.enabled))}${button('go','访问密钥','key','','keys')}${d.statusPage?h`<a class="btn" href="/status" target="_blank" rel="noopener">服务状态 ${icon('right',16)}</a>`:''}</div>
+        <div class="actions">${button('snippet','接入代码','code','primary','',!d.models.some(m=>m.enabled))}${button('go','访问密钥','key','','keys')}${button('allowance','查密钥用量','search')}${d.statusPage?h`<a class="btn" href="/status" target="_blank" rel="noopener">服务状态 ${icon('right',16)}</a>`:''}</div>
         <p>使用 NiceAPI 签发的访问密钥。服务商的原始密钥仅保存在上游渠道中。</p></div>
-        <div class="panel access-box"><h2>个人账户</h2><dl>${def('用户名',user.name)}${def('权限',role[user.role])}${def('会话到期',time(expires,'long'))}${def('账单时区',zone)}</dl>
-          <div class="actions">${button('theme','切换主题','moon')}${demo?'':h`${button('security','账号安全','lock')}${button('password','修改密码','key')}`}${button('logout','退出登录','logout','ghost')}</div></div></div>
+        <div class="panel access-box"><h2>工作区信息</h2><dl>${def('登录名',user.name)}${def('权限',role[user.role])}${def('账单时区',zone)}${def('当前版本','v'+store.me.version)}</dl>
+          <div class="actions">${button('go','个人中心','user','','profile')}${button('go','站点首页','globe','','site')}</div></div></div>
       ${index}
       <div class="panel access-box"><h2>请求和账单</h2>
         <details><summary>为什么预留金额可能高于最终费用？</summary><p>系统用请求字节、消息开销和输出上限估算预留。请求完成后按供应商报告的用量和发起时冻结的价格结算，释放差额。凭据不完整时进入待核对。预留不会直接转成扣费。</p></details>

@@ -1,6 +1,11 @@
 // Drawn on a 24 x 24 grid. Each symbol is a line drawing, no icon font.
 export const lines={
  home:'M3 4h7v8H3z M14 4h7v4h-7z M3 16h7v4H3z M14 12h7v8h-7z',
+ user:'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21v-1a7 6 0 0 1 7-6h2a7 6 0 0 1 7 6v1',
+ house:'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-8H9v8H4a1 1 0 0 1-1-1z',
+ star:'m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.8 6.2 21l1.1-6.6-4.7-4.6 6.5-.9z',
+ monitor:'M3 3h18v13H3z M8 21h8 M12 16v5',
+ route:'M3 18h3a5 5 0 0 0 5-5v-2a5 5 0 0 1 5-5h5 M18 3l3 3-3 3 M3 6h4m7 12h7m-3-3 3 3-3 3',
  layers:'m12 3 10 5-10 5L2 8z M3 12l9 4.5 9-4.5 M3 16l9 4.5 9-4.5',
  play:'M6 4.7c0-1 1-1.6 1.9-1l12 7.3a1.2 1.2 0 0 1 0 2L7.9 20.3a1.2 1.2 0 0 1-1.9-1z',
  terminal:'M3 5h18v14H3z M7 9l3 3-3 3 M13 15h4',
@@ -29,6 +34,8 @@ export const lines={
  dollar:'M18 7c-1-4-11-4-11 1 0 4 10 2 10 7 0 5-10 5-11 1 M12 2v20',
  stack:'M4 7l8-4 8 4v10l-8 4-8-4z M4 7l8 4 8-4 M12 11v10',
  copy:'M8 8h12v13H8z M4 16H3V3h12v1',
+ eye:'M2 12C7 2 17 2 22 12C17 22 7 22 2 12Z M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12',
+ eyeOff:'M3 3L21 21 M10 5Q17 4 22 12L19 16 M6 6Q3 9 2 12Q8 21 16 18 M10 10Q8 15 14 14',
  info:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 11v5 M12 7.5v.3',
  edit:'M4 16 16 4c1.5-1.5 5 2 3.5 3.5L7.5 19.5 3 21z M14 6l4 4 M13 20h8',
  trash:'M4 6h16 M6 6l1 15h10l1-15 M9 6V3h6v3 M10 10v7 M14 10v7',
@@ -53,5 +60,6 @@ export const lines={
  bell:'M4 17h16l-2-4V9a6 6 0 0 0-12 0v4z M10 20a2 2 0 0 0 4 0',
  database:'M4 6c0-4 16-4 16 0S4 10 4 6 M4 6v12c0 4 16 4 16 0V6 M4 12c0 4 16 4 16 0',
  compass:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M8 16l2-6 6-2-2 6z',
+ grid:'M3 3h6v6H3z M15 3h6v6h-6z M3 15h6v6H3z M15 15h2v2h-2z M21 15v3 M15 21h6',
  pause:'M8 5v14 M16 5v14'
 };

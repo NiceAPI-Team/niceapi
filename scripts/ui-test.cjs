@@ -263,15 +263,16 @@ async function team({page,app,ready,capture}) {
   await modal.getByText('共享日、周和累计预算').click();await field('project_week').fill('2500');
   await modal.getByText('限制每个密钥的消费').click();await field('each_month').fill('400');
   await submit();await closed();await page.getByText('每个密钥另限').first().waitFor();
+  const beforeTopUp=app.ctx.db.get("SELECT balance FROM wallets WHERE project='default'").balance;
   await nav('wallet');await act('adjust');
   await field('amount').fill('5');await field('note').fill('test deposit');await submit();await closed();
   await act('vouchers');await act('issue-code',modal);
   await field('amount').fill('2.50');await submit();await title('兑换码已生成');
   const code=await modal.locator('#issued').textContent();await act('close',modal);
   await act('redeem');await field('token').fill(code);await submit();await closed();
-  await page.getByText('兑换入账').first().waitFor();
-  assert.equal(app.ctx.db.get('SELECT balance FROM wallets').balance,7500000000);
-  await act('templates');await act('edit-plan',modal);await title('新建套餐模板');
+  await page.locator('.movement-table').getByText('兑换入账').first().waitFor();
+  assert.equal(app.ctx.db.get("SELECT balance FROM wallets WHERE project='default'").balance,beforeTopUp+7500000000);
+  await act('templates');await act('edit-plan',modal.locator('footer'));await title('新建套餐模板');
   await field('name').fill('开发者月包');await field('quota').fill('25');
   await page.route('**/api/plans',async route=>{
     if(route.request().method()==='GET')await new Promise(done=>setTimeout(done,85));
@@ -284,7 +285,7 @@ async function team({page,app,ready,capture}) {
   await modal.getByText('开发者月包',{exact:true}).first().waitFor();
   await act('close',modal);await closed();
   const order=async()=>{
-    await act('assign-plan');await title('发放套餐');await field('note').fill('demo grant');
+    await act('assign-plan');await title('发放套餐');await field('plan').selectOption({label:'开发者月包'});await field('note').fill('demo grant');
     await submit();await modal.getByText('确认发放').first().waitFor();
     await submit();await title('套餐周期与续期记录');
   };
@@ -720,7 +721,7 @@ async function run() {
         console.error('UI error',hint,'route',new URL(c.page.url()).hash);
         throw e;
       }
-    },options);
+    },{...options,entry:options.demo?'/#home':'/#login'});
   }
 }
 run().catch(e=>{console.error(e.stack?.slice(0,1050));process.exitCode=1;});

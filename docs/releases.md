@@ -1,6 +1,6 @@
 # 下载与验证测试版
 
-当前版本为 **v0.1.0-alpha.1**，面向单机试用和团队内测。使用新目录或可恢复的测试库。不要直接覆盖已有站点。
+当前版本为 **v0.1.0-alpha.2**，面向单机试用和团队内测。使用新目录或可恢复的测试库。不要直接覆盖已有站点。
 
 ## 选择发行文件
 
@@ -26,7 +26,7 @@
 **Linux 和 macOS** 将所选压缩包解压到可写目录，以下示例使用 Linux x64。不要以 root 账号运行。
 
 ```sh
-tar -xzf NiceAPI-v0.1.0-alpha.1-linux-x64.tar.gz
+tar -xzf NiceAPI-v0.1.0-alpha.2-linux-x64.tar.gz
 cd NiceAPI
 ./niceapi --version
 ./niceapi check
@@ -41,9 +41,11 @@ cd NiceAPI
 
 正式实例默认将数据保存在 `.data`。单独保管主密钥，以后运行同一个版本时使用相同的配置和数据目录。使用 `./niceapi backup create` 创建在线备份，Windows 对应命令为 `.\runtime\node.exe --env-file-if-exists=.env scripts/backup.js create`。备份文件不含主密钥。升级前需先验证备份并试恢复，停止旧实例后再切换到新目录。数据库迁移可能无法降级。详见[运维手册](operations.md)。
 
+从 v0.1.0-alpha.1 升级到 v0.1.0-alpha.2 时，首次启动将数据库版本从 15 升至 16。原有项目、密钥和账单保留。默认不公开模型，不开放好友推荐、签到、充值或成员购买套餐。先按[工作区与钱包指南](workspace.md)确认站点和项目设置。回退时须恢复升级前的完整快照及对应主密钥，在旧版中启动。
+
 ## 版本和构建
 
-发布标签形如 `v0.1.0-alpha.1`。早期测试、功能验证、候选和稳定版分别使用 `-alpha.N`、`-beta.N`、`-rc.N` 和无后缀版本号。测试版在 Releases 中标为 Pre-release，未发布过的改动留在 main。已发布的同名版本不覆盖。
+发布标签形如 `v0.1.0-alpha.2`。早期测试、功能验证、候选和稳定版分别使用 `-alpha.N`、`-beta.N`、`-rc.N` 和无后缀版本号。测试版在 Releases 中标为 Pre-release，未发布过的改动留在 main。已发布的同名版本不覆盖。
 
 维护人员用 Git 和 Python 3.10 以上构建。版本来自提交里的 `package.json`，只打包 Git 的 HEAD 中明确列入发行包的目录和文件。脚本会检查运行时和许可文件的固定 SHA-256，只从上游归档提取 Node.js 可执行文件和 LICENSE，不执行上游归档包含的脚本。
 

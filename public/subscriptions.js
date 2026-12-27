@@ -7,7 +7,7 @@ const reset=t=>t.cycle==='hours'?'每 '+t.hours+' 小时':cycles[t.cycle];
 const term=t=>t.length+(t.unit==='months'?' 个月':' 天');
 const overage=t=>t.overage==='wallet'?'允许预付余额补差':'额度不足时暂停';
 const current=()=>byId(store.data.projects,store.walletProject)??store.data.projects[0];
-const terms=t=>h`${term(t)} · ${reset(t)} · ${usd(t.quota,true)} · ${overage(t)}${capsText(t.windows,true)?' · 消费上限 '+capsText(t.windows,true):''}`;
+export const terms=t=>h`${term(t)} · ${reset(t)} · ${usd(t.quota,true)} · ${overage(t)}${capsText(t.windows,true)?' · 消费上限 '+capsText(t.windows,true):''}`;
 let panel,reading;
 
 export function subscriptionCard(p) {
@@ -28,8 +28,8 @@ export function subscriptionCard(p) {
         ${progress(s.charged+s.held,s.terms.quota)}<small>已用 ${usd(s.charged,true)} · 预留 ${usd(s.held,true)}</small></div>
       <div><small>当前额度周期 · ${reset(s.terms)}</small><b>${time(s.start)} — ${time(s.end)}</b>
         <small>订单结束于 ${time(s.ends,'long')}</small></div>
-      <div><small>结算顺序</small><b>先使用套餐额度</b>
-        <small>${s.terms.overage==='wallet'&&p.prepaid?'不足部分由预付余额补差':'不足时暂停调用，不扣余额'}</small></div></div>${windowBars(s.windows)}`:
+      <div><small>结算顺序</small><b>${!p.prepaid?'先使用套餐额度':({auto:'优先套餐',plan:'仅用套餐',wallet:'仅用余额',prefer_wallet:'余额充足时优先用余额'})[p.billing||'auto']}</b>
+        <small>${p.prepaid&&p.billing==='wallet'?(s.terms.overage==='wallet'?'套餐不抵扣，仍执行所有消费上限':'套餐禁止余额补差，当前暂停调用'):s.terms.overage==='wallet'&&p.prepaid&&p.billing!=='plan'?'套餐允许使用预付余额':'不足时暂停调用，不扣余额'}</small></div></div>${windowBars(s.windows)}`:
       h`<p>${s?.paused?'套餐到期或已终止，当前项目暂停新增调用。请续期，或在周期记录中恢复项目原有规则。':
         '可以为项目发放定期重置的内部额度，保留原有预算与授权。续期会自动接在已排定的套餐之后。'}</p>`}
   </section>`;
@@ -46,7 +46,7 @@ async function templates() {
   if(!d)return;
   dialog('套餐模板',h`<div class="dialog-body">
     ${d.list.length?d.list.map(p=>h`<div class="revision"><div class="split"><div class="with-icon"><b>${p.name}</b>${pill(p.enabled?'可发放':'已停用',p.enabled?'good':'neutral')}</div>
-      ${button('edit-plan','编辑','edit','small',p.id)}</div><p>${terms(p.terms)}</p></div>`):empty('stack','还没有套餐','按小时、自然日、自然周、自然月或整期发放项目共享额度。')}
+      ${button('edit-plan','编辑','edit','small',p.id)}</div><p>${terms(p.terms)}${p.terms.price?' · 售价 '+usd(p.terms.price,true):''}</p></div>`):empty('stack','还没有套餐','按小时、自然日、自然周、自然月或整期发放项目共享额度。')}
     ${note('修改模板只影响后续发放。已发放和等待生效的订单继续使用原条款。')}
     </div><footer>${button('close','返回')}${button('edit-plan','新建模板','plus','primary')}</footer>`,'','模板定义有效期、每期额度和用尽后的处理方式。');
 }
@@ -61,6 +61,7 @@ function editPlan(id) {
     <div id="hour-window" ${t.cycle==='hours'?'':'hidden'}>${field('间隔小时',numeric('hours',t.hours||5,1,8760),'从生效时刻开始，每到间隔重置。')}</div>
     ${windowFields('plan','设置套餐消费上限',t.windows,'term')}
     ${field('额度不足时',select('overage',{stop:'暂停调用',wallet:'优先套餐，再用预付余额补差'},t.overage||'stop'),'补差仅在项目已启用预付余额时可用。')}
+    ${field('自助购买价格 · USD',amount('price',decimal(t.price),'留空仅供管理员发放'),'从项目可用余额扣除。需要另外在对应项目的钱包设置中开放成员购买。')}
     ${toggle('enabled','开放发放',prev?.enabled??true)}
     ${note('项目预算、密钥和模型的限额依然生效。剩余额度不跨期累积，发放套餐不会自动扣取外部资金。')}
     `,foot('保存模板')),'','自然日和自然月使用 '+store.me.zone+' 时区。');

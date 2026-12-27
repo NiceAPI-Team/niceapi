@@ -2,7 +2,7 @@
 <h1 align="center">NiceAPI</h1>
 <p align="center"><strong>一个模型名，按需切换多条线路。</strong><br>为开发者和团队打造的轻量自托管 AI 网关</p>
 <p align="center">
-  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.1.0-alpha.1"><strong>下载 v0.1.0-alpha.1</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.1.0-alpha.2"><strong>下载 v0.1.0-alpha.2</strong></a> &nbsp;·&nbsp;
   <a href="#快速体验">本机演示</a> &nbsp;·&nbsp;
   <a href="#接入自己的模型">接入模型</a> &nbsp;·&nbsp;
   <a href="docs/api.md">接口手册</a> &nbsp;·&nbsp;
@@ -16,16 +16,17 @@
   <source media="(max-width: 540px) and (prefers-color-scheme: dark)" srcset="brand/cover-mobile-dark.png">
   <source media="(max-width: 540px)" srcset="brand/cover-mobile.png">
   <source media="(prefers-color-scheme: dark)" srcset="brand/cover-dark.png">
-  <img src="brand/cover-light.png" width="100%" alt="NiceAPI 用量概览，演示数据展示费用、成功率、首字时间和缓存命中">
+  <img src="brand/cover-light.png" width="100%" alt="NiceAPI 站点首页，切换低延迟、高速度和低成本，查看不同的线路选择示例">
 </picture>
 
+<p align="center"><a href="brand/desk.png">工作台</a> &nbsp;·&nbsp; <a href="brand/profile.png">个人中心</a> &nbsp;·&nbsp; <a href="brand/wallet.png">钱包</a> &nbsp;·&nbsp; <a href="brand/rewards.png">邀请与奖励</a></p>
 <p align="center"><a href="brand/simulator.png">路由模拟</a> &nbsp;·&nbsp; <a href="brand/price-board.png">定价台</a> &nbsp;·&nbsp; <a href="brand/insights.png">用量分析</a> &nbsp;·&nbsp; <a href="brand/status.png">访客状态页</a></p>
 
 > **Alpha 测试版** · 单进程、内置 SQLite，运行时无需安装 npm 包、前端构建工具或 Redis。适合单机试用和团队内测。请使用独立目录和测试数据，接入真实上游前阅读[运行限制](#运行限制)。
 
 ## 快速体验
 
-**免安装包**附带 Node.js 运行时。先在 [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.1.0-alpha.1) 选择对应平台，按[校验说明](docs/releases.md)核对 `SHA256SUMS`，再完整解压。
+**免安装包**附带 Node.js 运行时。先在 [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.1.0-alpha.2) 选择对应平台，按[校验说明](docs/releases.md)核对 `SHA256SUMS`，再完整解压。
 
 | 平台 | 选哪个包 | 本机演示 | 使用自己的数据 |
 | --- | --- | --- | --- |
@@ -41,7 +42,31 @@ cd niceapi
 node scripts/demo.js
 ```
 
-打开终端显示的地址，默认是 [127.0.0.1:4199](http://127.0.0.1:4199/)。无需注册或厂商密钥。示例请求只发往本机模拟上游，退出后数据清空。本机用户能以演示管理员身份进入，请勿输入真实凭据或对外开放演示端口。
+打开终端显示的地址，默认是 [127.0.0.1:4199](http://127.0.0.1:4199/)。无需注册或厂商密钥。示例请求只发往本机模拟上游，退出后数据清空。本机用户能以演示管理员身份进入，请勿输入真实凭据或对外开放演示端口。 点击首页的「进入演示」即可打开工作台。
+
+### 找到你每天会用的功能
+
+![工作台，可切换项目、打开常用入口、核对最近请求和项目余额](brand/desk.png)
+
+| 想做什么 | 从哪里开始 |
+| --- | --- |
+| 接入前看价格，查一把密钥的剩余额度 | 首页的「模型目录」和「接入指南」。查询只访问本站，后台模型和采购价默认保密。 |
+| 每次登录直接打开常用工具 | 「个人中心」设置起始页、默认项目、常用入口、侧栏、主题和动效。在「模型广场」点星标，回工作台直接试用。 |
+| 弄清预算、余额和套餐如何扣费 | 「钱包」分别列出余额、预留、月预算与套餐。可查流水、兑换额度、申请充值，或预览后用项目余额购买套餐。 |
+| 邀请新用户并发放奖励 | 「邀请与奖励」可签到、分享链接、查看进度，确认后把个人奖励转入项目。好友注册独立项目，经审核才生效。 |
+
+演示已开启示例活动。真实实例的公开目录、充值、成员自购和奖励均需管理员主动开启。详见[工作区与钱包指南](docs/workspace.md)。
+
+<details>
+<summary>查看手机端的个人中心、钱包和奖励日历</summary>
+
+<p align="center">
+  <img src="brand/profile-mobile.png" width="31%" alt="手机端个人资料与快捷入口">
+  <img src="brand/wallet-mobile.png" width="31%" alt="手机端项目钱包与当月收支">
+  <img src="brand/rewards-mobile.png" width="31%" alt="手机端个人奖励余额与签到日历">
+</p>
+
+</details>
 
 ### 从一次请求开始
 
@@ -54,7 +79,7 @@ node scripts/demo.js
 
 - 在「接口调试」选择 `sample/transcription`，从本地选择一段测试音频。预检不会上传文件，点击发送会获得模拟结果。
 - 在「体验台 → 批处理」生成演示密钥，填入示例后上传。预览金额，确认三条请求，再下载 JSONL，按每行请求编号核对收据。
-- 在「项目与成员」启用预付余额，在「额度与流水」发放或兑换额度，观察余额和月度支出上限如何分别生效。
+- 在「项目与成员」启用预付余额，在「钱包」发放或兑换额度，观察余额和月度支出上限如何分别生效。
 
 </details>
 
@@ -68,7 +93,7 @@ node scripts/demo.js
 node src/main.js
 ```
 
-初次运行会在终端显示一次性初始化口令。打开 [控制台](http://127.0.0.1:4198/)，设置管理员账号和至少 12 个字符的密码。Windows 也可以双击 `NiceAPI.cmd`，该脚本会读取存在的 `.env` 文件。
+初次运行会在终端显示一次性初始化口令。从首页进入「初始化工作区」，或直接打开 [控制台](http://127.0.0.1:4198/#login)，设置管理员账号和至少 12 个字符的密码。Windows 也可以双击 `NiceAPI.cmd`，该脚本会读取存在的 `.env` 文件。
 
 1. 在「上游渠道」选择预设或填入兼容服务的 Base URL 和 API Key。只读取模型列表的检测不代表模型推理成功。
 2. 在「模型与定价」填写别名、上游模型和售价。可按百万 Token、按请求、按规格或明确免费。只有成本优先策略必须填写每条线路的成本。
@@ -122,6 +147,8 @@ docker compose logs gateway
 | 运营人员 | 套餐与对账 | [套餐模板和续期](docs/subscriptions.md)、分时重置、余额补差、一次性项目邀请、单次兑换码、额度流水、人工核对、部分退回、筛选后的 CSV 和审计。 |
 | 维护人员 | 定位异常 | 查看每次尝试和真实上游标识，观察切换成功率、冷却、预算和异常提示。[告警事件](docs/operations.md#告警处理和签名通知)支持认领、静默、自动恢复和可选签名投递，另有存活检查、受保护指标与在线备份。 |
 | 服务运营者 | [访客状态页](docs/operations.md#访客状态页) | 自选对外名称，展示日成功率、首字 P90、计划维护和故障更新。支持网页、JSON 和 Atom 订阅。 |
+| 所有成员 | [工作台与个人中心](docs/workspace.md) | 查看最近收据，收藏模型，设置余额、预算、套餐和密钥到期提醒，按账号保存界面偏好。 |
+| 管理员 | 站点与运营 | 预览和发布首页，配置充值渠道、扣费顺序、套餐售价、签到奖励、推荐条件和月奖励上限。 |
 | 所有成员 | 保护账号 | 验证器扫码绑定、一次性恢复码、查看并退出其他登录设备。 |
 
 </details>
@@ -140,7 +167,7 @@ docker compose logs gateway
 
 ## 运行限制
 
-这是独立开发的早期版本，适合在单机和受控团队中试用。多协议转换只覆盖[文档列明的范围](docs/api.md)。上游服务随账号、地域和版本变化，上线前请用自己有权使用的模型执行小额验证。站内余额是内部额度台账，不处理银行卡或第三方支付。项目尚未通过独立安全审计，也不提供多机共享写入能力。
+这是独立开发的早期版本，适合在单机和受控团队中试用。多协议转换只覆盖[文档列明的范围](docs/api.md)。上游服务随账号、地域和版本变化，上线前请用自己有权使用的模型执行小额验证。默认只记录站内额度。可选的 [Stripe Checkout](docs/workspace.md#可选的-stripe-checkout) 仅做过本机模拟验证，未实测真实收款。退款和争议需另行处理。项目尚未通过独立安全审计，也不提供多机共享写入能力。
 
 [设计依据](docs/research.md)给出 New API 源码位置和用户反馈样本。[本机对照记录](docs/benchmark.md)列出相同输入下的串行、并发和流式测量，包括原始数据与局限。
 

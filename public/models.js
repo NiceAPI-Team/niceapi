@@ -1,5 +1,6 @@
 import { $, $$, h, store, show, icon, pill, badge, button, square, heading, section, empty, table, input, select, field, numeric, optionMap, channelById, modelByName, note, dialog, form, foot, confirmAction, def, api, time, ago, num, pct, short, usd, ms, searchBox, toggle, checkOf, choices, policy, reason, kinds, logoText, toast, rateNames, isAdmin, dataOf, submit, saveFile, params, copy, progress } from './ui.js';
 import {usageFields, usageFrom, receiptLines} from './logs.js';
+import {favoriteButton} from './member.js';
 import {variantDetails,variantFields,compareFields,unitLabel,sampleTerms} from './variants.js';
 const modes={tokens:'按用量',request:'按请求',free:'免费',variants:'按规格'};
 function priceSummary(r) {
@@ -20,7 +21,7 @@ function modelList(admin) {
   const list=models.filter(m=>(m.name+' '+kinds[m.kind]+(admin?' '+channels(m).map(x=>x.name).join(' ')+' '+m.lanes.map(x=>x.upstream).join(' '):'')).toLowerCase().includes(q) && (!store.kind || store.kind===m.kind));
   if(!list.length)return h`<div class="panel">${empty('stack',models.length?'没有匹配的模型':'尚未配置模型',models.length?'请调整模型类型或关键词。':'先连接渠道，再定义对外模型名称与价格。',isAdmin()?button('new-model','创建模型','plus','primary'):'')}</div>`;
   if(!admin)return h`<div class="cards">${list.map((m,i)=>h`<article class="panel model-card">
-    <div class="split"><div class="with-icon">${logoText(m.name,i)}<h3>${m.name}</h3></div>${square('copy','copy','复制模型名',m.name)}</div>
+    <div class="split"><div class="with-icon">${logoText(m.name,i)}<h3>${m.name}</h3></div><div class="model-tools">${favoriteButton(m)}${square('copy','copy','复制模型名',m.name)}</div></div>
     <div class="actions">${pill(kinds[m.kind],'blue')}${pill(modes[m.rate.mode])}${m.rate.tier?pill('长上下文分档','orange'):''}${!m.enabled?pill('已暂停','warn'):''}</div>
     <div class="pricing-box">${m.rate.mode==='tokens'?h`<div><small>输入 / 1M</small><b>$${m.rate.input}</b></div><div><small>输出 / 1M</small><b>$${m.rate.output}</b></div><div><small>读取缓存 / 1M</small><b>$${m.rate.read}</b></div>`:priceSummary(m.rate)}</div>
     <div class="split">${button('quote','价格明细与试算','tag','text',m.name)}

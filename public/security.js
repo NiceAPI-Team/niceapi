@@ -26,6 +26,7 @@ function revoke(id) {
     await api('security/logout',{id});
     toast('已退出');
     await devices();
+    if(store.route==='profile')await store.render(false);
   });
 }
 const verbs={enroll:'绑定验证器',disable:'关闭两步验证',regenerate:'重新生成恢复码'};
@@ -46,18 +47,10 @@ async function enroll({key,expires}) {
     `,foot('确认启用')),'compact');
   const canvas=$('.auth-qr');
   try {
-    const {default:qr}=await import('./qrcode.js');
-    if (!canvas.isConnected)return;
+    const {drawCode}=await import('./draw-code.js');
+    if(!canvas.isConnected)return;
     const name=encodeURIComponent(store.me.user.name+'@'+location.hostname);
-    const matrix=qr(0,'M');
-    matrix.addData('otpauth://totp/NiceAPI:'+name+'?secret='+key+'&issuer=NiceAPI&algorithm=SHA1&digits=6&period=30','Byte');
-    matrix.make();
-    const n=matrix.getModuleCount();
-    canvas.width=canvas.height=(n+8)*6;
-    const ctx=canvas.getContext('2d');
-    ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
-    ctx.fillStyle='#000';
-    for(let y=0;y<n;y++) for(let x=0;x<n;x++) if(matrix.isDark(y,x))ctx.fillRect((x+4)*6,(y+4)*6,6,6);
+    drawCode(canvas,'otpauth://totp/NiceAPI:'+name+'?secret='+key+'&issuer=NiceAPI&algorithm=SHA1&digits=6&period=30');
   } catch {
     if (canvas.isConnected){canvas.hidden=true;toast('请改用手动输入绑定密钥。');}
   }
@@ -65,6 +58,7 @@ async function enroll({key,expires}) {
 
 function result(res) {
   store.me=res.session;
+  if(store.route==='profile')store.render(false);
   if (!res.codes.length) {close();toast('已关闭两步验证');return;}
   dialog('保存恢复码',h`<div class="dialog-body">
     ${note('每组恢复码只能使用一次，关闭此窗口后无法再次查看。请保存在独立的安全位置。','warn')}

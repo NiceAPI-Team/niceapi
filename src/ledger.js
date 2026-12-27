@@ -16,7 +16,7 @@ export function budgetForecast(db,key,name,ts=now()){
   const hard=narrowest(limits);
   let binding=hard;
   if(funds.available!=null&&(!hard||funds.available<hard.remaining)){
-    binding={source:funds.paused?'expired':funds.s?.active?(funds.wallet?'plan_wallet':'plan'):'wallet',
+    binding={source:funds.paused?'expired':funds.s?.active&&funds.billing!=='wallet'?(funds.wallet?'plan_wallet':'plan'):'wallet',
       remaining:funds.available,period:funds.s?.terms?.cycle??null,until:funds.s?.end??null};
   }
   const constraint=binding?{scope:binding.source,period:binding.period,reset_ms:binding.until}:null;
@@ -24,7 +24,7 @@ export function budgetForecast(db,key,name,ts=now()){
 }
 function allowBudget(report,amount){
   const {hard,funds,constraint}=report;
-  check(!funds.paused,'项目套餐已到期，服务暂停','subscription_expired',403);
+  check(!funds.paused,funds.reason||'项目套餐已到期，服务暂停','subscription_expired',403);
   if(hard&&amount>hard.remaining&&(funds.available==null||hard.remaining<=funds.available)){
     const name=origin[hard.source]+(hard.period==='lifetime'&&hard.source==='subscription'?'整期':captions[hard.period]);
     throw new Fault(402,'budget_exceeded',name+'预算不足以预留本次上限',

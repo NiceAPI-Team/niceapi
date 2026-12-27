@@ -32,8 +32,10 @@ import { receipts } from './receipts.js';
 import {ReportRunner} from './report-runner.js';
 import {listRefunds} from './refunds.js';
 import { openapi } from './openapi.js';
-import { publicCoverage } from './subscriptions.js';
-import { same } from './lib.js';
+import { publicCoverage, planShare } from './subscriptions.js';
+import {checkoutProvider,notifyCheckout} from './checkout.js';
+import { same, sha } from './lib.js';
+import { gzipSync } from 'node:zlib';
 import { usd, ceiling } from './money.js';
 
 const mimes = {'.js':'text/javascript; charset=utf-8','.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2'};
@@ -46,6 +48,27 @@ function assets() {
     if (item.isFile() && type) entries.set('/'+item.name,{type,data:readFileSync(new URL(item.name,dir))});
   }
   return entries;
+}
+// Build once per immutable public asset. API responses, sessions and
+// user-specific HTML never share these validators or compression buffers.
+function serveAsset(req,res,asset) {
+  const accepts=String(req.headers['accept-encoding']||'').toLowerCase().split(',');
+  const gzip=accepts.some(part=>/^\s*gzip\s*(?:;\s*q\s*=\s*(?:1(?:\.0{0,3})?|0?\.(?!0{1,3}\s*$)\d{1,3})\s*)?$/.test(part));
+  asset.tag??='W/"'+sha(asset.data)+'"';
+  res.setHeader('etag',asset.tag);
+  res.setHeader('vary','Accept-Encoding');
+  res.setHeader('cache-control','private, no-cache');
+  const tags=req.headers['if-none-match']?.split(',').map(v=>v.trim().replace(/^W\//,''));
+  if(tags?.includes(asset.tag.slice(2))||tags?.includes('*')){
+    res.writeHead(304);return res.end();
+  }
+  let body=asset.data;
+  if(gzip&&body.length>=700&&/^(?:text\/|application\/json|image\/svg)/.test(asset.type)){
+    body=asset.gzip??=gzipSync(body,{level:5});
+    res.setHeader('content-encoding','gzip');
+  }
+  res.writeHead(200,{'content-type':asset.type,'content-length':body.length});
+  res.end(req.method==='HEAD'?null:body);
 }
 const keyFrom = req => req.headers.authorization?.match(/^Bearer (.+)$/i)?.[1] ?? req.headers['x-api-key'] ?? req.headers['x-goog-api-key'];
 
@@ -76,10 +99,11 @@ function estimate(ctx,key,data,headers) {
   const {candidates,required,conversions,conversionIssue}=requestPlan(ctx.router,model,lanes,req,{preview:true,seed});
   const limit=ceiling(model.rate,req.input,req.output);
   const {funds,available,constraint}=budgetForecast(ctx.db,key,name);
+  const covered=planShare(funds,limit);
   return {model:name,preference:headers['x-niceapi-preference']||'default',price_version:model.priceId,currency:'USD',reserve:usd(limit),available:usd(available),constraint,history_estimate:req.history??0,redactions,
     selection:model.rate.mode==='variant'?model.rate:undefined,
     ...condition,first_content_limit_ms:firstWait(model,req,candidates)||null,conversions,conversion_issue:conversionIssue,required,budget_ok:!funds.paused&&(available==null||limit<=available),route_available:candidates.length>0,input_estimate:req.input,max_output:req.output,
-    subscription_reserve:usd(funds.s?.active?Math.min(funds.s.available,limit):0),wallet_reserve:usd(funds.wallet?Math.max(0,limit-(funds.s?.available??0)):0)};
+    subscription_reserve:usd(covered),wallet_reserve:usd(funds.wallet?Math.max(0,limit-covered):0)};
 }
 async function body(ctx,req,max,endpoint) {
   const type=req.headers['content-type'] || '';
@@ -100,6 +124,7 @@ async function body(ctx,req,max,endpoint) {
     chunks.push(chunk);
   }
   if (form) return upload(endpoint,Buffer.concat(chunks,total),type);
+  if (endpoint==='checkout-notification')return Buffer.concat(chunks,total);
   let result;
   try { result = parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,total))); }
   catch { throw new Fault(400,'invalid_json','请输入有效的 UTF-8 JSON'); }
@@ -159,6 +184,11 @@ async function serve(ctx,req,res) {
   if(ctx.calendar.next!=null&&ctx.calendar.next<=now()&&!ctx.calendar.failed)ctx.calendar.ensure();
   if(ctx.calendar.failed&&req.method==='POST'&&(/^(?:\/v1\/|\/v1beta1?\/|\/api\/v3\/)/.test(path)))throw new Fault(503,'price_calendar_failed','调价计划暂时不可用，请稍后重试');
   if (path==='/healthz') return sendJSON(res,200,{ok:ctx.db.get('SELECT 1 ok').ok===1});
+  if (path==='/webhooks/stripe'){
+    check(ctx.checkout&&req.method==='POST','接口未启用','not_found',404);
+    const bytes=await body(ctx,req,512*1024,'checkout-notification');
+    return sendJSON(res,200,notifyCheckout(ctx,bytes,req.headers['stripe-signature']));
+  }
   if(isStatusPath(path))return serveStatus(ctx,req,res,path);
   if (path==='/metrics' && ctx.metricsToken && req.method==='GET') {
     check(same(req.headers.authorization,'Bearer '+ctx.metricsToken),'需要指标读取令牌','invalid_api_key',401);
@@ -238,8 +268,7 @@ async function serve(ctx,req,res) {
   }
   const asset = ctx.static.get(path==='/'?'/index.html':path);
   check(asset && req.method!=='POST','页面不存在','not_found',404);
-  res.writeHead(200,{'content-type':asset.type,'content-length':asset.data.length});
-  res.end(req.method==='HEAD'?null:asset.data);
+  return serveAsset(req,res,asset);
 }
 export function createApp(opts={}) {
   const trusted=compileNetworks(opts.trusted);
@@ -249,8 +278,9 @@ export function createApp(opts={}) {
   const setup=opts.setup ? str(opts.setup,'NICEAPI_SETUP_TOKEN',240,16) : rand();
   const metricsToken=opts.metricsToken?str(opts.metricsToken,'NICEAPI_METRICS_TOKEN',256,24):null;
   const dest=destination(opts);
+  const checkout=checkoutProvider(opts,origin);
   const db=opts.db ?? new Store(opts);
-  const ctx={db,allow,trusted,origin,secure:origin?.startsWith('https://') || false,
+  const ctx={db,checkout,allow,trusted,origin,secure:origin?.startsWith('https://') || false,
     setup:db.userCount()?null:setup,signins:new Map(),probes:new Set(),demo:!!opts.demo,metricsToken,
     client:client(allow,opts.demo),router:new Router(),static:assets(),maxBody:opts.maxBody??8*1024*1024,
     incoming:0,incomingLimit:opts.incomingLimit??128*1024*1024};

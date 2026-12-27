@@ -58,6 +58,9 @@ test('online backup, verification, wrong-key refusal, restore to a new directory
   const preview=await a.ok('pricing/preview',pricePlan);
   await a.ok('pricing/submit',{...pricePlan,revision:preview.revision,confirmed:true});
   x.db.set('statusPage',{enabled:true,version:5,notices:[],services:[]});
+  x.db.set('landingPage',{published:true,name:'Lab',models:[],version:2});
+  x.db.set('rewardRules',{daily:50,referrals:true,version:2});
+  x.db.set('commerce:default',{billing:'plan',checkout:true,provider:'live',version:3});
   const {dest,meta}=await snapshot(dir,join(root,'backups'));
   assert.equal(meta.pending,1);
   assert.equal(meta.requests,2);
@@ -81,10 +84,16 @@ test('online backup, verification, wrong-key refusal, restore to a new directory
     assert.equal(job.niceapi.remaining_file_available,false);
     assert.equal(restored.get('SELECT status FROM price_releases').status,'conflict');
     assert.equal(restored.setting('statusPage').enabled,false);
+    assert.equal(restored.setting('landingPage').published,false);
+    assert.equal(restored.setting('landingPage').name,'Lab');
+    assert.deepEqual(restored.setting('rewardRules'),{daily:0,referrals:false,version:3});
+    assert.deepEqual(restored.setting('commerce:default'),{billing:'plan',checkout:false,provider:null,version:4});
+    assert.equal(x.db.setting('commerce:default').checkout,true);
     assert.equal(restored.get('SELECT reason FROM monitors').reason,'backup');
     assert.equal(restored.get('SELECT due FROM monitors').due,null);
     assert.equal(x.db.get('SELECT enabled FROM monitors').enabled,1);
     assert.equal(x.db.setting('statusPage').enabled,true);
+    assert.equal(x.db.setting('landingPage').published,true);
     assert.equal(x.db.get('SELECT status FROM price_releases').status,'scheduled');
     assert.equal(x.db.get('SELECT status FROM batches').status,'in_progress');
     assert.equal(restored.get('SELECT status FROM requests WHERE id=?',ticket.requestId).status,'review');

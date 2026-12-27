@@ -4,7 +4,7 @@ const { mkdirSync }=require('node:fs');
 const { join }=require('node:path');
 const assert=require('node:assert/strict');
 
-async function browserTest(check,{demo=true}={}) {
+async function browserTest(check,{demo=true,entry=''}={}) {
   const {fixture}=await import('./provider.js');
   const {createApp}=await import('../src/app.js');
   const {seed}=await import('./demo-data.js');
@@ -39,7 +39,7 @@ async function browserTest(check,{demo=true}={}) {
       await page.goto(origin+'/#'+route,{waitUntil:'domcontentloaded'});
       await ready();
     };
-    await page.goto(origin);
+    await page.goto(origin+entry);
     await check({page,origin,app,provider,ready,capture,navigate,errors});
     assert.deepEqual(errors,[]);
   } finally {
@@ -50,6 +50,7 @@ async function browserTest(check,{demo=true}={}) {
 module.exports={browserTest};
 if(require.main===module) browserTest(async({ready,page,capture,navigate})=>{
   await ready();
+  await page.locator('.site-hero').waitFor();
   const pages=process.argv.slice(2);
   if(!pages.length) pages.push('home');
   for (const route of pages) {

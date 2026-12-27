@@ -4,6 +4,7 @@ import { admin } from './access.js';
 import { exists } from './catalog.js';
 import { invitation, accept } from './teams.js';
 import {deviceName,hasFactor,verifyFactor,securityChange} from './security.js';
+import {lookup,enroll} from './rewards.js';
 
 const ttl = 12 * 3600000;
 const view = 'u.id,u.name,u.role,u.project,u.enabled,u.created';
@@ -26,7 +27,9 @@ export function session(ctx, req) {
   return u && { user:clean(u),csrf:u.csrf,expires:u.expires,hash };
 }
 export function who(ctx,s) {
-  return { version,statusPage:!!ctx.db.setting('statusPage')?.enabled,setup:!ctx.db.userCount(),demo:ctx.demo,zone:ctx.db.zone,csrf:s?.csrf,user:s?.user || null,expires:s?.expires,
+  const look=s?.user?ctx.db.setting('profile:'+s.user.id):null;
+  return { look:look?{theme:look.theme,motion:look.motion,compact:look.compact,version:look.version}:undefined,
+    version,statusPage:!!ctx.db.setting('statusPage')?.enabled,setup:!ctx.db.userCount(),demo:ctx.demo,zone:ctx.db.zone,csrf:s?.csrf,user:s?.user || null,expires:s?.expires,
     twoFactor:s?.user?hasFactor(ctx.db,s.user.id):undefined };
 }
 function issue(ctx,res,user,req) {
@@ -61,6 +64,13 @@ export async function signIn(ctx,req,res,path,data) {
   if (path === 'demo') {
     check(ctx.demo,'演示环境未开启','not_found',404);
     u = db.get("SELECT * FROM users WHERE role='admin' AND enabled=1 ORDER BY created LIMIT 1");
+  } else if(path==='enroll'){
+    check(!session(ctx,req),'推荐注册只适用于新用户，请勿用当前账号领取','already_signed_in',409);
+    attempt(ctx,'referral:'+ip);
+    lookup(db,data.token);
+    const name=nickname(data.name);
+    const hash=await passwordHash(data.password);
+    u=enroll(db,data,name,hash);
   } else if (path==='join') {
     invitation(db,data.token);
     const name=nickname(data.name);

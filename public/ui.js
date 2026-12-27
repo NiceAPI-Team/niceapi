@@ -2,9 +2,15 @@ import {lines} from './icons.js';
 
 export const $=(s,root=document)=>root.querySelector(s);
 export const $$=(s,root=document)=>[...root.querySelectorAll(s)];
+export function localPreference(k,value){
+  try{
+    if(value===undefined)return localStorage.getItem(k);
+    localStorage.setItem(k,value);
+  }catch{ /* Storage may be disabled. Preferences still work in this tab. */ }
+}
 export const store={
   me:null, data:null, route:'home', busy:false, range:'7d', group:'model',metric:'requests', project:'',
-  log:{range:'7d',page:1}, query:'', revision:0, notices:[], theme:localStorage.getItem('nice-theme')||'light'
+  log:{range:'7d',page:1}, query:'', revision:0, notices:[], theme:'light'
 };
 export const isAdmin=()=>store.me?.user?.role==='admin';
 export const canEdit=()=>store.me?.user?.role!=='viewer';
@@ -133,16 +139,24 @@ export async function api(path,data,signal) {
   }
   return out;
 }
-export async function copy(text) {
-  try {await navigator.clipboard.writeText(text);toast('已复制');}
+export async function copy(text,button) {
+  try {await navigator.clipboard.writeText(text);}
   catch {
-    const el=document.createElement('textarea');el.value=text;
-    ($('#modal[open]')||document.body).append(el);
-    el.select();
-    const ok=document.execCommand('copy');el.remove();
-    if (!ok) throw new Error('无法使用剪贴板，请选中文字手动复制。');
-    toast('已复制');
+    const el=document.createElement('textarea'),previous=document.activeElement;
+    el.value=text;
+    (document.querySelector('#modal[open]')||document.body).append(el);
+    try {
+      el.select();
+      if(!document.execCommand('copy'))throw new Error('无法使用剪贴板，请选中文字手动复制。');
+    } finally {el.remove();previous?.focus({preventScroll:true});}
   }
+  toast('已复制');
+  const path=button?.querySelector?.('.ico path');
+  if(!path||!button.isConnected||button.classList.contains('copied'))return;
+  const original=path.getAttribute('d');
+  path.setAttribute('d',lines.check);
+  button.classList.add('copied');
+  setTimeout(()=>{button.classList.remove('copied');path.setAttribute('d',original);},1400);
 }
 export function saveFile(name,text,type='application/json') {
   const a=document.createElement('a');

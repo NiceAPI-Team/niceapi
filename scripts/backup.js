@@ -46,6 +46,28 @@ export function verify(db) {
           (version>=5?'w.held!=COALESCE((SELECT sum(max(0,r.hold-coalesce(c.reserved,0))) FROM requests r JOIN reservations v ON v.request=r.id LEFT JOIN coverage c ON c.request=r.id WHERE v.project=w.project),0)':
             'w.held!=COALESCE((SELECT sum(r.hold) FROM requests r JOIN reservations v ON v.request=r.id WHERE v.project=w.project),0)')).get().n;
         check(!inconsistent,'预付余额与资金流水不一致');
+        if(version>=16) {
+          const wrong=db.prepare(`SELECT count(*) n FROM reward_accounts a WHERE
+            balance!=(SELECT coalesce(sum(amount),0) FROM reward_entries e WHERE e.user=a.user) OR
+            earned!=(SELECT coalesce(sum(amount),0) FROM reward_entries e WHERE e.user=a.user AND amount>0) OR
+            version!=(SELECT count(*) FROM reward_entries e WHERE e.user=a.user)`).get().n;
+          const orphan=db.prepare(`SELECT 1 FROM reward_entries e LEFT JOIN reward_accounts a ON a.user=e.user
+            WHERE a.user IS NULL OR (e.kind='transfer' AND NOT EXISTS(SELECT 1 FROM movements m WHERE
+              m.kind='reward' AND m.ref=e.ref AND m.project=e.project AND m.amount=-e.amount)) LIMIT 1`).get();
+          const mismatch=db.prepare(`SELECT 1 FROM movements m WHERE kind='reward' AND NOT EXISTS(
+            SELECT 1 FROM reward_entries e WHERE e.kind='transfer' AND e.ref=m.ref AND e.project=m.project AND e.amount=-m.amount) LIMIT 1`).get();
+          check(!wrong&&!orphan&&!mismatch,'个人奖励与划转流水不一致');
+          const deposits=db.prepare(`SELECT 1 FROM deposits d LEFT JOIN movements m ON m.ref=d.id AND m.kind='deposit'
+            WHERE (status='settled' AND (m.id IS NULL OR m.project!=d.project OR m.amount!=d.amount))
+              OR (status!='settled' AND m.id IS NOT NULL) LIMIT 1`).get();
+          const sales=db.prepare(`SELECT 1 FROM purchases b JOIN subscriptions s ON s.id=b.id
+            LEFT JOIN movements m ON m.ref=b.id AND m.kind='purchase'
+            WHERE m.id IS NULL OR m.project!=s.project OR m.amount!=-b.amount LIMIT 1`).get();
+          const missing=db.prepare(`SELECT 1 FROM movements WHERE
+            (kind='deposit' AND NOT EXISTS(SELECT 1 FROM deposits WHERE id=ref)) OR
+            (kind='purchase' AND NOT EXISTS(SELECT 1 FROM purchases WHERE id=ref)) LIMIT 1`).get();
+          check(!deposits&&!sales&&!missing,'订单与项目钱包流水不一致');
+        }
         if(version>=5) {
           const orphan=db.prepare('SELECT count(*) n FROM coverage c JOIN requests r ON r.id=c.request JOIN subscriptions s ON s.id=c.subscription WHERE r.project!=s.project OR c.reserved>r.reserved').get().n;
           const diff=db.prepare('SELECT count(*) n FROM cycles a WHERE (a.charged,a.held)!=(SELECT coalesce(sum(min(r.charged,c.reserved)),0),coalesce(sum(min(r.hold,c.reserved)),0) FROM coverage c JOIN requests r ON r.id=c.request WHERE c.subscription=a.subscription AND c.start=a.start)').get().n;
@@ -115,8 +137,20 @@ export async function restore(dir,out,keyFile,master=process.env.NICEAPI_MASTER_
       const releases=db.run("UPDATE price_releases SET status='conflict',finished=?,issue=? WHERE status='scheduled'",t,'从备份恢复，原调价计划已停止，请核对后重新排期').changes;
       const site=db.setting('statusPage');
       if(site?.enabled)db.set('statusPage',{...site,enabled:false,updated:t,version:site.version+1});
+      const landing=db.setting('landingPage');
+      if(landing?.published)db.set('landingPage',{...landing,published:false,updated:t,version:landing.version+1});
+      const rules=db.setting('rewardRules');
+      if(rules)db.set('rewardRules',{...rules,referrals:false,daily:0,version:rules.version+1});
+      db.run('DELETE FROM referral_links');
+      let checkouts=0;
+      for(const {key,value} of db.all("SELECT key,value FROM config WHERE key GLOB 'commerce:*'")){
+        const policy=parse(value);
+        if(!policy?.checkout)continue;
+        db.set(key,{...policy,checkout:false,provider:null,version:policy.version+1});
+        checkouts++;
+      }
       const monitors=pauseMonitors(db,'backup');
-      db.log('system','backup.restore','database',{monitors,version:info.version,records:info.requests,batches,releases,unpublished:!!site?.enabled});
+      db.log('system','backup.restore','database',{monitors,checkouts,version:info.version,records:info.requests,batches,releases,unpublished:!!site?.enabled,homepageHidden:!!landing?.published});
     });
     return verify(db.db);
   } finally {db.close();}
