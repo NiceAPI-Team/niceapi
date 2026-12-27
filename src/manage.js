@@ -9,6 +9,7 @@ import {
   visibleModels, batch, rollback, archiveModel
 } from './catalog.js';
 import { counts, invoice, sampleModel } from './money.js';
+import { preferences } from './preferences.js';
 import { simulate } from './simulation.js';
 import { inventory,statuses } from './inventory.js';
 import { provision } from './pools.js';
@@ -21,7 +22,12 @@ function state(ctx,user) {
   const { db } = ctx;
   const root = user.role === 'admin';
   const catalogStatus=root?statuses(db):null;
-  const available = root ? models(db) : visibleModels(db,projectKey(db,user)).map(({name,kind,rate,maxOutput,priceId,tuning})=>({name,kind,rate,maxOutput,priceId,enabled:true,nativeCount:tuning.allowCount}));
+  const available=(root?models(db):visibleModels(db,projectKey(db,user))).map(m=>{
+    const routingPreferences=preferences(m);
+    if(root)return {...m,routingPreferences};
+    const {name,kind,rate,maxOutput,priceId,tuning}=m;
+    return {name,kind,rate,maxOutput,priceId,enabled:true,nativeCount:tuning.allowCount,routingPreferences};
+  });
   return {
     clock:now(), date:dateKey(now(),db.zone), zone:db.zone, demo:ctx.demo,maxBody:ctx.maxBody,
     projects:projects(db,user), keys:listKeys(db,user), models:available,

@@ -1,6 +1,6 @@
 import {$,$$,h,store,show,icon,pill,badge,button,square,heading,section,empty,table,select,optionMap,field,input,numeric,note,dialog,form,foot,confirmAction,def,api,params,time,ago,num,ms,progress,searchBox,toggle,checkOf,choices,providers,logoText,toast,modelByName,usd,decimal,submit,copy,tabs,canEdit,isAdmin,dataOf} from './ui.js';
 
-import {amount} from './ui.js';
+import {amount,policy} from './ui.js';
 let active, pending;
 const quotes=new WeakMap();
 const checks=new WeakMap();
@@ -39,6 +39,7 @@ function play() {
       <div class="split"><h2>请求参数</h2>${square('reset-play','refresh','清空输入与结果')}</div>
       ${field('对话模型',select('model',options,name))}
       ${models.length>1?field('同时对比',select('second',{'':'不启用',...options},'','第二个模型'),'选择后会分别调用两个模型，各自结算。'):''}
+      <div id="play-preference">${preference(name)}</div>
       ${field('访问密钥',input('token',initial,'nk_…','password',true,h`autocomplete="off" autocapitalize="off" spellcheck="false"`),'仅本页临时使用，离开后清除。')}
       <div class="actions">
         ${store.me.demo?button('demo-key','生成演示密钥','key','small'):canEdit()?button('new-key','创建密钥','key','small'):''}
@@ -64,12 +65,21 @@ function play() {
 function blank() {
   return h`<div class="panel play-blank">${empty('terminal',store.me.demo?'试试本机模拟线路':'准备就绪',store.me.demo?'生成一把演示密钥，再点击流式发送。整个过程只使用本地模拟上游。':'预检会计算预算上限，不调用上游。发送会按实际用量计费。')}</div>`;
 }
+function preference(name,second='',current='') {
+  const primary=modelByName(name)?.routingPreferences||[];
+  const extra=modelByName(second)?.routingPreferences||[];
+  const shared=second?primary.filter(p=>extra.includes(p)):primary;
+  if(!shared.length)return '';
+  return field('本次路由偏好',select('preference',{'':'使用模型默认值',...Object.fromEntries(shared.map(p=>[p,policy[p]]))},current),
+    second?'仅列出两个模型共同开放的选项。':'保持售价和访问范围不变。');
+}
 function getHeaders(f) {
   const key=f.elements.token.value.trim();
   if(!/^nk_[\w-]{30,90}$/.test(key))throw new Error('请提供有效的 NiceAPI 密钥。');
   const session=f.elements.session?.value.trim()||'';
   const limit=f.elements.requestBudget.value.trim();
-  return {'Content-Type':'application/json',Authorization:'Bearer '+key,...(session?{'X-NiceAPI-Session':session}:{}),...(limit?{'X-NiceAPI-Max-USD':limit}:{})};
+  const preferred=f.elements.preference?.value;
+  return {'Content-Type':'application/json',Authorization:'Bearer '+key,...(preferred?{'X-NiceAPI-Preference':preferred}:{}),...(session?{'X-NiceAPI-Session':session}:{}),...(limit?{'X-NiceAPI-Max-USD':limit}:{})};
 }
 function clearThread(f) {
   threads.delete(f);
@@ -119,6 +129,7 @@ async function estimate(_,btn) {
       ${r.redactions?note('按项目规则，发送前将替换 '+Object.values(r.redactions).reduce((s,n)=>s+n,0)+' 处敏感信息。','warn'):''}
       <dl>${def('预留上限','$'+r.reserve)}${def('当前可用额度',r.available==null?'不限':'$'+r.available)}
         ${+r.subscription_reserve?def('其中套餐预留','$'+r.subscription_reserve):''}${+r.wallet_reserve?def('其中余额预留','$'+r.wallet_reserve):''}
+        ${r.preference!=='default'?def('本次路由偏好',policy[r.preference]):''}
         ${def('输入估计 / 输出上限',r.input_estimate+' / '+r.max_output)}${def('当前价表','#'+r.price_version)}</dl></section>`)}
     <p>输入按请求字节和消息开销保守估计。结算使用供应商返回的用量，预留差额会释放。</p>
     </div>`);
@@ -248,11 +259,16 @@ export const actions={
   'lab-quote':(_,btn)=>{const f=btn.form;return runLab(f,dataOf(f),getHeaders(f),true);},
   language:v=>{store.example.lang=v;renderCode();},'copy-snippet':()=>copy($('#snippet').textContent),
   'demo-key':demoKey,'check-key':checkKey,estimate,halt:()=>active?.abort(),
-  'reset-play':()=>{const f=$('[data-form=prompt]');checks.delete(f);quotes.delete(f);clearThread(f);f.reset();f.elements.token.value='';$('#key-info').hidden=true;show($('#play-results'),blank());}
+  'reset-play':()=>{const f=$('[data-form=prompt]');checks.delete(f);quotes.delete(f);clearThread(f);f.reset();show($('#play-preference',f),preference(f.elements.model.value));f.elements.token.value='';$('#key-info').hidden=true;show($('#play-results'),blank());}
 };
 export const forms={prompt,lab:(f,d)=>runLab(f,d,getHeaders(f))};
 export function change(el) {
   labChange(el);
+  if(el.form?.dataset.form==='prompt'&&['model','second'].includes(el.name)){
+    const f=el.form;
+    checks.delete(f);
+    show($('#play-preference',f),preference(f.elements.model.value,f.elements.second?.value,f.elements.preference?.value));
+  }
   if(el.form?.dataset.form==='prompt'&&el.name==='carry'&&!el.checked)clearThread(el.form);
   if(el.name==='code-kind'){store.example.kind=el.value;renderCode();}
 }

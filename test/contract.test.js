@@ -1,0 +1,98 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {lab,chat} from './helper.js';
+import {modelKinds} from '../src/protocol.js';
+
+const require=createRequire(import.meta.url);
+async function checker(doc){
+  if(!process.env.NICEAPI_VALIDATE_OAS)return ()=>{};
+  await require('@apidevtools/swagger-parser').validate(structuredClone(doc));
+  const Ajv=require('ajv/dist/2020');
+  const ajv=new Ajv({strict:false,validateFormats:false,allErrors:true});
+  return (schema,payload,label)=>{
+    const verify=ajv.compile({components:doc.components,...schema});
+    assert.ok(verify(payload),label+' '+JSON.stringify(verify.errors));
+  };
+}
+test('下载的 OpenAPI 入口逐项发起实际 HTTP 请求，检查操作可用性和返回格式',async t=>{
+  const s=await lab(t),channels=[s.channel('open'),s.channel('native','anthropic'),s.channel('native2','gemini')];
+  const hidden='never-document-test';
+  for(const kind of modelKinds){
+    const name=kind==='chat'?'nice':kind;
+    s.model(kind==='chat'?channels:[channels[0]],{name,kind,rate:{mode:'request',each:'0.012345'},tuning:{allowCount:true,continuationHours:2,allowPreference:true}});
+  }
+  s.model([channels[0]],{name:hidden});
+  const r=await fetch(s.url+'/openapi.json');
+  assert.equal(r.status,200);
+  assert.match(r.headers.get('content-type'),/application\/json/);
+  const doc=await r.json();
+  const source=JSON.stringify(doc);
+  for(const text of [hidden,s.k1.token,s.fake.url,'fixture-test-only','/api/setup'])assert.ok(!source.includes(text));
+  const check=await checker(doc),operations=new Map(),completed=new Set();
+  for(const [path,item] of Object.entries(doc.paths))for(const [method,op] of Object.entries(item)){
+    assert.ok(!operations.has(op.operationId),'duplicate operation '+op.operationId);
+    operations.set(op.operationId,{path,method,op});
+  }
+  async function run(id,data,headers={},values={},expected=200){
+    const {op,path,method}=operations.get(id);
+    let url=path.replace(/\{(\w+)\}/g,(_,name)=>encodeURIComponent(values[name]??'nice'));
+    if(id==='streamGenerateContent')url+='?alt=sse';
+    const request={method:method.toUpperCase(),headers:{authorization:'Bearer '+s.k1.token,...headers}};
+    const form=op.requestBody?.content['multipart/form-data'];
+    if(form){
+      check(form.schema,data,id+' form');
+      request.body=new FormData();
+      for(const [name,value] of Object.entries(data)){
+        if(name==='image'||name==='file')request.body.append(name,new Blob(['fixture']),value);
+        else request.body.append(name,value);
+      }
+    }else if(data){
+      if(expected===200)check(op.requestBody.content['application/json'].schema,data,id+' body');
+      request.headers['content-type']='application/json';
+      request.body=JSON.stringify(data);
+    }
+    const res=await fetch(s.url+url,request);
+    const mime=res.headers.get('content-type').split(';')[0];
+    const set=op.responses[expected]||op.responses.default;
+    const media=set.content[mime]??set.content[mime.split('/')[0]+'/*'];
+    assert.ok(media,'undocumented response type '+id+' '+mime);
+    const answer=mime==='application/json'?await res.json():await res.text();
+    assert.equal(res.status,expected,id+' '+JSON.stringify(answer?.error));
+    assert.ok(res.headers.get('x-request-id'));
+    check(media.schema,answer,id+' response');
+    if(expected===200)completed.add(id);
+    return answer;
+  }
+  const contents=[{role:'user',parts:[{text:'hi'}]}];
+  const idem={'Idempotency-Key':'request-1'};
+  const input={model:'responses',input:'hi'};
+  for(const op of ['listModels','getModel','listGeminiModels','getGeminiModel','usage'])await run(op);
+  await run('estimate',{request:chat});
+  await run('chat',chat,idem);
+  await run('chat',chat,idem,{},409);
+  await run('chat',{...chat,stream:true});
+  const list=await run('listRequests');
+  await run('getReceipt',null,{},list.data[0]);
+  await run('receiptByTag',null,idem);
+  await run('messages',chat);
+  await run('countMessages',chat);
+  const response=await run('responses',{...input,store:true});
+  await run('forgetResponse',{id:response.id});
+  await run('countResponses',input);
+  for(const action of ['generateContent','streamGenerateContent','countTokens'])await run(action,{contents});
+  for(const kind of ['embedding','moderation','speech'])await run(kind,{model:kind,input:'sample'});
+  await run('rerank',{model:'rerank',query:'text',documents:['text','data']});
+  await run('completion',{model:'completion',prompt:'sample'});
+  await run('image',{model:'image',prompt:'sample'});
+  await run('imageEdit',{model:'imageEdit',prompt:'sample',image:'fixture.png'});
+  for(const kind of ['transcription','translation'])await run(kind,{model:kind,file:'sample.wav'});
+  for(const suffix of ['','Ark','V1']){
+    const job=await run('video'+suffix,{model:'video',duration:5,resolution:'720p',generate_audio:false,content:[{type:'text',text:'sample'}]});
+    await run('listVideo'+suffix);
+    await run('getVideo'+suffix,null,{},job);
+  }
+  const remaining=[...operations.keys()].filter(id=>!completed.has(id));
+  assert.deepEqual(remaining,[]);
+  t.diagnostic('Validated '+completed.size+' operations'+(process.env.NICEAPI_VALIDATE_OAS?' with Swagger Parser and Ajv':''));
+});

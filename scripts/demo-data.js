@@ -26,7 +26,7 @@ export function seed(ctx,origin) {
     ...Object.entries({image:'0.04',imageEdit:'0.05',rerank:'0.001',speech:'0.015',transcription:'0.01',translation:'0.02',moderation:'0.001'})
       .map(([kind,each])=>({name:'sample/'+kind,kind,rate:{mode:'request',each},lanes:[lane(w,kind,{mode:'request',each:String(Number(each)/2)})]}))
   ];
-  for(const m of setting) if(!m.kind)m.tuning={allowCount:true};
+  for(const m of setting) if(!m.kind)m.tuning={...m.tuning,allowCount:true};
   batch(db,actor.name,{models:setting,reason:'建立演示模型目录'});
   batch(db,actor.name,{models:[{...setting[0],version:1,rate:token(1.25,5,.12)}],reason:'同步最新采购折扣'});
   saveProject(db,actor,{name:'研发工作区',version:1,budget:'450'},'default');

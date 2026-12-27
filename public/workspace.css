@@ -239,3 +239,9 @@ dialog.simulator{width:min(1100px,calc(100% - 38px));max-height:min(960px,94dvh)
 @media(min-width:901px){.simulator .form-body{height:min(760px,calc(94dvh - 190px))}.sim-fields,#sim-plan{overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}}
 @media(max-width:900px){.simulator .form-body{grid-template-columns:minmax(0,1fr)}.sim-fields{border-right:none;border-bottom:1px solid var(--line)}.sim-choices{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:610px){dialog.simulator{width:100%;max-width:100%;min-height:100dvh;max-height:100dvh;border-radius:0;border:0}.sim-fields,#sim-plan{padding:16px}.sim-fields .cols{grid-template-columns:repeat(2,minmax(0,1fr))}.sim-why{align-items:start;flex-wrap:wrap}.simulator footer{gap:6px}.simulator footer .btn{padding-inline:9px;font-size:12px}.simulator .route-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.ref-search{display:flex;align-items:center;gap:12px;padding:17px 22px;flex-wrap:wrap}
+.ref-search .search-box{flex:1;max-width:400px;min-width:220px}
+.ref-search select{width:auto}.ref-search small{margin-left:auto}
+.endpoint-path{border:0;padding:3px;color:var(--blue);background:transparent;text-align:left}
+.endpoint-path:hover{text-decoration:underline}.reference-table code{font-size:12.5px}
+@media(max-width:650px){.ref-search{padding:12px 16px}.ref-search .search-box{flex-basis:100%;max-width:none}.reference-table td:nth-child(3){white-space:normal;min-width:140px}}

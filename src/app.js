@@ -20,6 +20,8 @@ import { relay, sendJSON } from './relay.js';
 import { manage } from './manage.js';
 import { metrics } from './operations.js';
 import { permitted } from './teams.js';
+import { receipts } from './receipts.js';
+import { openapi } from './openapi.js';
 import { funding, publicCoverage } from './subscriptions.js';
 import { same } from './lib.js';
 import { usd, ceiling } from './money.js';
@@ -28,6 +30,7 @@ const mimes = {'.js':'text/javascript; charset=utf-8','.html':'text/html; charse
 function assets() {
   const dir = new URL('../public/',import.meta.url);
   const entries = new Map();
+  entries.set('/openapi.json',{type:'application/json; charset=utf-8',data:Buffer.from(JSON.stringify(openapi()))});
   for (const item of readdirSync(dir,{withFileTypes:true})) {
     const type = mimes[extname(item.name)];
     if (item.isFile() && type) entries.set('/'+item.name,{type,data:readFileSync(new URL(item.name,dir))});
@@ -192,6 +195,7 @@ async function serve(ctx,req,res) {
     }
     if (req.method==='GET') {
       if (path==='/v1/usage') return sendJSON(res,200,getUsage(ctx.db,key));
+      if(path==='/v1/requests'||path.startsWith('/v1/requests/'))return sendJSON(res,200,receipts(ctx.db,key,path,url.searchParams,req.headers));
       if (path==='/v1/models' || path==='/v1beta/models' || path.startsWith('/v1/models/') || path.startsWith('/v1beta/models/')) {
         const available=visibleModels(ctx.db,key);
         const render=(models,beta=false)=>{

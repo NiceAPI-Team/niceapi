@@ -64,6 +64,7 @@ docker compose logs gateway
 | 参与者 | 任务 | 实际行为 |
 | --- | --- | --- |
 | 应用开发者 | 接入与调试 | 查询授权模型和费率，调用前预检，双模型多轮对比，调试原生协议与文件上传，复制 cURL、Python、Node.js 或 PowerShell 示例。 |
+| SDK 开发者 | 导入与对账 | 下载 OpenAPI 3.1.1，搜索请求参数和响应格式。按[原请求或幂等标识找回收据](docs/api.md#断线后查收据)，查询原始用量、退款与净实付。 |
 | 多模态应用 | 媒体与文本服务 | [异步视频与规格计费](docs/tasks.md)、图像生成与编辑、语音合成、转写与翻译、向量、重排、内容审核和文本补全。 |
 | 项目管理员 | 访问和数据保护 | 限制允许的渠道和来源网段、识别并替换常见敏感文本、限定无状态调用、设置密钥轮换过渡期和提前停用。 |
 | 渠道管理员 | 自动调度 | 依照首字 P90、持续生成速度 P10、错误率和并发决定是否降级。可设置观测窗口、最少样本、探索流量和无达标线路时的行为。 |
@@ -105,5 +106,7 @@ node scripts/backup.js verify
 测试使用本机模拟服务。可选浏览器检查需要当前 Node 环境能加载 `playwright` 和 Chromium。运行 `npm run test:ui` 检查真实点击流程，或 `node scripts/browser.cjs home models channels logs` 导出亮色、暗色和移动端截图到 `artifacts/`。
 
 `npm run test:clients` 使用三家官方 Node SDK 通过 HTTP 调用本机临时网关，网关仅连接回环地址上的测试服务。测试环境需能加载 `openai@7.82.1`、`@anthropic-ai/sdk@1.25.0` 和 `@google/genai@3.12.0`，可在独立目录安装并设置 `NODE_PATH`。这些包不参与部署。检查覆盖模型发现、普通及流式响应、计数和媒体上传。真实上游的权限、价格、模型能力及网络延迟需要另行验证。
+
+`test/contract.test.js` 对下载到的每个 OpenAPI 操作实际发起本机 HTTP 调用。若独立测试环境能加载 `@apidevtools/swagger-parser@12` 和 `ajv@8`，设置 `NICEAPI_VALIDATE_OAS=1` 可额外验证规范与请求响应样本。
 
 核心代码位于 [src](src)，控制台位于 [public](public)，[品牌文件](brand/README.md)包含标志、矢量版本和使用说明。验证器设置页面按需加载本地的 [MIT 二维码组件](THIRD_PARTY_NOTICES.md)。

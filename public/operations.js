@@ -1,4 +1,5 @@
 import {$,$$,h,store,show,isAdmin,role,icon,pill,badge,button,square,heading,section,empty,table,select,optionMap,byId,field,input,note,dialog,form,foot,confirmAction,def,api,params,usd,time,ago,num,pct,ms,searchBox,policy,reason,toast,submit} from './ui.js';
+import {reference} from './reference.js';
 
 const activity={
   'pool.add':'扩充上游账号','channel.monitor':'更新目录检查','key.retire':'调整密钥过渡期',
@@ -79,18 +80,10 @@ async function health(signal) {
       </div>
     </div>`;
 }
-function settings() {
+async function settings(signal) {
   const {user,zone,expires,demo}=store.me;
   const d=store.data,base=location.origin+'/v1';
-  const paths=[
-    ['/v1/chat/completions','对话与流式聊天，可跨协议转换'],['/v1/messages','Anthropic 原生消息'],['/v1beta/models/{model}:generateContent','Gemini 原生生成，也支持 streamGenerateContent'],
-    ['/v1/responses','Responses 原生接口'],['/v1/embeddings','文本向量'],['/v1/rerank','重排序'],['/v1/images/generations','图像生成'],['/v1/audio/speech','文本转语音'],
-    ['/v1/images/edits','图像编辑 · 表单上传'],['/v1/audio/transcriptions','语音转写 · 表单上传'],['/v1/audio/translations','语音翻译 · 表单上传'],
-    ['/v1/moderations','内容审核'],['/v1/completions','文本补全'],
-    ['/v1/video/tasks','提交视频任务 · 方舟'],['/v1/video/tasks/{id}','查询视频任务 · GET'],
-    ['/v1/messages/count_tokens','Messages 输入计数'],['/v1/responses/input_tokens','Responses 输入计数'],['/v1beta/models/{model}:countTokens','Gemini 输入计数'],
-    ['/v1/models','查询当前密钥可用模型与价格'],['/v1/usage','查询密钥预算与预留'],['/v1/estimate','预检单次请求的预留上限']
-  ];
+  const index=await reference(signal);
   return h`${heading('使用与设置','接入地址、账户安全、使用规则和部署信息。')}
     <div class="flow">
       ${demo?note('这是本地演示，所有数据仅保存在内存中。请使用正式服务接入生产上游。','warn','alert'):''}
@@ -100,11 +93,10 @@ function settings() {
         <p>使用 NiceAPI 签发的访问密钥。服务商的原始密钥仅保存在上游渠道中。</p></div>
         <div class="panel access-box"><h2>个人账户</h2><dl>${def('用户名',user.name)}${def('权限',role[user.role])}${def('会话到期',time(expires,'long'))}${def('账单时区',zone)}</dl>
           <div class="actions">${button('theme','切换主题','moon')}${demo?'':h`${button('security','账号安全','lock')}${button('password','修改密码','key')}`}${button('logout','退出登录','logout','ghost')}</div></div></div>
-      ${section('接口索引',table(['路径','调用方式','用途'],paths.map(([url,label])=>h`<tr><td><code>${url}</code>${square('copy','copy','复制接口地址',location.origin+url)}</td>
-        <td>${pill(url==='/v1/usage'||url==='/v1/models'?'GET':'POST','blue')}</td><td>${label}</td></tr>`)))}
+      ${index}
       <div class="panel access-box"><h2>请求和账单</h2>
         <details><summary>为什么预留金额可能高于最终费用？</summary><p>系统用请求字节、消息开销和输出上限估算预留。请求完成后按供应商报告的用量和发起时冻结的价格结算，释放差额。凭据不完整时进入待核对。预留不会直接转成扣费。</p></details>
-        <details><summary>怎样防止同一个操作发两次？</summary><p>发送 Idempotency-Key 请求头。相同访问密钥再次使用同一标识会得到 409 和原请求编号。网关不保存完整响应，无法重放原文。已输出的流不会拼接其他服务商的回答。</p></details>
+        <details><summary>怎样防止同一个操作发两次？</summary><p>发送 Idempotency-Key 请求头。相同访问密钥再次使用同一标识会得到 409 和原请求编号。可用相同请求头调用 GET /v1/requests/by-idempotency-key 查回收据。网关不保存完整响应，无法重放原文。已输出的流不会拼接其他服务商的回答。</p></details>
         <details><summary>在哪里查看错误原因？</summary><p>响应头 x-request-id 可在请求记录中查询。日志不保存请求和回答正文。入账前的认证、请求格式和预算错误直接返回错误码。</p></details>
         ${isAdmin()?h`<details><summary>如何连接内网服务和监控系统？</summary><p>通过环境变量 NICEAPI_ALLOW_ORIGINS 精确指定受信任的来源。NICEAPI_METRICS_TOKEN 设为至少 24 个字符的独立随机令牌后，可通过 Bearer 认证读取 /metrics。服务环境发生变化时需重启。</p></details>`:''}
       </div>

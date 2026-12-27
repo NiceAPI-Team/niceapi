@@ -91,7 +91,11 @@ async function demo({page,ready,app,capture}) {
   await f.waitFor();
   assert.match(await field('token',f).inputValue(),/^nk_/);
   await act('check-key',f);await page.locator('#key-info:not([hidden])').waitFor();
+  await field('model',f).selectOption('nova-chat');
+  await field('preference',f).selectOption('latency');
+  await act('estimate',f);await page.locator('#play-results').getByText('低延迟优先').waitFor();
   await field('model',f).selectOption('nova-mini');
+  assert.equal(await f.locator('[name=preference]').count(),0);
   await field('second',f).selectOption('nova-chat');
   const pinned=[];
   page.on('request',req=>{if(req.url().endsWith('/v1/chat/completions'))pinned.push(req.headers()['x-niceapi-price-version']);});
@@ -119,6 +123,15 @@ async function demo({page,ready,app,capture}) {
   await nav('audit');await act('audit-detail');await modal.locator('pre').waitFor();await act('close',modal);
   await nav('settings');await act('snippet');await title('接入示例');
   await modal.locator('[data-value=python]').click();assert.match(await modal.locator('#snippet').innerText(),/os.environ/);
+  await act('close',modal);
+  await page.locator('[name=api-filter]').fill('/v1/video/tasks/{id}');
+  const taskRow=page.locator('#api-index tbody tr').first();
+  assert.match(await taskRow.innerText(),/GET/);
+  await act('api-detail',taskRow);await title('查询视频任务状态和结果');
+  await act('close',modal);
+  await page.locator('[name=api-filter]').fill('幂等');
+  await act('api-detail',page.locator('#api-index'));await title('按幂等标识找回收据');
+  await capture('api-detail',1320,900,false);
   await act('close',modal);
   await page.setViewportSize({width:390,height:844});
   await act('menu');await page.locator('nav [href="#logs"]').click();

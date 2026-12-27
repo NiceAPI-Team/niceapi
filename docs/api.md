@@ -36,12 +36,17 @@ if (preview.route_available && preview.budget_ok) {
 
 ## 中转接口
 
+`GET /openapi.json` 下载网关的 [OpenAPI 3.1.1](https://spec.openapis.org/oas/v3.1.1.html) 文件，服务器地址取当前服务根路径。文档不含账户、渠道、密钥或私有模型。在「使用与设置 → 接口索引」可按用途、路径、类别筛选。文件描述网关的公共参数与媒体类型，供应商特有字段和返回结构仍应核对对应原生文档。
+
 | 路径 | 支持的渠道 | 说明 |
 | --- | --- | --- |
 | `GET /v1/models` | 全部 | 当前授权模型、类型、输出上限、价表版本和费率 |
 | `GET /v1beta/models` | Gemini | 只列出绑定了启用的 Gemini 线路的别名 |
 | `GET /v1/models/{alias}` 或 `GET /v1beta/models/{alias}` | 授权范围内 | 单个模型详情。无权查看与不存在均返回 404 |
 | `GET /v1/usage` | 本机 | 当前密钥的周期、支出、预留、剩余预算和模型子预算，金额是美元十进制字符串 |
+| `GET /v1/requests` | 本机 | 当前逻辑密钥的请求记录，按时间倒序，支持按模型和状态筛选 |
+| `GET /v1/requests/{id}` | 本机 | 原请求的状态、计费明细、资金来源与退款 |
+| `GET /v1/requests/by-idempotency-key` | 本机 | 在请求头提供原始 `Idempotency-Key`，查询同一操作 |
 | `POST /v1/estimate` | 本机 | 传入 `{ "endpoint": "chat", "request": { ... } }`。可用线路与预算仅为当前快照，无扣费或占用，也不会验证供应商账号 |
 | `POST /v1/chat/completions` | OpenAI 兼容、Anthropic、Gemini | 文本、流式 SSE、部分图像输入、函数工具调用。一次只生成一个回答 |
 | `POST /v1/messages` | Anthropic | 原生消息和 SSE，接受 `x-api-key` |
@@ -133,6 +138,22 @@ await post('/responses/forget', {id:first.id})
 - 响应携带 `x-request-id`。非流式已结算请求还会返回 `x-niceapi-status` 与 `x-niceapi-charge-nano-usd`。流式请求在发送头部后结算，最终费用请以收据为准。
 - 单次请求只会在未发送下游事件且存在明确可切换错误时尝试备用线路。已输出的流中断时会发出错误事件，不与其他回答拼接。超时和中断若无法确认上游消耗，会保留预留。
 - 流式 Chat 会向兼容上游请求用量。下游显式传入 `"stream_options":{"include_usage":true}` 时才接收独立用量帧。只发角色或空 delta 的帧不计为首字。
+
+### 断线后查收据
+
+在提交前为一次业务操作生成一个稳定的幂等标识。保存响应头 `x-request-id`。流式响应发送头部时可能还没有结算结果。连接提前结束后可以只读取收据，不会触发第二次推理。
+
+```sh
+curl -sS "$NICEAPI_ORIGIN/v1/requests/by-idempotency-key" \
+  -H "Authorization: Bearer $NICEAPI_KEY" \
+  -H "Idempotency-Key: $ORIGINAL_OPERATION_ID"
+
+curl -sS "$NICEAPI_ORIGIN/v1/requests/$REQUEST_ID" -H "Authorization: Bearer $NICEAPI_KEY"
+```
+
+`status` 是账务状态。`pending` 仍在处理，`review` 表示等待核对，`confirmed` 与 `released` 分别为人工确认与释放。`outcome` 保留原执行结果，成功生成的回答也可能因为上游缺少用量而等待核对。金额以美元十进制字符串返回。`billing.lines` 是按原价表计算的项目，`uncovered` 是超出预留上限且由网关承担的部分。`before_credits` 减去 `credits` 等于 `charged`，`held` 是当前尚未结算的预留。`funding` 区分套餐、预付和常规预算。时间字段 `*_ms` 使用毫秒。
+
+列表接受 `model`、`status`、`limit`（默认 20，最大 100）和 `before`。将 `next_before` 作为下一页的 `before`，保持过滤条件一致。明细只允许同一逻辑密钥在同一项目内读取，轮换后保留历史，其他密钥和不存在的编号均返回 404。只有已创建预留记录的请求可以查到。查不到时请检查受理时间、凭据和幂等标识，不能据此断定上游已经终止。查询不返回内部备注、原始提示、实际回答或采购成本。
 
 ### 常见错误
 
