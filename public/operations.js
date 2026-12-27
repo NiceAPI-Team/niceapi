@@ -75,7 +75,7 @@ async function health(signal) {
       <div class="cols">
         ${section('常见失败',d.errors.length?table(['错误码','模型','次数',''],d.errors.map(e=>h`<tr><td>${e.error}</td><td>${e.model}</td><td>${e.n}</td>
           <td>${square('error-logs','right','查看错误',e.model+'|'+e.error)}</td></tr>`)):empty('check','未记录失败','过去 24 小时没有已入账的失败调用。'))}
-        ${section('本机运行信息',h`<dl class="panel-body">${def('Node.js',r.node)}${def('进程运行时间',num(r.uptime/3600,2)+' 小时')}
+        ${section('本机运行信息',h`<dl class="panel-body">${def('NiceAPI','v'+store.me.version)}${def('Node.js',r.node)}${def('进程运行时间',num(r.uptime/3600,2)+' 小时')}
           ${def('SQLite 占用',num(r.bytes/1048576,2)+' MiB')}${def('最大请求体',num(r.maxBody/1048576)+' MiB')}
           ${def('Prometheus 指标',r.prometheus?'已开启':'未开启')}${def('存活检查','/healthz')}</dl>`)}
       </div>

@@ -1,3 +1,4 @@
+import {version} from './version.js';
 import { createApp } from './app.js';
 import { options, exclusive, shutdown } from './runtime.js';
 
@@ -9,7 +10,7 @@ try {
   app = createApp(opts);
   const url = await app.listen(opts.port,opts.host);
   shutdown(app,unlock);
-  console.log('NiceAPI  ·  '+url+'  ·  '+app.ctx.db.zone);
+  console.log('NiceAPI v'+version+'  ·  '+url+'  ·  '+app.ctx.db.zone);
   if (app.ctx.setup) console.log('首次初始化口令（请妥善保管）  '+app.ctx.setup);
 } catch (error) {
   await app?.close();

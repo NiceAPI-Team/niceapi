@@ -52,7 +52,7 @@ if (preview.route_available && preview.budget_ok) {
 | `POST /v1/chat/completions` | OpenAI 兼容、Anthropic、Gemini | 文本、流式 SSE、部分图像输入、函数工具调用。一次只生成一个回答 |
 | `POST /v1/messages` | Anthropic | 原生消息和 SSE，接受 `x-api-key` |
 | `POST /v1beta/models/{alias}:generateContent` | Gemini | 接受 `x-goog-api-key`，流式使用 `:streamGenerateContent?alt=sse` |
-| `POST /v1/responses` | OpenAI 兼容 | 原生 Responses 和 SSE，要求对应渠道也提供此接口 |
+| `POST /v1/responses` | OpenAI 兼容 | 原生 Responses 和 SSE。对话模型也可逐线路配置[双向转换](#chat-与-responses-双向转换) |
 | `POST /v1/embeddings` | OpenAI 兼容、Gemini | 文本向量，按输入用量、按次或免费，支持指定维度、float 和 base64 |
 | `POST /v1beta/models/{alias}:embedContent` | Gemini | 单条向量，可带文本或上游支持的媒体片段 |
 | `POST /v1beta/models/{alias}:batchEmbedContents` | Gemini | 同步批量向量，一批 1 至 100 条 |
@@ -86,6 +86,14 @@ curl http://127.0.0.1:4198/v1/audio/transcriptions \
 ```
 
 `/v1/estimate` 不连接上游。`endpoint` 可填 `chat`、`responses`、`messages`、`generate`、`completion`、`embedding`、`embedContent`、`batchEmbedContents`、`rerank`、`moderation`、`speech`、`image`、`imageEdit`、`transcription`、`translation`、`countMessages`、`countResponses` 或 `countGenerate`。上传类预检仅需 JSON 表单参数，不检查文件和上游实际解码。Gemini 可用顶层 `model` 指定别名。
+
+### Chat 与 Responses 双向转换
+
+在「模型与定价」编辑**对话**模型，给每条 OpenAI 兼容线路指定上游对话接口。默认保持客户端协议。如果上游仅开放 Chat Completions，可选择「仅 Chat Completions」供 Responses 请求使用。反向转换选择「仅 Responses」。原生请求仍走原生接口。管理员可以在同一模型的不同线路中混合设置。独立的 Responses 类型仍然只开放自己的原生接口。
+
+支持单轮或完整历史、系统指令、文本和用户图片、函数型工具和调用结果、JSON 输出约束、推理强度、普通及流式返回。工具参数保留原始字符串，响应中的增量和结束快照按项目标识合并。未指定参数的函数仍会生成空对象参数定义。明文推理摘要与 `reasoning_content` 之间的映射取决于上游实现。无法转换的参数会在预留前跳过对应线路，保留支持它们的原生线路。加密推理状态、服务端续接、内置搜索、音频、部分高级选项需要原生协议。转换流的累计正文、工具参数等采用 8 MiB 保护上限。
+
+预检 `POST /v1/estimate` 返回可用线路涉及的 OpenAI 协议转换目标 `conversions`。若全部不兼容，`conversion_issue` 可说明阻塞字段。实际调用前重新校验。某些模型即使接受相同格式，其工具执行和严格模式的语义也可能不同。正式使用前用同一组业务样本验证。`GET /v1/requests/{id}` 的 `converted_to` 给出最后一次尝试的 OpenAI 转换目标，未进行这种转换时为 `null`。计费使用对外模型的单份价格快照与真实上游用量，缺失用量仍遵循待核对规则。
 
 三种厂商计数会把请求实际发往上游，需管理员为对话或 Responses 模型勾选「开放厂商 Token 计数」。该选项默认关闭。计数仍校验授权、限流和并发，按单独的免费记录记账，计数结果不会重复累加到推理用量中。请先确认上游价格和支持情况。独立计数时的采购成本记为未知。体验台多轮对话只在当前表单内暂存，每个模型最近 6 轮，最多 12 个模型。切换密钥、清空、刷新、切换体验模式或离开页面会清空上下文。重新发送的上下文会计入下一次费用。
 
@@ -140,12 +148,22 @@ await post('/responses/forget', {id:first.id})
 
 偏好不会改动调用方价格、能力限制、尝试上限、项目出口白名单、会话续接绑定或质量门槛。无效或未开放的值会在发送给上游之前返回 HTTP 400。未开放时错误码为 `preference_unavailable`。预检响应的 `preference` 和推理响应的同名请求头会确认采用的选项。供应商不会收到此请求头。
 
+### 首字等待上限
+
+对话模型的「智能调度」里可设首字等待上限，单位毫秒，默认 0 关闭，开启范围 100 到 120000。首字 P90 目标筛选历史表现较好的线路，首字等待上限处理本次请求遇到的停顿。只有最多尝试次数大于 1 且当前具备多条可用线路时，首条线路生效。
+
+适用于 `/v1/chat/completions` 的纯文本流式请求。仅接受普通 system、developer、user、assistant 文本消息与常规输出长度、采样、推理强度及流式用量参数。工具、多模态、上游会话存储或未知扩展参数都跳过此功能。应用可从预检的 `first_content_limit_ms` 读取本次是否启用，返回 `null` 表示未启用。
+
+从首条线路发起请求起开始计时。空角色和空内容暂存在网关，不会提前发送给客户端。等待超限或上游在输出前只返回空事件时，网关先取消这次连接，复核权限后再试备选。已经输出内容、客户端取消、明确的安全拦截和输出长度截断均不会按此规则重发。后续线路沿用正常渠道超时。当前请求仍仅有一张收据，按最终线路结算，`first_content_switched` 反映是否实际发生这种切换。
+
+上游取消不保证免单。可能有额外上游开销的切换会标记在管理员请求轨迹内，采购成本保留为未知，避免高估毛利。长推理模型应先观察其正常首字分布，再决定是否开启。
+
 ### 重试和标识
 
 - `X-NiceAPI-Session` 用于会话亲和，可使用不含客户隐私的短标识。作用域是访问密钥和会话的组合。
 - `Idempotency-Key` 最长 160 个字符。同一密钥重复使用时返回 409 和原请求编号。轮换密钥不重置已用标识。记录不保存原始响应，因此不会重放原文。
 - 响应携带 `x-request-id`。非流式已结算请求还会返回 `x-niceapi-status` 与 `x-niceapi-charge-nano-usd`。流式请求在发送头部后结算，最终费用请以收据为准。
-- 单次请求只会在未发送下游事件且存在明确可切换错误时尝试备用线路。已输出的流中断时会发出错误事件，不与其他回答拼接。超时和中断若无法确认上游消耗，会保留预留。
+- 单次请求只会在未发送下游事件且存在明确可切换错误或满足首字等待切换规则时尝试备用线路。已输出的流中断时会发出错误事件，不与其他回答拼接。超时和中断若无法确认上游消耗，会保留预留。
 - 流式 Chat 会向兼容上游请求用量。下游显式传入 `"stream_options":{"include_usage":true}` 时才接收独立用量帧。只发角色或空 delta 的帧不计为首字。
 
 ### 断线后查收据

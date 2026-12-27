@@ -12,6 +12,11 @@ async function verify(){
   const paths=[];
   try{
     seed(app.ctx,upstream.url);
+    const {batch}=await import('../src/catalog.js');
+    const channel=app.ctx.db.get("SELECT id FROM channels WHERE provider='openai' LIMIT 1").id;
+    const models=['chat','responses'].map(dialect=>({name:'only-'+dialect,kind:'chat',rate:{mode:'request',each:'0.01'},
+      lanes:[{channel,upstream:'chat-model',dialect}]}));
+    batch(app.ctx.db,'Lin',{models});
     const apiKey=saveKey(app.ctx.db,{name:'Lin',role:'admin'},{name:'sdk-test',project:'default'}).token;
     const origin=await app.listen();
     global.fetch=(input,options)=>{
@@ -43,6 +48,18 @@ async function verify(){
     const response=await client.responses.create({model:'sample/respond',input:'Hi'});
     assert.ok(response.output_text);
     assert.equal((await client.responses.inputTokens.count({model:'sample/respond',input:'Hi'})).input_tokens,16);
+    const bridged=await client.responses.create({model:'only-chat',input:'Hello'});
+    assert.equal(bridged.output_text,text);
+    const session=client.responses.stream({model:'only-chat',input:'Hello'});
+    const final=await session.finalResponse();
+    assert.equal(final.output_text,text);
+    assert.ok(final.usage.total_tokens);
+    const viaRes=await client.chat.completions.create({model:'only-responses',messages});
+    assert.equal(viaRes.choices[0].message.content,text);
+    const streamed=await client.chat.completions.stream({model:'only-responses',messages,stream_options:{include_usage:true}}).finalChatCompletion();
+    assert.equal(streamed.choices[0].message.content,text);
+    assert.equal(streamed.usage.total_tokens,171);
+    console.log('OpenAI: two-way Chat and Responses translation including official final-response accumulators OK');
     const embedding=await client.embeddings.create({model:'vector-3',input:'hi',encoding_format:'float'});
     assert.ok(embedding.data[0].embedding.length>0);
     assert.equal((await client.moderations.create({model:'sample/moderation',input:'test'})).results[0].flagged,false);

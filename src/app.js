@@ -16,7 +16,7 @@ import { videoPaths } from './video.js';
 import { JobWorker,jobPage } from './jobs.js';
 import { InventoryChecks } from './inventory.js';
 import { clientAddress,compileNetworks,protect,allowedLanes } from './policy.js';
-import { requestPlan, priceCheck } from './capabilities.js';
+import { firstWait, requestPlan, priceCheck } from './capabilities.js';
 import { preferred, preferences } from './preferences.js';
 import { relay, sendJSON } from './relay.js';
 import { manage } from './manage.js';
@@ -73,12 +73,12 @@ function estimate(ctx,key,data,headers) {
   const condition=priceCheck(headers,model,req,true);
   const session=headers['x-niceapi-session'];
   const seed=key.id+':'+(session?str(session,'会话标识',160):'');
-  const {candidates,required}=requestPlan(ctx.router,model,lanes,req,{preview:true,seed});
+  const {candidates,required,conversions,conversionIssue}=requestPlan(ctx.router,model,lanes,req,{preview:true,seed});
   const limit=ceiling(model.rate,req.input,req.output);
   const {funds,available,constraint}=budgetForecast(ctx.db,key,name);
   return {model:name,preference:headers['x-niceapi-preference']||'default',price_version:model.priceId,currency:'USD',reserve:usd(limit),available:usd(available),constraint,history_estimate:req.history??0,redactions,
     selection:model.rate.mode==='variant'?model.rate:undefined,
-    ...condition,required,budget_ok:!funds.paused&&(available==null||limit<=available),route_available:candidates.length>0,input_estimate:req.input,max_output:req.output,
+    ...condition,first_content_limit_ms:firstWait(model,req,candidates)||null,conversions,conversion_issue:conversionIssue,required,budget_ok:!funds.paused&&(available==null||limit<=available),route_available:candidates.length>0,input_estimate:req.input,max_output:req.output,
     subscription_reserve:usd(funds.s?.active?Math.min(funds.s.available,limit):0),wallet_reserve:usd(funds.wallet?Math.max(0,limit-(funds.s?.available??0)):0)};
 }
 async function body(ctx,req,max,endpoint) {

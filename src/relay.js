@@ -7,7 +7,7 @@ import { bindContext, mapResponse, remember } from './continuity.js';
 import { protect,allowedLanes } from './policy.js';
 import { acceptTask } from './jobs.js';
 import { taskId } from './video.js';
-import { requestPlan, priceCheck } from './capabilities.js';
+import { firstWait, requestPlan, priceCheck } from './capabilities.js';
 import { preferred } from './preferences.js';
 import { upstreamJSON } from './transport.js';
 import { streamReply, streamFailure } from './stream.js';
@@ -103,6 +103,7 @@ export async function relay(ctx, request, res, input, token, job) {
   res?.once('close', close);
   if (res?.destroyed) ctrl.abort();
   const trail = [];
+  const wait=firstWait(model,req,choices);
   let lastError = new Fault(503,'no_route','没有空闲线路');
   let final = { status:'failed', error:lastError.code, code:503, trail };
   let response;
@@ -125,18 +126,23 @@ export async function relay(ctx, request, res, input, token, job) {
       if (!router.acquire(channel,slot)) continue;
       const started = now();
       const timer = AbortSignal.timeout(channel.timeout * 1000);
-      const signal = AbortSignal.any([timer,ctrl.signal]);
+      const early=wait&&trail.length===0?new AbortController():null;
+      const signal = AbortSignal.any(early?[timer,ctrl.signal,early.signal]:[timer,ctrl.signal]);
       const state = { delivered:false, started:false, finalUsage:false };
+      const deadline=early?setTimeout(()=>{if(!state.started)early.abort();},wait):null;
+      deadline?.unref();
       const attempt = { id:channel.id, name:channel.name, version:channel.version, priority:option.priority, upstream:lane.upstream,
         policy:model.policy, share:option.share, flags:option.flags, exploring:option.exploring, cold:option.cold, rank:option.rank };
       trail.push(attempt);
+      if(early)attempt.firstLimit=wait;
       if(req.retiring)attempt.retiring=true;
       if(request.headers['x-niceapi-preference'])attempt.preference=request.headers['x-niceapi-preference'];
       if(req.redactions)attempt.redactions=req.redactions;
-      const shared = { channel, upstream:lane.upstream, wholesale:req.counting?null:lane.cost, trail };
+      const shared = { channel, upstream:lane.upstream, wholesale:req.counting||trail.some(a=>a.uncertainCost)?null:lane.cost, trail };
       let health = 'ignore', retryAfter = 0, responseStream, dispatched = false;
       try {
         const target = outgoing(req, lane);
+        if(target.bridge)attempt.bridge=target.bridge;
         const apiKey = db.vault.open(channel.secret, channel.id);
         signal.throwIfAborted();
         dispatched = true;
@@ -148,7 +154,7 @@ export async function relay(ctx, request, res, input, token, job) {
         }
         if (req.stream) {
           check(String(responseStream.headers['content-type']).toLowerCase().includes('text/event-stream'), '上游未返回事件流', 'invalid_stream', 502);
-          await streamReply(req,channel,responseStream,res,ticket,signal,state);
+          await streamReply(req,channel,responseStream,res,ticket,signal,state,target.bridge);
         } else if(video){
           state.remoteTask=taskId(await upstreamJSON(responseStream));
         } else if(transcriptText(req)) {
@@ -163,7 +169,7 @@ export async function relay(ctx, request, res, input, token, job) {
           check(/^audio\/[a-z0-9.+-]+$|^application\/octet-stream$/i.test(mime),'无效音频类型','invalid_response',502);
           response = { type:mime, body:await binary(responseStream) };
         } else {
-          const answer = incoming(req,channel,await upstreamJSON(responseStream),rid);
+          const answer = incoming(req,channel,await upstreamJSON(responseStream),rid,target.bridge);
           mapResponse(req,state,answer.payload);
           state.usage = answer.usage;
           state.returned = answer.returned;
@@ -177,13 +183,17 @@ export async function relay(ctx, request, res, input, token, job) {
       } catch (error) {
         const canceled = ctrl.signal.aborted;
         const timeout = timer.aborted;
+        const expired=early?.signal.aborted&&!state.started&&!canceled;
+        const stalled=!!early&&!state.started&&(expired||error.code==='empty_response');
+        if(stalled&&dispatched)attempt.uncertainCost=true;
         const beforeConnect = refused.has(error.code) || error.code === 'unsafe_url' || error.code === 'blocked_origin';
         const directFailure = attempt.http != null && (attempt.http < 200 || attempt.http >= 300);
         const ambiguousTask=video&&dispatched&&!beforeConnect&&(!directFailure||attempt.http>=500||attempt.http===408);
         const definite = !ambiguousTask&&(!dispatched || directFailure || beforeConnect || error.code === 'error_envelope' || error.code === 'stream_error' && !state.started);
-        const retryable = !ambiguousTask&&!canceled && !timeout && !state.started &&
-          (failover.has(attempt.http) || refused.has(error.code) || error.code === 'stream_error' || error.code === 'error_envelope');
+        const retryable = !ambiguousTask&&!canceled && (!timeout||expired) && !state.started &&
+          (stalled || failover.has(attempt.http) || refused.has(error.code) || error.code === 'stream_error' || error.code === 'error_envelope');
         if (canceled) lastError = new Fault(499, 'client_cancelled','客户端取消请求');
+        else if(expired)lastError=new Fault(504,'first_content_timeout','首条线路没有在等待上限内返回有效内容');
         else if (timeout) lastError = new Fault(504, 'upstream_timeout','上游超时');
         else if (error instanceof Fault) lastError = error;
         else lastError = new Fault(502, beforeConnect ? 'connection_failed' : 'upstream_io','与上游通信失败');
@@ -196,6 +206,7 @@ export async function relay(ctx, request, res, input, token, job) {
           uncertain:!definite, returned:state.returned, ttft:state.ttft };
         if (!more) break;
       } finally {
+        if(deadline)clearTimeout(deadline);
         attempt.elapsed = now() - started;
         if (responseStream && !responseStream.complete) responseStream.destroy();
         attempt.ttft=state.ttft==null?null:Math.max(0,ticket.ts+state.ttft-started);

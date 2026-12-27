@@ -1,7 +1,7 @@
 <p align="center"><img src="brand/avatar.png" width="84" height="84" alt="NiceAPI"></p>
 <h1 align="center">NiceAPI</h1>
 <p align="center">面向开发者与团队的轻量 AI 网关。让模型接入、智能调度和服务运营更简单。</p>
-<p align="center"><a href="#快速体验">快速体验</a> · <a href="#正式运行">正式运行</a> · <a href="docs/api.md">接口说明</a> · <a href="docs/operations.md">运维手册</a> · <a href="docs/research.md">设计依据</a></p>
+<p align="center"><a href="https://github.com/NiceApi-Team/niceapi/releases">下载测试版</a> · <a href="#快速体验">快速体验</a> · <a href="#正式运行">正式运行</a> · <a href="docs/api.md">接口说明</a> · <a href="docs/operations.md">运维手册</a> · <a href="docs/research.md">设计依据</a></p>
 
 NiceAPI 将不同的上游整理成稳定的对外模型名。应用只持有网关密钥，运营人员可以在不修改应用代码的情况下切换上游、调整策略和管理预算。单进程、SQLite 和浏览器原生界面，生产运行不需要额外的 npm 包、Redis 或单独的前端构建。
 
@@ -9,7 +9,9 @@ NiceAPI 将不同的上游整理成稳定的对外模型名。应用只持有网
 
 ## 快速体验
 
-使用 Windows x64 免安装包时，请先完整解压到可写目录，再双击 `NiceAPI-Demo.cmd` 体验。双击 `NiceAPI.cmd` 启动正式实例。两者的数据隔离。见[免安装包说明](docs/windows.md)。
+当前为 **v0.1.0-alpha.1 测试版**，建议用隔离的数据目录进行验证。前往 [GitHub Releases](https://github.com/NiceApi-Team/niceapi/releases/tag/v0.1.0-alpha.1) 下载对应系统和架构的免安装包，核对 SHA-256 后再解压。参见[下载和启动说明](docs/releases.md)。
+
+Windows 双击 `NiceAPI-Demo.cmd` 体验，`NiceAPI.cmd` 启动正式实例。Linux 和 macOS 在解压后的目录运行 `./niceapi demo` 或 `./niceapi start`。演示和实际数据隔离。
 
 使用源码时需要 **Node.js 24.14 或更新的 24.x**。克隆仓库后在项目根目录运行以下命令。
 
@@ -67,13 +69,13 @@ docker compose logs gateway
 
 | 参与者 | 任务 | 实际行为 |
 | --- | --- | --- |
-| 应用开发者 | 接入与调试 | 查询授权模型和费率，调用前预检，双模型多轮对比，调试原生协议与文件上传，复制 cURL、Python、Node.js 或 PowerShell 示例。 |
+| 应用开发者 | 接入与调试 | [Chat / Responses 双向转换](docs/api.md#chat-与-responses-双向转换)、查询授权模型和费率，调用前预检，双模型多轮对比，调试原生协议与文件上传，复制 cURL、Python、Node.js 或 PowerShell 示例。 |
 | SDK 开发者 | 导入与对账 | 下载 OpenAPI 3.1.1，搜索请求参数和响应格式。按[原请求或幂等标识找回收据](docs/api.md#断线后查收据)，查询原始用量、退款与净实付。 |
 | 离线评测与数据处理 | [异步批处理](docs/batches.md) | 按行输入或用 SDK 上传 JSONL，预览整批金额、限制价格、跨会话取回结果、取消剩余请求、导出从未受理的行。 |
 | 分析与财务人员 | [用量分析与退款](docs/insights.md) | 项目、密钥、渠道、模型和接口联动。对比费用、质量分位、时段高峰、缓存读写和错误分布。按到账或原请求核对退款。 |
 | 多模态应用 | 媒体与文本服务 | [异步视频与规格计费](docs/tasks.md)、图像生成与编辑、语音合成、转写与翻译、[Gemini 与 OpenAI 向量](docs/api.md#向量接口)、重排、内容审核和文本补全。 |
 | 项目管理员 | 访问和数据保护 | 限制允许的渠道和来源网段、识别并替换常见敏感文本、限定无状态调用、设置密钥轮换过渡期和提前停用。 |
-| 渠道管理员 | 自动调度 | 依照首字 P90、持续生成速度 P10、错误率和并发决定是否降级。可设置观测窗口、最少样本、探索流量和无达标线路时的行为。 |
+| 渠道管理员 | 自动调度 | 依照首字 P90、持续生成速度 P10、错误率和并发决定是否降级。可设置观测窗口、最少样本、探索流量和无达标线路时的行为。可选[本次首字等待上限](docs/api.md#首字等待上限)，纯文本流式对话卡住时切换备用。 |
 | 值班人员 | [备用线路主动实测](docs/operations.md#主动实测) | 选择仅手动或定时、空闲时优先、流式或非流式。逐线路限制次数和采购预算。可选用近期实测补充调度样本，真实请求优先。 |
 | 渠道管理员 | [账号组与目录检查](docs/operations.md#账号组和上游目录) | 批量增加独立账号，按原权重拆分或设置备用。逐个检查模型目录，自动对比新增和缺少的标识。 |
 | 价格管理员 | [定价台](docs/pricing.md) | 按行修改单价、批量调幅、按目标毛利推算、检查倒挂、近 7 天回放、定时发布、整批撤回。支持缓存、长上下文和规格价。 |

@@ -53,6 +53,7 @@ function getRate(d,p) {
   if(!out.input||!out.output||out.tier&&(!out.tier.input||!out.tier.output)) throw new Error('按 Token 计价时必须明确填写输入和输出单价，免费项目请填 0。');
   return out;
 }
+const canAdapt=(channel,kind)=>kind==='chat'&&store.data.channels.find(c=>c.id===channel)?.provider==='openai';
 function laneEditor(lane={},i) {
   const prefix='l'+i;
   const channel=lane.channel||store.data.channels[0]?.id||'';
@@ -64,6 +65,10 @@ function laneEditor(lane={},i) {
       ${field('上游模型名',input(prefix+'upstream',lane.upstream,'供应商模型标识','text',true))}
       ${field('优先级 ↑',numeric(prefix+'priority',lane.priority??1,1,1000))}
       ${field('权重',numeric(prefix+'weight',lane.weight??100,0,10000))}
+    </div>
+    <div data-dialect ${canAdapt(channel,store.variantKind)?'':'hidden'}>
+      ${field('上游对话接口',select(prefix+'dialect',{native:'保持客户端协议',chat:'仅 Chat Completions',responses:'仅 Responses'},lane.dialect||'native'),
+        '线路只支持一种接口时自动转换文本、函数工具与流式事件。需要保存会话等无法转换的请求会跳过这条线路。')}
     </div>
     <details><summary>能力与长度限制 ${lane.constraints?.context||lane.constraints?.output||lane.constraints?.exclude?.length?'· 已设置':'· 可选'}</summary>
       <div class="cols">
@@ -79,6 +84,9 @@ function strategy(m) {
   const p=m.policy||'adaptive',t=m.tuning||{};
   return h`<div class="cols">${field('选路策略',select('policy',policy,p))}${field('每次请求最多尝试几条线路',numeric('attempts',m.attempts??2,1,8))}</div>
     <p id="policy-description">${descriptions[p]}</p>
+    <div id="first-wait" ${(m.kind||'chat')==='chat'?'':'hidden'}>
+    ${field('首字等待上限 · 毫秒',numeric('firstContentMs',t.firstContentMs??0,0,120000),'0 关闭，可设 100 至 120000。仅限有备用线路的纯文本流式 Chat。首条线路超时或只返回空事件时，取消原连接再尝试备用。上游仍可能计费，采购成本将标为未知。')}
+    </div>
     <details id="auto-options" ${autoPolicies.includes(p)?'':'hidden'}><summary>调度目标与降级规则</summary>
       <div class="trio">
         ${field('首字 P90 上限 · ms',numeric('maxLatency',t.maxLatency??1800,25,600000))}
@@ -101,12 +109,14 @@ function editorValue(f,d) {
     rate:getRate(d,'sell'),
     tuning:{maxLatency:+d.maxLatency,minSpeed:+d.minSpeed,maxError:+d.maxError,minSamples:+d.minSamples,window:+d.window,explore:+d.explore,fallback:d.fallback,
       allowPreference:autoPolicies.includes(d.policy)&&checkOf(f,'allowPreference'),
+      firstContentMs:(prev?.kind||d.kind||'chat')==='chat'?+d.firstContentMs:0,
       allowCount:['chat','responses'].includes(prev?.kind||d.kind)&&checkOf(f,'allowCount'),
       vectorSize:(prev?.kind||d.kind)==='embedding'?+d.vectorSize:0,
       continuationHours:['chat','responses'].includes(prev?.kind||d.kind)?+d.continuationHours:0},
     lanes:$$('[data-lane]',f).map(el=>{
       const p=el.dataset.lane;
       return {channel:d[p+'channel'],upstream:d[p+'upstream'],priority:+d[p+'priority'],weight:+d[p+'weight'],cost:getRate(d,p+'cost'),
+        dialect:canAdapt(d[p+'channel'],prev?.kind||d.kind||'chat')?d[p+'dialect']:'native',
         constraints:{context:+d[p+'context'],output:+d[p+'outputLimit'],exclude:$$('input:checked[name="'+p+'exclude"]',el).map(x=>x.value)}};
     })
   };
@@ -243,7 +253,12 @@ export function change(el) {
   }
   if(el.name==='kind'&&$('#count-config'))$('#count-config').hidden=!['chat','responses'].includes(el.value);
   if(el.name==='kind'&&$('#vector-config'))$('#vector-config').hidden=el.value!=='embedding';
+  if(el.name==='kind'&&$('#first-wait'))$('#first-wait').hidden=el.value!=='chat';
   if(el.name==='kind'){changeKind(f,el.value);syncChoices();}
+  if(el.name==='kind'||el.name.endsWith('channel')){
+    const kind=store.editModel?.kind||f.elements.kind?.value||'chat';
+    for(const row of $$('[data-lane]',f))$('[data-dialect]',row).hidden=!canAdapt(f.elements[row.dataset.lane+'channel'].value,kind);
+  }
   const r=el.closest('.rate-editor');
   if(!r)return;
   if(el.name===r.dataset.prefix+'mode') {

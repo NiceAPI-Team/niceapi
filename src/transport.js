@@ -1,3 +1,4 @@
+import {version} from './version.js';
 import http from 'node:http';
 import https from 'node:https';
 import { lookup } from 'node:dns/promises';
@@ -55,7 +56,7 @@ export function client(allowed = new Set(), demo = false) {
       // Validate all resolved addresses, then connect to the selected one without
       // a second lookup. Preserve the original hostname for TLS and Host.
       const pinned = await target(url, allowed, signal);
-      const headers = { accept: 'application/json, text/event-stream', 'accept-encoding': 'identity', 'user-agent': 'NiceAPI/0.1' };
+      const headers = { accept: 'application/json, text/event-stream', 'accept-encoding': 'identity', 'user-agent': 'NiceAPI/'+version };
       if (channel.provider === 'anthropic') {
         if (apiKey) headers['x-api-key'] = apiKey;
         headers['anthropic-version'] = '2023-06-01';

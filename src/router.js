@@ -65,7 +65,7 @@ export class Router {
       });
       if(!cached&&snapshot)snapshot.set(channel,{h,obs});
       const {flags,cold}=assess(obs,tuning,stream);
-      const reason=!target?.enabled?'disabled':!weight?'zero_weight':!filter(target)?'protocol':
+      const reason=!target?.enabled?'disabled':!weight?'zero_weight':!filter(target,lane)?'protocol':
         constraintReason(lane,features,tokens-(sample.output||0),sample.output||0) || capacity(target,h,tokens)||
         (auto && flags.length && tuning.fallback==='strict'?'threshold':'');
       const estimate=cost?invoice(cost,sample).amount:null;
@@ -76,7 +76,7 @@ export class Router {
       const lottery=effective?-Math.log(Math.max(1e-12,rand))/effective:Infinity;
       const rank=policy==='cost'||policy==='economy'?estimate:
         auto ? performanceScore(policy,obs,tuning,h.inFlight/(target?.parallel||1),sample.output,stream) : 0;
-      return {channel,upstream,priority,weight,reason,latency:h.latency,inFlight:h.inFlight,rpm:h.rpm,tpm:h.tpm,estimate,
+      return {channel,...(lane.dialect?{dialect:lane.dialect}:{}),upstream,priority,weight,reason,latency:h.latency,inFlight:h.inFlight,rpm:h.rpm,tpm:h.tpm,estimate,
         metrics:obs,flags,cold,rank,effective,lottery,breach:auto && flags.length>0};
     });
     const eligible=rows.filter(r=>!r.reason);

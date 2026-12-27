@@ -17,6 +17,8 @@ artifacts/
 .vscode/
 .idea/
 *.bak
+__pycache__/
+*.pyc
 *.tgz
 *.zip
 *.tmp

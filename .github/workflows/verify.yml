@@ -1,6 +1,12 @@
 name: Verify NiceAPI
 on:
   workflow_dispatch:
+    inputs:
+      portable:
+        description: 'Check all portable packages on native runners'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -35,3 +41,56 @@ jobs:
           docker exec niceapi-check node scripts/backup.js verify /data
           docker exec niceapi-check sh -c 'node scripts/backup.js restore /data/backups/* /data/recovered /data/master.key'
           docker exec niceapi-check node scripts/backup.js verify /data/recovered
+
+  portable:
+    if: inputs.portable
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-x64
+            archive: node-v24.19.0-linux-x64.tar.xz
+          - os: macos-latest
+            target: macos-arm64
+            archive: node-v24.19.0-darwin-arm64.tar.gz
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+            archive: node-v24.19.0-linux-arm64.tar.xz
+          - os: macos-15-intel
+            target: macos-x64
+            archive: node-v24.19.0-darwin-x64.tar.gz
+          - os: windows-latest
+            target: windows-x64
+            archive: win-x64/node.exe
+          - os: windows-11-arm
+            target: windows-arm64
+            archive: win-arm64/node.exe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and verify isolated portable runtime
+        shell: bash
+        env:
+          NODE_ARCHIVE: ${{ matrix.archive }}
+          NICE_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/cache artifacts/unpack
+          fetch() {
+            curl --fail --silent --show-error --location --proto '=https' --retry 2 --max-time 120 "$1" -o "$2"
+          }
+          fetch "https://nodejs.org/dist/v24.19.0/$NODE_ARCHIVE" "artifacts/cache/${NODE_ARCHIVE/\//-}"
+          if [[ "$NICE_TARGET" == windows-* ]]; then
+            fetch "https://raw.githubusercontent.com/nodejs/node/v24.19.0/LICENSE" artifacts/cache/LICENSE
+            python -X utf8 scripts/distribute.py --cache artifacts/cache --target "$NICE_TARGET"
+            python -X utf8 -m zipfile -e artifacts/dist/*.zip artifacts/unpack
+          else
+            python3 scripts/distribute.py --cache artifacts/cache --target "$NICE_TARGET"
+            tar -xzf artifacts/dist/*.tar.gz -C artifacts/unpack
+          fi
+          cd artifacts/unpack/NiceAPI
+          ./runtime/node ../../../scripts/verify-portable.cjs

@@ -7,6 +7,7 @@ import { permitted } from './teams.js';
 import { constraints } from './capabilities.js';
 import { allowedChannel } from './policy.js';
 import { policies,priced,hasCost } from './preferences.js';
+import {formats} from './openai-format.js';
 
 export function exists(row, name = '记录') {
   check(row, name + '不存在', 'not_found', 404);
@@ -110,7 +111,9 @@ export function validateModel(db, data, previous) {
       check(Object.keys(rate.values).every(k=>Object.hasOwn(cost.values,k)),'该线路缺少部分在售规格对应的采购单价');
     }
     check(!cost || !flatKinds.has(kind) || cost.mode !== 'tokens', '此类模型的采购成本需按请求计算');
-    return { channel, upstream, priority: integer(raw.priority ?? 1, '优先级', 1, 1000), weight: integer(raw.weight ?? 100, '权重', 0, 10000), cost,
+    const dialect=choice(raw.dialect??'native',formats,'上游对话协议');
+    check(dialect==='native'||kind==='chat'&&target.provider==='openai','仅 OpenAI 兼容的对话线路可指定转换协议');
+    return { ...(dialect==='native'?{}:{dialect}), channel, upstream, priority: integer(raw.priority ?? 1, '优先级', 1, 1000), weight: integer(raw.weight ?? 100, '权重', 0, 10000), cost,
       constraints:constraints(raw.constraints) };
   });
   uniq(lanes.map(l => l.channel), '同一模型的渠道');

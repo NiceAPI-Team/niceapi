@@ -1,10 +1,27 @@
 # 本机对照记录
 
-2026 年 12 月 27 日，对照 [NiceAPI 0ee9823](https://github.com/NiceApi-Team/niceapi/tree/0ee9823a35ee37bb724993735495b007ff2cbd30) 与 [New API v1.0.0-rc.53](https://github.com/QuantumNous/new-api/releases/tag/v1.0.0-rc.53) 的 Windows x64 官方发行包。对照版本与[研究记录](research.md)阅读的 main 分支快照不同。结果只适用于本次 Windows 单机、SQLite、短固定答案和本地模拟服务的组合。
+2026 年 12 月 27 日，对照 [NiceAPI 12f68f3](https://github.com/NiceApi-Team/niceapi/tree/12f68f3706f3383c69d1234dc1fc4760789bcab9) 与 [New API v1.0.0-rc.53](https://github.com/QuantumNous/new-api/releases/tag/v1.0.0-rc.53) 的 Windows x64 官方发行包。对照版本与[研究记录](research.md)阅读的 main 分支快照不同。结果只适用于本次 Windows 单机、SQLite、短固定答案和本地模拟服务的组合。
 
 ## 如何解读
 
 下表每个单元格是三轮各自指标的中位数。时间单位为毫秒，从客户端发起 HTTP 请求到读取完整响应体，流式一栏也包含整个回答。工作集取测试结束时进程的单次快照，单位 MiB，不等于峰值或空闲内存。原始结果包括不经过网关的对照和每轮耗时。
+
+本轮使用 Windows 免安装包对应的版本。每款各计 3,750 次正式请求，两边的响应校验错误均为 0。
+
+| 请求 / 并发 | 网关 | 成功请求/秒 | P50 | P95 | P99 | 结束工作集 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [普通 / 1](bench/12f68f37-serial.json) | NiceAPI | 66.34 | 15.93 | 20.03 | 24.03 | 76.94 |
+| 普通 / 1 | New API | 66.21 | 15.39 | 24.79 | 31.94 | 84.31 |
+| [普通 / 8](bench/12f68f37-baseline.json) | NiceAPI | 362.90 | 21.99 | 28.25 | 30.58 | 85.34 |
+| 普通 / 8 | New API | 78.04 | 16.23 | 555.89 | 1327.95 | 91.91 |
+| [流式 / 8](bench/12f68f37-sse.json) | NiceAPI | 192.91 | 39.98 | 55.42 | 66.27 | 102.91 |
+| 流式 / 8 | New API | 70.46 | 30.19 | 564.41 | 1171.90 | 61.29 |
+
+并发 8 时，NiceAPI 的吞吐和高分位耗时表现更好，New API 的中位耗时更短。串行吞吐相近。流式结束时 NiceAPI 的工作集较大，三轮在 102.63 至 103.23 MiB，New API 在 58.76 至 89.63 MiB。结束快照会受垃圾回收、文件映射和系统内存压力影响。这批数据没有证明所有负载下都更快或更省内存。
+
+## 较早版本的记录
+
+以下数据对应 [NiceAPI 0ee9823](https://github.com/NiceApi-Team/niceapi/tree/0ee9823a35ee37bb724993735495b007ff2cbd30)，对照版本和测量流程相同。不同时间段的直连耗时存在变化，保留结果以便检查波动。
 
 | 请求 / 并发 | 网关 | 成功请求/秒 | P50 | P95 | P99 | 结束工作集 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |

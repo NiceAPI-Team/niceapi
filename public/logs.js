@@ -4,7 +4,7 @@ import {taskPill} from './tasks.js';
 export const endpointLabels={chat:'Chat',messages:'Messages',generate:'Gemini',responses:'Responses',embedContent:'Gemini 向量',batchEmbedContents:'Gemini 批量向量',embedding:'向量',speech:'语音',image:'图像',rerank:'重排',
   completion:'文本补全',moderation:'内容审核',video:'视频任务',imageEdit:'图像编辑',transcription:'语音转写',translation:'语音翻译',countResponses:'Responses 计数',countMessages:'Messages 计数',countGenerate:'Gemini 计数'};
 export const logStates=Object.fromEntries(['ok','failed','partial','pending','review','cancelled','confirmed','released'].map(k=>[k,status[k]]));
-export const title={missing_usage:'上游缺少完整用量',upstream_timeout:'上游超时',upstream_429:'上游限流',upstream_503:'服务不可用',client_cancelled:'客户端主动取消',stream_error:'流式会话中断',truncated_stream:'流式响应未完整结束',restart_unknown:'进程重启后结果未知',upstream_io:'上游连接中断',error_envelope:'上游返回错误对象',bad_response:'上游响应不匹配',connection_failed:'无法连接上游'};
+export const title={first_content_timeout:'首字等待超时',empty_response:'仅返回空事件',missing_usage:'上游缺少完整用量',upstream_timeout:'上游超时',upstream_429:'上游限流',upstream_503:'服务不可用',client_cancelled:'客户端主动取消',stream_error:'流式会话中断',truncated_stream:'流式响应未完整结束',restart_unknown:'进程重启后结果未知',upstream_io:'上游连接中断',error_envelope:'上游返回错误对象',bad_response:'上游响应不匹配',connection_failed:'无法连接上游'};
 export function unitPrice(rate,k) {
   const unit=rate?.[k];
   return unit==null?'—':'$'+unit;
@@ -81,8 +81,9 @@ const block=(title,body)=>h`<section class="info-block"><h3>${title}</h3>${body}
 function attempts(r) {
   return h`<div class="trace">${r.trail.map((a,i)=>h`<div class="trace-item">
     <span class="trace-index">${i+1}</span><div><div class="split"><b>${a.name}</b>${pill(({ok:'完成',retry:'切换备用',cancelled:'取消',stop:'停止'})[a.outcome]||a.outcome,a.outcome==='ok'?'good':a.outcome==='retry'?'warn':'bad')}</div>
-    <p>${a.upstream} · ${policy[a.policy]||a.policy}${a.preference&&a.preference!=='default'?' · 应用指定':''} · 优先级 ${a.priority}${a.exploring?' · 探索流量':''}</p>
+    <p>${a.upstream} · ${policy[a.policy]||a.policy}${a.preference&&a.preference!=='default'?' · 应用指定':''}${a.bridge?' · 转为 '+(a.bridge==='responses'?'Responses':'Chat Completions'):''} · 优先级 ${a.priority}${a.exploring?' · 探索流量':''}</p>
     ${a.retiring?pill('使用过渡期密钥','warn'):''}
+    ${a.firstLimit?pill('首字上限 '+ms(a.firstLimit)):''}${a.uncertainCost?pill('可能产生额外上游费用','warn'):''}
     ${a.redactions?pill('已替换 '+Object.values(a.redactions).reduce((n,v)=>n+v,0)+' 处敏感信息','blue'):''}
     <small>HTTP ${a.http||'—'} · ${ms(a.elapsed)}${a.ttft!=null?' · 首字 '+ms(a.ttft):''}${a.tps!=null?' · '+num(a.tps,2)+' t/s':''}${a.error?' · '+(title[a.error]||a.error):''}</small>
     ${a.flags?.length?h`<p>${a.flags.map(f=>pill(reason[f],'warn'))}</p>`:''}

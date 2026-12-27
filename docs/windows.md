@@ -1,4 +1,4 @@
-# NiceAPI · Windows x64 免安装版
+# NiceAPI · Windows 免安装版
 
 将压缩包完整解压到有写入权限的位置。请勿在压缩包预览中启动。无需另装 Node.js、数据库或 npm 依赖。
 
@@ -21,7 +21,7 @@
 
 ## 核对版本
 
-BUILD.json 列出本包对应的 Git 提交和包内文件的 SHA-256。下载的同名 .sha256 文件列出整个压缩包的校验值。在 PowerShell 中用 Get-FileHash -Algorithm SHA256 加上压缩包路径即可比对。此包包含经官方校验值核对的 Node.js v24.19.0 Windows x64，第三方许可见 runtime/LICENSE.txt 和 THIRD_PARTY_NOTICES.md。应用压缩包本身未进行代码签名。
+BUILD.json 列出本包对应的 Git 提交和包内文件的 SHA-256。下载的SHA256SUMS 文件列出整个压缩包的校验值。在 PowerShell 中用 Get-FileHash -Algorithm SHA256 加上压缩包路径即可比对。此包包含经官方校验值核对的 Node.js v24.19.0 Windows 运行时，第三方许可见 runtime/LICENSE.txt 和 THIRD_PARTY_NOTICES.md。应用压缩包本身未进行代码签名。
 
 ## 从源码制作压缩包
 

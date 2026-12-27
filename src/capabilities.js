@@ -1,5 +1,6 @@
 import { choice, integer, list, record, uniq, Fault, check } from './lib.js';
 import { supported, outgoing } from './protocol.js';
+import {wire} from './openai-format.js';
 import { budget, ceiling } from './money.js';
 
 const names=['tools','vision','structured','audio','stream'];
@@ -53,24 +54,41 @@ export function constraintReason(lane,required,input,output) {
 // Validate conversions once per provider before reserving a budget. An
 // incompatible provider may be skipped without consuming a retry slot or
 // silently discarding a structured-output constraint.
+const plainFields=new Set(['model','messages','stream','stream_options','max_tokens','max_completion_tokens',
+  'temperature','top_p','n','stop','seed','frequency_penalty','presence_penalty','reasoning_effort','store']);
+// A repeat may cost the operator money even when cancellation is immediate.
+// Require explicit opt-in, a real alternate lane and a strictly text-only chat.
+export function firstWait(model,req,candidates){
+  const ms=model.tuning?.firstContentMs;
+  if(!ms||!req.stream||req.endpoint!=='chat'||model.attempts<2||candidates.length<2)return 0;
+  const body=req.body;
+  if(body.store||Object.keys(body).some(key=>!plainFields.has(key)))return 0;
+  if(body.stream_options&&Object.keys(body.stream_options).some(k=>k!=='include_usage'))return 0;
+  return body.messages.every(m=>['system','developer','assistant','user'].includes(m.role)&&
+    typeof m.content==='string'&&Object.keys(m).every(k=>k==='role'||k==='content'))?ms:0;
+}
 export function requestPlan(router,model,lanes,req,{seed='',preview=false}={}) {
   const checked=new Map();
   const required=requirements(req);
   let failure;
-  const filter=ch=>{
-    if (!supported(req.endpoint,ch.provider)) return false;
-    if (!['chat','embedding'].includes(req.endpoint) || ch.provider==='openai') return true;
-    if (!checked.has(ch.provider)) {
-      try {
-        outgoing(req,{target:ch,upstream:'compatibility-check'});
-        checked.set(ch.provider,true);
-      } catch (e) {
-        if (!(e instanceof Fault)) throw e;
+  const filter=(ch,lane)=>{
+    if(!supported(req.endpoint,ch.provider))return false;
+    if(lane.dialect==='chat'&&req.endpoint==='countResponses')return false;
+    const destination=wire(req.endpoint,lane);
+    const cross=destination!==req.endpoint;
+    if(!cross&&(!['chat','embedding'].includes(req.endpoint)||ch.provider==='openai'))return true;
+    const key=ch.provider+'-'+destination;
+    if(!checked.has(key)){
+      try{
+        outgoing(req,lane);
+        checked.set(key,true);
+      }catch(e){
+        if(!(e instanceof Fault))throw e;
         failure??=e;
-        checked.set(ch.provider,false);
+        checked.set(key,false);
       }
     }
-    return checked.get(ch.provider);
+    return checked.get(key);
   };
   const plan=router.plan(model,lanes,{seed,preview,stream:req.stream,sample:{input:req.input,output:req.output},filter,required});
   const candidates=plan.filter(p=>!p.reason);
@@ -80,7 +98,9 @@ export function requestPlan(router,model,lanes,req,{seed='',preview=false}={}) {
       plan.every(p=>['protocol','disabled','zero_weight'].includes(p.reason) || p.reason.startsWith('no_') || p.reason.endsWith('_limit'))) {
     throw new Fault(400,'capability_unavailable','该模型没有满足本次输入、输出上限和能力要求的线路，请调整参数或选择其他模型');
   }
-  return {plan,candidates,required};
+  const byChannel=lanes.some(l=>l.dialect)?new Map(lanes.map(l=>[l.channel,l])):null;
+  const conversions=!byChannel?[]:[...new Set(candidates.map(p=>wire(req.endpoint,byChannel.get(p.channel))).filter(v=>v!==req.endpoint))];
+  return {plan,candidates,required,conversions,conversionIssue:!candidates.length&&allIncompatible?failure?.message:undefined};
 }
 
 export function priceCheck(headers,model,req,preview=false) {

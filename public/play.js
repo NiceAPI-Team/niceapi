@@ -132,6 +132,8 @@ async function estimate(_,btn) {
     <h2>预检结果</h2>${note('未调用上游，未占用预算。各项按当前快照独立计算，并发发送的结果可能不同。')}
     ${rows.map(r=>h`<section class="info-block"><div class="split"><h3>${r.model}</h3>${r.budget_ok&&r.route_available&&r.limit_ok?pill('预算与线路可用','good'):pill(!r.limit_ok?'超过单次上限':!r.budget_ok?'预算不足':'无可用线路','warn')}</div>
       ${r.redactions?note('按项目规则，发送前将替换 '+Object.values(r.redactions).reduce((s,n)=>s+n,0)+' 处敏感信息。','warn'):''}
+      ${r.conversion_issue?note(r.conversion_issue,'warn'):r.conversions?.length?note('可用线路可能转换到 '+r.conversions.join('、')+' 接口。'):''}
+      ${r.first_content_limit_ms?note('首条线路等待 '+r.first_content_limit_ms+' 毫秒仍无内容时，网关会尝试切换。'):''}
       <dl>${def('预留上限','$'+r.reserve)}${def('当前可用额度',r.available==null?'不限':'$'+r.available)}${constraintInfo(r.constraint)}
         ${+r.subscription_reserve?def('其中套餐预留','$'+r.subscription_reserve):''}${+r.wallet_reserve?def('其中余额预留','$'+r.wallet_reserve):''}
         ${r.preference!=='default'?def('本次路由偏好',policy[r.preference]):''}

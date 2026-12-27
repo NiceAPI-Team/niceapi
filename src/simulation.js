@@ -24,7 +24,7 @@ function scope(db,data,name,ts) {
 function trial(model,data){
   const draft=record(data.tuning??{});
   const tuning=thresholds({...model.tuning,...draft,allowCount:model.tuning.allowCount,allowPreference:model.tuning.allowPreference,
-    vectorSize:model.tuning.vectorSize,continuationHours:model.tuning.continuationHours});
+    firstContentMs:model.tuning.firstContentMs,vectorSize:model.tuning.vectorSize,continuationHours:model.tuning.continuationHours});
   const policy=choice(data.policy??model.policy,policies,'策略');
   check(!priced(policy)||hasCost(model),'此策略要求所有非零权重线路已配置采购成本');
   return {...model,policy,tuning};

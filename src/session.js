@@ -1,3 +1,4 @@
+import {version} from './version.js';
 import { check, choice, flag, now, passwordHash, matchesPassword, rand, sha, same, str } from './lib.js';
 import { admin } from './access.js';
 import { exists } from './catalog.js';
@@ -25,7 +26,7 @@ export function session(ctx, req) {
   return u && { user:clean(u),csrf:u.csrf,expires:u.expires,hash };
 }
 export function who(ctx,s) {
-  return { statusPage:!!ctx.db.setting('statusPage')?.enabled,setup:!ctx.db.userCount(),demo:ctx.demo,zone:ctx.db.zone,csrf:s?.csrf,user:s?.user || null,expires:s?.expires,
+  return { version,statusPage:!!ctx.db.setting('statusPage')?.enabled,setup:!ctx.db.userCount(),demo:ctx.demo,zone:ctx.db.zone,csrf:s?.csrf,user:s?.user || null,expires:s?.expires,
     twoFactor:s?.user?hasFactor(ctx.db,s.user.id):undefined };
 }
 function issue(ctx,res,user,req) {

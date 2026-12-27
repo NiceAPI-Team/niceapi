@@ -1,3 +1,4 @@
+import {version} from './version.js';
 import {endpoints} from './protocol.js';
 import {videoPaths} from './video.js';
 import {adaptivePolicies} from './preferences.js';
@@ -45,6 +46,7 @@ const bill=object({currency:options('USD'),price_version:positive,reserved:dolla
 const status=options('pending','ok','failed','partial','cancelled','review','confirmed','released');
 const request=object({object:options('request'),id:string,model,endpoint:string,stream:flag,started_ms:integer,ended_ms:nullable(integer),
   elapsed_ms:nullable(integer),first_content_ms:nullable(integer),http_status:nullable(integer),
+  converted_to:nullable(options('chat','responses')),first_content_switched:flag,
   outcome:nullable(string),status,billing:bill,usage:nullable(object({input:integer,read:integer,write:integer,write1h:integer,output:integer})),
   task:object({id:string,status:string})},['object','id','model','endpoint','status','outcome','billing','started_ms']);
 const messages=list(object({role:string,content:{description:'文本、内容块数组或工具消息'},tool_calls:array(object())},['role']));
@@ -74,7 +76,7 @@ const schemas={
     native_count:flag,continuation_hours:integer,pricing:rates,routing_preferences:array(options(...adaptivePolicies))},['id','object','kind','pricing']),
   Estimate:object({endpoint:string,model,request:object()},['request']),
   EstimateResult:object({model,preference:string,currency:options('USD'),price_version:positive,reserve:dollars,available:nullable(dollars),
-    constraint:nullable(ref('Constraint')),budget_ok:flag,route_available:flag,price_ok:flag,limit_ok:flag,input_estimate:integer,max_output:integer,required:array(string),
+    constraint:nullable(ref('Constraint')),conversions:array(string),conversion_issue:string,first_content_limit_ms:nullable(integer),budget_ok:flag,route_available:flag,price_ok:flag,limit_ok:flag,input_estimate:integer,max_output:integer,required:array(string),
     subscription_reserve:dollars,wallet_reserve:dollars,history_estimate:integer},['model','price_version','reserve','budget_ok','route_available']),
   Usage:object({currency:options('USD'),zone:string,period:string,since:integer,spent:dollars,held:dollars,remaining:nullable(dollars),limit:nullable(dollars),
     rotated:flag,windows:array(ref('SpendingWindow')),subscription:nullable(object({windows:array(ref('SpendingWindow'))})),models:object()},['currency','spent','held','remaining']),
@@ -207,6 +209,6 @@ export function openapi(){
       query('page_num',positive,'页码'),query('filter.status',string,'任务状态')],result:object({total:integer,items:array(ref('Task'))},['total','items'])});
     get(url+'/{id}','getVideo'+suffix,'媒体','查询视频任务状态和结果',{params:[pathParam('id',string,'网关签发的任务编号')],result:ref('Task')});
   });
-  return {openapi:'3.1.1',info:{title:'NiceAPI',version:'1.0.0',description:'使用服务根地址作为服务器。认证信息只放在请求头。文档覆盖网关校验的公共字段，供应商扩展和响应结构以对应原生协议为准。'},
+  return {openapi:'3.1.1',info:{title:'NiceAPI',version,description:'使用服务根地址作为服务器。认证信息只放在请求头。文档覆盖网关校验的公共字段，供应商扩展和响应结构以对应原生协议为准。'},
     servers:[{url:'/'}],security:[{bearer:[]},{anthropic:[]},{google:[]}],paths,components:{securitySchemes,schemas}};
 }

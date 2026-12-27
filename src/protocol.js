@@ -3,6 +3,7 @@ import { readUsage, totalIn,selectModel } from './money.js';
 import { buildUpload, uploads } from './uploads.js';
 import {arkPath,videoInput} from './video.js';
 import {geminiVector,validateVectors,vectorTarget,vectorReply} from './vectors.js';
+import {adaptRequest,adaptResult} from './openai-format.js';
 
 const paths = { chat: '/chat/completions', messages: '/messages', responses: '/responses', embedding: '/embeddings',
   rerank: '/rerank', image: '/images/generations', speech: '/audio/speech',video:arkPath,
@@ -179,6 +180,8 @@ export function outgoing(req, lane) {
   const provider = lane.target.provider;
   const upstream = lane.upstream;
   const { endpoint, stream, output } = req;
+  const adapted=adaptRequest(req,lane);
+  if(adapted)return adapted;
   if (uploads.has(endpoint)) return {path:paths[endpoint],body:buildUpload(req.entries,upstream),converted:false};
   if(provider==='gemini'&&(endpoint==='embedding'||geminiVector.has(endpoint)))return vectorTarget(req,lane);
   const converted = endpoint === 'chat' && provider !== 'openai';
@@ -243,7 +246,7 @@ export function convertAnswer(provider, data) {
   return { message, finish_reason:stopReason(claude ? data.stop_reason : candidate?.finishReason, tools.length > 0) };
 }
 
-export function incoming(req, channel, data, requestId) {
+export function incoming(req, channel, data, requestId, bridge) {
   check(data && typeof data === 'object' && !data.error && data.type !== 'error' && data.status !== 'failed', '上游返回错误对象', 'error_envelope', 502);
   if (req.counting) {
     const count=req.endpoint==='countGenerate'?data.totalTokens:data.input_tokens;
@@ -258,6 +261,7 @@ export function incoming(req, channel, data, requestId) {
   const returned = typeof declared === 'string' ? declared.slice(0,150) : null;
   if(req.endpoint==='embedding'||geminiVector.has(req.endpoint))return {...vectorReply(req,provider,data),returned};
   const usage = readUsage(provider,data.usage??data.usageMetadata);
+  if(bridge)return {payload:adaptResult(req,bridge,data,usage,requestId),usage,returned};
   let payload;
   if (req.endpoint === 'chat' && provider !== 'openai') {
     const choice = convertAnswer(provider, data);

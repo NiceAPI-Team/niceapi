@@ -55,10 +55,10 @@ async function measure(ctx,job,abort){
     check(http>=200&&http<300,'上游状态异常','upstream_'+http);
     if(req.stream){
       check(String(upstream.headers['content-type']).toLowerCase().includes('text/event-stream'),'未返回事件流','invalid_stream');
-      await streamReply(req,ch,upstream,discard,{requestId:job.id,ts:started},signal,state);
+      await streamReply(req,ch,upstream,discard,{requestId:job.id,ts:started},signal,state,target.bridge);
       check(state.delivered,'上游未提供任何内容','empty_response');
     }else{
-      const result=incoming(req,ch,await upstreamJSON(upstream),job.id);
+      const result=incoming(req,ch,await upstreamJSON(upstream),job.id,target.bridge);
       state.usage=result.usage;
       state.finalUsage=!!result.usage;
       const answer=result.payload.choices?.[0]?.message;

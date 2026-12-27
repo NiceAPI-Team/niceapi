@@ -76,10 +76,14 @@ async function demo({page,ready,app,capture}) {
   await field('name').fill('test-model');
   await field('sellinput').fill('1');await field('selloutput').fill('3');
   await field('policy').selectOption('adaptive');
+  await field('l0dialect').selectOption('responses');
+  await field('firstContentMs').fill('1650');
   await act('add-lane',modal);
   await modal.locator('[name=l1upstream]').fill('nova');
   await submit();await modal.getByText('确认发布').waitFor();await submit();await closed();
   assert.ok(db.get("SELECT 1 FROM models WHERE name='test-model'"));
+  assert.equal(JSON.parse(db.get("SELECT lanes FROM models WHERE name='test-model'").lanes)[0].dialect,'responses');
+  assert.equal(JSON.parse(db.get("SELECT tuning FROM models WHERE name='test-model'").tuning).firstContentMs,1650);
   console.log('Channel setup, discovery and model publish OK');
   await nav('keys');
   await act('new-key');

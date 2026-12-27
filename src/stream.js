@@ -4,6 +4,7 @@ import { check, Fault, id, now } from './lib.js';
 import { readUsage } from './money.js';
 import { chatUsage, convertAnswer, stopReason } from './protocol.js';
 import { mapResponse } from './continuity.js';
+import {responseEvents,chatEvents} from './openai-events.js';
 
 const LIMIT = 4 * 1024 * 1024;
 export async function* events(source) {
@@ -62,7 +63,7 @@ function capturedOutput(data, endpoint) {
   if (endpoint === 'generate') return !!data.candidates?.some(c => c.content?.parts?.some(p=>p.text || p.functionCall || p.inlineData));
   if (endpoint === 'responses') return !!(data.type?.endsWith?.('.delta') && data.delta || data.type === 'response.output_item.done');
   const delta = data.choices?.[0]?.delta;
-  return !!(delta?.content || delta?.reasoning_content || delta?.tool_calls?.length || delta?.audio || delta?.refusal);
+  return !!(delta?.content || delta?.reasoning || delta?.reasoning_details?.length || delta?.function_call || delta?.images?.length || delta?.reasoning_content || delta?.tool_calls?.length || delta?.audio || delta?.refusal);
 }
 
 function observe(state, provider, data) {
@@ -129,7 +130,7 @@ function geminiDelta(s, data) {
 
 // State is shared with the relay even when the client disconnects. We start
 // downstream only on a parseable, forwardable event and never splice streams.
-export async function streamReply(req, channel, upstream, downstream, ticket, signal, state) {
+export async function streamReply(req, channel, upstream, downstream, ticket, signal, state, bridge) {
   const provider = channel.provider;
   const convert = req.endpoint === 'chat' && provider !== 'openai';
   const chat = req.endpoint === 'chat' || req.endpoint==='completion';
@@ -137,13 +138,25 @@ export async function streamReply(req, channel, upstream, downstream, ticket, si
   const s = { tools:new Map(), reason:null, started:false };
   let terminal = false, sawChoice = false;
   const chunk = (delta, finish = null) => ({ ...template, choices:[{ index:0, delta, finish_reason:finish }] });
+  let preamble='',preambleCount=0;
   const send = async (event, data) => {
+    const has=capturedOutput(data,req.endpoint);
+    // A role or keepalive alone is not a completed Chat response. Keep a
+    // bounded preamble until content, refusal or length termination arrives.
+    if(req.endpoint==='chat'&&!state.started&&!has&&!['content_filter','length'].includes(data.choices?.[0]?.finish_reason)){
+      if(data==='[DONE]')throw new Fault(502,'empty_response','上游仅返回空事件');
+      preamble+=eventText(event,data);
+      check(preamble.length<=65536&&++preambleCount<=64,'上游空事件过多','empty_response',502);
+      s.started=true;
+      return;
+    }
+    signal.throwIfAborted();
     if (!state.started) {
       downstream.writeHead(200, { 'content-type':'text/event-stream; charset=utf-8', 'cache-control':'no-cache, no-transform', 'x-accel-buffering':'no' });
       state.started = true;
     }
-    const has = capturedOutput(data, req.endpoint);
-    await sendChunk(downstream, eventText(event, data), signal);
+    await sendChunk(downstream,preamble+eventText(event, data), signal);
+    preamble='';
     if (has) {
       state.delivered = true;
       state.lastOutput = now()-ticket.ts;
@@ -152,9 +165,10 @@ export async function streamReply(req, channel, upstream, downstream, ticket, si
     }
     s.started = true;
   };
+  const adapter=bridge==='chat'?responseEvents(req,ticket,send):bridge==='responses'?chatEvents(req,ticket,send):null;
   for await (const frame of events(upstream)) {
     if (frame.data === '[DONE]') {
-      if (provider === 'openai' && chat && sawChoice) terminal = true;
+      if (bridge==='chat'||!adapter&&provider==='openai'&&chat&&sawChoice)terminal=true;
       break;
     }
     let data;
@@ -166,8 +180,17 @@ export async function streamReply(req, channel, upstream, downstream, ticket, si
     if (frame.event === 'error' || data.error || data.type === 'error' || data.type === 'response.failed') {
       throw new Fault(502, 'stream_error', '上游流式响应中断');
     }
+    if(adapter){
+      terminal=await adapter.push(data);
+      if(terminal)break;
+      continue;
+    }
     if (provider === 'anthropic') terminal = data.type === 'message_stop';
     if (provider === 'gemini' && data.candidates?.[0]?.finishReason) terminal = true;
+    if(provider==='gemini'&&data.promptFeedback?.blockReason){
+      terminal=true;
+      if(convert)s.reason='content_filter';
+    }
     if (req.endpoint === 'responses' && ['response.completed', 'response.incomplete'].includes(data.type)) terminal = true;
     if (convert) {
       const delta = provider === 'anthropic' ? claudeDelta(s,data) : geminiDelta(s,data);
@@ -199,8 +222,12 @@ export async function streamReply(req, channel, upstream, downstream, ticket, si
     }
     if (terminal && provider !== 'gemini') break;
   }
-  check(terminal && state.started, '上游未发送完整结束事件', 'truncated_stream', 502);
-  if (!state.finalUsage) state.usage = null;
+  if(req.endpoint==='chat'&&!state.started&&!adapter&&!(convert&&['length','content_filter'].includes(s.reason)))
+    throw new Fault(502,'empty_response','上游在有效输出前结束');
+  check(terminal, '上游未发送完整结束事件', 'truncated_stream', 502);
+  if(!state.finalUsage)state.usage=null;
+  if(adapter)return adapter.finish(state.usage);
+  check(state.started||convert&&['length','content_filter'].includes(s.reason),'上游未发送有效回答','truncated_stream',502);
   if (convert) {
     await send('', chunk({}, s.reason ?? stopReason(null, s.tools.size)));
     if (req.body.stream_options?.include_usage && state.usage) await send('', { ...template, choices:[], usage:chatUsage(state.usage) });

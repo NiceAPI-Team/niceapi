@@ -5,7 +5,7 @@ import {fundingReceipt} from './subscriptions.js';
 // Keep this projection independent of the operator log. A caller can only see
 // requests belonging to the same logical key and project, even after rotation.
 const columns='id,model,endpoint,stream,started,ended,elapsed,ttft,status,outcome,http,hold,reserved,charged,price';
-const detailColumns=columns+',usage,receipt,rate';
+const detailColumns=columns+',usage,receipt,rate,trail';
 const statuses=['pending','ok','failed','partial','cancelled','review','released','confirmed'];
 const filter=' FROM requests WHERE key=? AND project=?';
 const found=row=>{
@@ -23,6 +23,9 @@ function receipt(db,row){
   const r=summary(row);
   const bill=row.receipt?parse(row.receipt):null,source=fundingReceipt(db,row);
   r.usage=row.usage?parse(row.usage):null;
+  const trail=row.trail?parse(row.trail):[];
+  r.converted_to=trail.at(-1)?.bridge??null;
+  r.first_content_switched=trail.length>1&&!!trail[0].firstLimit&&['first_content_timeout','empty_response'].includes(trail[0].error);
   r.billing={
     ...r.billing,legacy_total_only:!!bill?.legacy,rate:parse(row.rate),long_context:bill?.tier??null,
     lines:(bill?.lines??[]).map(({kind,spec,quantity,unit,amount})=>({kind,spec,quantity,unit,amount:usd(amount)})),

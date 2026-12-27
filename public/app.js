@@ -80,6 +80,7 @@ function account() {
   const u=store.me.user;
   dialog('个人账户',h`<div class="dialog-body"><div class="with-icon"><span class="avatar">${u.name[0].toUpperCase()}</span><div><b>${u.name}</b><small class="sub">${role[u.role]}</small></div></div>
     ${store.me.demo?note('所有请求均发送到本地模拟服务，关闭进程后数据消失。','warn'):h`${button('security','两步验证与登录设备','lock')}${button('password','修改密码','key')}`}
+    <small>NiceAPI v${store.me.version}${store.me.version?.includes('-')?' · 测试版':''}</small>
     ${button('logout','退出登录','logout','red')}</div>`,'compact');
 }
 function changePassword() {

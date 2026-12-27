@@ -94,7 +94,7 @@ function planView(res) {
       const details=res.stream?[['首字 P90',ms(m.p90)],['速度 P10',speed(m.p10)]]:[['总耗时中位数',ms(m.response)],['非流式样本',m.responses]];
       return h`<div class="route-line ${p.reason?'excluded':''}">
         <div class="split"><div class="with-icon"><b>${label(p.channel)}</b>${pill(reasonText,p.reason?'neutral':i===0?'blue':'neutral')}</div><strong>${pct(p.share,2)}</strong></div>
-        <small>${p.upstream} · 优先级 ${p.priority} · 权重 ${p.weight} · 预计采购 ${usd(p.estimate,true)}</small>
+        <small>${p.upstream}${p.dialect?' · 仅 '+(p.dialect==='responses'?'Responses':'Chat'):''} · 优先级 ${p.priority} · 权重 ${p.weight} · 预计采购 ${usd(p.estimate,true)}</small>
         ${progress(p.share,1)}
         <div class="route-metrics">${[...details,['错误率',percent(m.errorRate)],['在途',p.inFlight],['样本',m.count]].map(([name,n])=>h`<span><small>${name}</small><b>${n}</b></span>`)}</div>
         <div class="actions">${m.synthetic?pill(m.synthetic+' 个主动实测样本','blue'):''}${p.flags.map(x=>pill(reason[x],'warn'))}${p.cold?pill('样本不足'):''}</div>

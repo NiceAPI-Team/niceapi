@@ -1,3 +1,4 @@
+import {version} from '../src/version.js';
 import { createApp } from '../src/app.js';
 import { shutdown } from '../src/runtime.js';
 import { seed } from './demo-data.js';
@@ -14,7 +15,7 @@ try {
     url=await app.listen(0);
   }
   shutdown(app,f.close);
-  console.log('NiceAPI  ·  '+url+'  ·  本机演示');
+  console.log('NiceAPI v'+version+'  ·  '+url+'  ·  本机演示');
   console.log('仅使用模拟服务，关闭后清空。样例模型 '+stats.models+' 个，请求 '+stats.rows+' 条。');
   process.send?.({url});
 } catch(e) {
