@@ -22,6 +22,7 @@ import { metrics, inspect } from './operations.js';
 import { AlertCenter } from './alerts.js';
 import { PriceCalendar } from './pricing.js';
 import { destination } from './notify.js';
+import { BatchQueue, batchRoute, isBatchPath } from './batches.js';
 import { permitted } from './teams.js';
 import { receipts } from './receipts.js';
 import { openapi } from './openapi.js';
@@ -88,7 +89,7 @@ function estimate(ctx,key,data,headers) {
 }
 async function body(ctx,req,max,endpoint) {
   const type=req.headers['content-type'] || '';
-  const form=uploads.has(endpoint);
+  const form=uploads.has(endpoint)||endpoint==='batchFile';
   if (form) check(/^multipart\/form-data\s*;/i.test(type),'请使用 multipart/form-data','invalid_content_type',415);
   else check(/^application\/json(?:\s*;|$)/i.test(type),'请使用 application/json','invalid_content_type',415);
   check(!req.headers['content-encoding'] || req.headers['content-encoding']==='identity','不支持压缩请求','invalid_encoding',415);
@@ -155,10 +156,11 @@ function headers(ctx,req,res) {
 }
 async function serve(ctx,req,res) {
   headers(ctx,req,res);
-  check(/^(GET|HEAD|POST)$/.test(req.method),'请求方法不支持','method_not_allowed',405);
+  check(/^(GET|HEAD|POST|DELETE)$/.test(req.method),'请求方法不支持','method_not_allowed',405);
   check(req.url.startsWith('/') && !req.url.startsWith('//') && !req.url.includes('\\'),'请求地址无效');
   const url = new URL(req.url,'http://localhost');
   const path = url.pathname;
+  if(req.method==='DELETE')check(/^\/v1\/files\/[^/]+$/.test(path),'请求方法不支持','method_not_allowed',405);
   if(ctx.calendar.next!=null&&ctx.calendar.next<=now()&&!ctx.calendar.failed)ctx.calendar.ensure();
   if(ctx.calendar.failed&&req.method==='POST'&&(/^(?:\/v1\/|\/v1beta\/|\/api\/v3\/)/.test(path)))throw new Fault(503,'price_calendar_failed','调价计划暂时不可用，请稍后重试');
   if (path==='/healthz') return sendJSON(res,200,{ok:ctx.db.get('SELECT 1 ok').ok===1});
@@ -184,6 +186,7 @@ async function serve(ctx,req,res) {
     req.nicePeer=clientAddress(req,ctx.trusted);
     const key = authorise(ctx.db,token,req.nicePeer);
     if(key.grace)res.setHeader('x-niceapi-key-retire-at',new Date(key.grace.expires).toISOString());
+    if(isBatchPath(path))return batchRoute(ctx,req,res,url,key,token,body,estimate);
     if(videoPath){
       const handle=path.slice(videoPath.length+1);
       if(req.method==='GET')return sendJSON(res,200,jobPage(ctx.db,key,handle,url.searchParams));
@@ -256,6 +259,7 @@ export function createApp(opts={}) {
   ctx.checks=new InventoryChecks(ctx);
   ctx.alerts=new AlertCenter(ctx,inspect,dest);
   ctx.calendar=new PriceCalendar(db);
+  ctx.batches=new BatchQueue(ctx,opts);
   ctx.router.observed.restore(db);
   const pending=new Set();
   const server = http.createServer({requestTimeout:60000,headersTimeout:15000,maxHeaderSize:16*1024},(req,res)=>{
@@ -280,13 +284,14 @@ export function createApp(opts={}) {
           ctx.checks.schedule();
           ctx.calendar.start();
           ctx.alerts.start();
+          ctx.batches.start();
           resolve(origin||'http://'+(host.includes(':')?'['+host+']':host)+':'+server.address().port);
         });
       });
     },
     async close() {
       ctx.calendar.close();
-      await Promise.all([ctx.jobs.close(),ctx.checks.close(),ctx.alerts.close()]);
+      await Promise.all([ctx.batches.close(),ctx.jobs.close(),ctx.checks.close(),ctx.alerts.close()]);
       if (server.listening) await new Promise(resolve=>server.close(resolve));
       await Promise.allSettled(pending);
       ctx.client.close();

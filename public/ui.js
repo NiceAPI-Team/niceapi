@@ -98,6 +98,7 @@ export const form=(kind,content,footer)=>h`<form data-form="${kind}"><div class=
 export const foot=(label,more='')=>h`${more}${button('close','取消')}${submit(label)}`;
 export function dialog(title,body,size='',description='') {
   const el=$('#modal');
+  store.dialogRevision=(store.dialogRevision||0)+1;
   el.className=size;
   show(el,h`<header class="modal-head"><div><h2 id="dialog-title">${title}</h2>${description?h`<p>${description}</p>`:''}</div>${square('close','cross','关闭')}</header>${body}`);
   if (!el.open) el.showModal();
@@ -105,7 +106,14 @@ export function dialog(title,body,size='',description='') {
   const first=$('input:not([type=checkbox]):not([type=hidden]):not([readonly]),textarea',el);
   if (first && innerWidth>=768) first.focus({preventScroll:true});
 }
-export const close=()=>$('#modal').close();
+export function close(){
+  const el=$('#modal');
+  if(!el.open)return;
+  el.close();
+  // Native close events are queued. Clean up this dialog before a save
+  // callback starts fetching the next one, including on very fast devices.
+  store.dialogClosed?.();
+}
 export function toast(message,variant='good') {
   const el=document.createElement('div');
   const container=$('#modal').open?$('#modal'):$('#toasts');

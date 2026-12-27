@@ -53,7 +53,9 @@ export function validatePolicy(db,value={}) {
   for(const id of channels)check(db.get('SELECT 1 FROM channels WHERE id=? AND archived=0',id),'项目包含无效渠道');
   const secrets=choice(p.secrets??'off',modes,'凭据检查方式');
   const contact=choice(p.contact??'off',modes,'联系方式检查方式');
-  return {networks:compileNetworks(p.networks).items,channels,secrets,contact,stateless:flag(p.stateless,false)};
+  const stateless=flag(p.stateless,false),batches=flag(p.batches,false);
+  check(!(stateless&&batches),'无状态项目不能保存批量任务的输入和结果');
+  return {networks:compileNetworks(p.networks).items,channels,secrets,contact,stateless,batches};
 }
 export const allowedChannel=(key,channel)=>{
   const ids=key?.rules?.protection?.channels;

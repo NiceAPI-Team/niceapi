@@ -45,6 +45,8 @@
 
 结合[独立的任务预检需求 #7961](https://github.com/QuantumNous/new-api/issues/7961)、[图片视频按参数定价 #3449](https://github.com/QuantumNous/new-api/issues/3449)、[多凭据轮询 #7789](https://github.com/QuantumNous/new-api/issues/7789)和[退款与请求编号 #4609](https://github.com/QuantumNous/new-api/issues/4609)，NiceAPI 将任务查询、价格快照和结果权限绑定到同一订单。实际验收覆盖同账号连续查询、服务重启后只查询不重发、应用用户不能互查、上游账号更换后转核对，以及执行中改价不影响旧订单。实际协议范围见[视频任务说明](tasks.md)。
 
+在[这次审阅的文件路由](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/router/relay-router.go#L170-L173)中，四个 Files 路径指向 `RelayNotImplemented`。[用户提出的文件访问需求 #2299](https://github.com/QuantumNous/new-api/issues/2299)还包括向量检索。NiceAPI 先实现了独立的[批处理文件和队列](batches.md)，支持 SDK 上传、预检、逐条调度、取消和断点核对。该范围不含向量存储或 Responses 内置文件检索。
+
 ## 直接核对源码后的决定
 
 同档权重为 80 和 20、没有会话亲和时，新版 New API 的[内存分支](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/model/channel_cache.go#L209-L247)按相对权重选取。[数据库分支](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/model/ability.go#L163-L227)给两项各加 10 并使用小于等于的判断。[随机函数](https://github.com/QuantumNous/new-api/blob/47c24526664ac48bb851670f39020f603bc1064b/common/utils.go#L251-L254)从 0 开始。枚举 0 到 119 共 120 种取值，第一条占 91 个。NiceAPI 只保留一套路由计算。权重 0 明确表示停用，所有线路都为 0 时不发布启用配置。

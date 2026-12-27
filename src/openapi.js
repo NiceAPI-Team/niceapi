@@ -1,6 +1,7 @@
 import {endpoints} from './protocol.js';
 import {videoPaths} from './video.js';
 import {adaptivePolicies} from './preferences.js';
+import {batchEndpoints} from './batch-input.js';
 
 // This document is shared with the settings page. Only static metadata goes
 // here. It must never reflect private model names, prices, origins or keys.
@@ -48,7 +49,22 @@ const request=object({object:options('request'),id:string,model,endpoint:string,
 const messages=list(object({role:string,content:{description:'文本、内容块数组或工具消息'},tool_calls:array(object())},['role']));
 const typedModel=(fields,required=[])=>object({model,...fields},['model',...required]);
 const generation={temperature:number,top_p:number,stream:flag,tools:array(object()),max_tokens:positive};
+const fileExpiry=object({anchor:options('created_at'),seconds:{type:'integer',minimum:3600,maximum:86400}},['anchor','seconds']);
+const batchFields={input_file_id:string,endpoint:options(...batchEndpoints),completion_window:options('24h'),price_version:positive,
+  max_total_usd:dollars,metadata:nullable(object({},[],{maxProperties:16,additionalProperties:{...string,maxLength:512}})),output_expires_after:fileExpiry};
+const collection=schema=>object({object:options('list'),data:array(schema),first_id:nullable(string),last_id:nullable(string),has_more:flag},['object','data','has_more']);
 const schemas={
+  BatchFile:object({object:options('file'),id:string,bytes:integer,created_at:integer,expires_at:integer,filename:string,
+    purpose:options('batch','batch_output'),status:options('processed')},['object','id','filename','created_at','expires_at','bytes','purpose']),
+  BatchCreate:object(batchFields,['input_file_id','endpoint','completion_window'],{additionalProperties:false}),
+  BatchPreview:object({object:options('batch.preview'),input_file_id:string,endpoint:string,model,price_version:positive,total:positive,route_ready:integer,
+    reserve_usd:dollars,available_usd:nullable(dollars),budget_ok:flag,expires_at:integer},['input_file_id','price_version','reserve_usd','total','budget_ok']),
+  Batch:object({id:string,object:options('batch'),endpoint:string,input_file_id:string,completion_window:options('24h'),
+    status:options('in_progress','completed','cancelling','cancelled','expired','failed'),output_file_id:nullable(string),error_file_id:nullable(string),
+    created_at:integer,expires_at:integer,completed_at:nullable(integer),metadata:nullable(object()),
+    request_counts:object({total:positive,completed:integer,failed:integer},['total','completed','failed']),
+    niceapi:object({model,price_version:positive,reserve_usd:dollars,waiting_for:nullable(string),processing:flag,admitted:integer,unsubmitted:integer,remaining_file_available:flag})
+  },['id','object','status','endpoint','input_file_id','created_at','expires_at','request_counts','niceapi']),
   Error:object({error:object({message:string,type:string,code:oneOf(string,integer),reason:string,request_id:string,original:string},['message','code'])},['error']),
   Model:object({id:model,object:options('model'),kind:string,created:integer,owned_by:string,max_output_tokens:positive,
     native_count:flag,continuation_hours:integer,pricing:rates,routing_preferences:array(options(...adaptivePolicies))},['id','object','kind','pricing']),
@@ -111,6 +127,7 @@ export function openapi(){
   function add(method,path,operationId,tag,summary,{body,result=object(),params=[],format,relay=false,description}={}){
     const content=json(result);
     if(format==='stream')content['text/event-stream']={schema:string};
+    if(format==='jsonl'){delete content['application/json'];content['application/jsonl']={schema:string};}
     if(format==='audio'){delete content['application/json'];content['audio/*']={schema:attachment};content['application/octet-stream']={schema:attachment};}
     if(['translation','transcription'].includes(operationId))content['text/plain']={schema:string};
     const edit={operationId,tags:[tag],summary,description,parameters:[...params,...(relay?[idem,...hints]:[])],
@@ -147,6 +164,22 @@ export function openapi(){
       {body,relay:true,format:streaming?'stream':undefined,params});
   }
   post('/v1/responses/forget','forgetResponse','对话','清除本地会话续接映射',{body:object({id:string},['id']),result:object({forgotten:flag,deleted_upstream:flag})});
+  const page=[query('after',string,'前一页的 last_id'),query('order',options('asc','desc'),'按创建时间排序'),query('limit',{...positive,maximum:100},'每页条数')];
+  const file=[pathParam('id',string,'当前密钥的文件编号')],job=[pathParam('id',string,'当前密钥的批次编号')];
+  post('/v1/files','uploadBatchFile','批处理','上传批处理输入文件',{format:'form',result:ref('BatchFile'),body:object({purpose:options('batch'),file:attachment,
+    'expires_after[anchor]':options('created_at'),'expires_after[seconds]':{type:'integer',minimum:3600,maximum:86400}},['purpose','file']),
+    description:'需启用项目批处理。JSONL 最多 2 MiB、100 条，使用相同接口与模型。上传不会发起推理。'});
+  get('/v1/files','listBatchFiles','批处理','列出保留中的文件',{params:[...page,query('purpose',options('batch','batch_output'),'文件用途')],result:collection(ref('BatchFile'))});
+  get('/v1/files/{id}','batchFile','批处理','查询输入或结果文件',{params:file,result:ref('BatchFile')});
+  get('/v1/files/{id}/content','batchContent','批处理','下载文件内容',{params:file,format:'jsonl'});
+  add('delete','/v1/files/{id}','deleteBatchFile','批处理','删除已不用的文件',{params:file,result:object({deleted:flag,id:string,object:options('file')},['id','deleted'])});
+  post('/v1/batches/preview','previewBatch','批处理','预检整批费用和可用线路',{body:object(batchFields,['input_file_id','endpoint']),result:ref('BatchPreview')});
+  post('/v1/batches','createBatch','批处理','按当前模型配置提交推理任务',{body:ref('BatchCreate'),result:ref('Batch'),
+    params:[{...idem,description:'同一密钥与同一提交参数可取回原批次。输入文件只能建批一次。'}]});
+  get('/v1/batches','listBatches','批处理','查询近期批次',{params:page,result:collection(ref('Batch'))});
+  get('/v1/batches/{id}','getBatch','批处理','检查进度和结果文件编号',{params:job,result:ref('Batch')});
+  post('/v1/batches/{id}/cancel','cancelBatch','批处理','取消还未开始的任务',{params:job,result:ref('Batch')});
+  get('/v1/batches/{id}/remaining','unsubmitted','批处理','导出没有受理过的输入行',{params:job,format:'jsonl',description:'仅在结束后且输入文件未过期时可用，不含已受理失败和状态不明的行。'});
   videoPaths.forEach((url,index)=>{
     const suffix=['','Ark','V1'][index];
     post(url,'video'+suffix,'媒体','提交视频任务'+(index?' · 兼容路径':''),{body:ref('Video'),result:ref('Task'),relay:true});

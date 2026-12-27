@@ -125,10 +125,11 @@ function protection(p) {
     ${toggle('dedicated','只走指定渠道',!!policy.channels?.length,'自动切换也只能使用勾选的渠道。')}
     <div id="channel-scope" ${policy.channels?.length?'':'hidden'}><div class="scope-list">${channels.map(c=>h`<label class="check-row"><input type="checkbox" name="allowChannel" value="${c.id}" ${policy.channels?.includes(c.id)?'checked':''}>${c.name}${c.enabled?'':' · 已停用'}</label>`)}${!channels.length?'请先添加上游渠道。':''}</div></div>
   </details>
-  <details><summary>数据保护 ${policy.stateless||policy.secrets&&policy.secrets!=='off'||policy.contact&&policy.contact!=='off'?'· 已启用':''}</summary>
+  <details><summary>数据保护 ${policy.batches||policy.stateless||policy.secrets&&policy.secrets!=='off'||policy.contact&&policy.contact!=='off'?'· 已启用':''}</summary>
     ${toggle('stateless','仅允许无状态调用',!!policy.stateless,'关闭此项目的上游会话续接，清除现有的本地续接映射。')}
+    ${toggle('batches','允许异步批处理',!!policy.batches,'加密保留输入与结果文件，分别最多保留 24 小时。关闭将取消排队任务，已发出的请求仍会结算。')}
     <div class="cols">${field('常见密钥与 Bearer 令牌',select('secrets',modes,policy.secrets||'off'))}${field('邮箱与中国大陆手机号',select('contact',modes,policy.contact||'off'))}</div>
-    ${note('文本检查按固定格式匹配，可能漏判或误判。开启任一项后，文件、媒体、上游会话续接等无法检查的输入会被拒绝。工具参数中的敏感内容会被拒绝，不会被自动修改。')}
+    ${note('文本检查按固定格式匹配，可能漏判或误判。JSONL 按各行内容检查。开启任一项后，音视频文件、图片和上游会话续接等无法检查的输入会被拒绝。工具参数中的敏感内容会被拒绝，不会被自动修改。')}
   </details>`;
 }
 function editProject(id) {
@@ -176,7 +177,7 @@ export const forms={
     const channels=checkOf(f,'dedicated')?new FormData(f).getAll('allowChannel'):[];
     if(checkOf(f,'dedicated')&&!channels.length)throw new Error('请勾选至少一个项目允许的渠道。');
     await api('projects'+(p?'/'+p.id:''),{version:p?.version,name:d.name,budget:d.budget,enabled:checkOf(f,'enabled'),prepaid:checkOf(f,'prepaid'),
-      protection:{channels,networks:d.networks.split(/[\s,，]+/).filter(Boolean),secrets:d.secrets,contact:d.contact,stateless:checkOf(f,'stateless')},
+      protection:{channels,networks:d.networks.split(/[\s,，]+/).filter(Boolean),secrets:d.secrets,contact:d.contact,stateless:checkOf(f,'stateless'),batches:checkOf(f,'batches')},
       models:new FormData(f).getAll('model'),rpm:+d.rpm,parallel:+d.parallel,expires:d.expires?new Date(d.expires).getTime():null});
     return store.saved();
   },
@@ -188,6 +189,8 @@ export const forms={
 };
 export function change(el) {
   if(el.name==='dedicated')$('#channel-scope').hidden=!el.checked;
+  if(el.name==='stateless'&&el.checked)el.form.elements.batches.checked=false;
+  if(el.name==='batches'&&el.checked)el.form.elements.stateless.checked=false;
   if(el.name==='key-project'){store.keyProject=el.value;show($('#key-list'),list());}
   if(el.name==='revoked'){store.revoked=el.checked;show($('#key-list'),list());}
   if(el.name==='all'&&el.closest('[data-form=key]')) {

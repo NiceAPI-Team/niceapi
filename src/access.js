@@ -18,8 +18,8 @@ export function projects(db, user) {
   return rows.map(p => {
     const rules=projectRules(db,p.id);
     if(user.role!=='admin'&&rules.protection) {
-      const {contact,secrets,stateless}=rules.protection;
-      rules.protection={contact,secrets,stateless};
+      const {contact,secrets,stateless,batches}=rules.protection;
+      rules.protection={contact,secrets,stateless,batches};
     }
     return {...p,enabled:!!p.enabled,...spent(db,'project=?',[p.id],from),...rules,wallet:wallet(db,p.id),subscription:subscription(db,p.id)};
   });

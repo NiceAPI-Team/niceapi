@@ -17,7 +17,10 @@ function checkCap(db, limit, clause, args, since, amount, name) {
 }
 export function authorise(db, token, address) {
   check(typeof token === 'string' && /^nk_[\w-]{30,90}$/.test(token), '缺少有效的访问密钥', 'invalid_api_key', 401);
-  const digest=sha(token);
+  return authoriseDigest(db,sha(token),address);
+}
+// Background work revalidates the exact submitted credential, never its replacement.
+export function authoriseDigest(db,digest,address) {
   const base='SELECT k.*,p.budget projectBudget,p.enabled projectActive FROM keys k JOIN projects p ON p.id=k.project';
   let k=db.get(base+' WHERE k.hash=?',digest);
   let grace;

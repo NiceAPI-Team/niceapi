@@ -8,6 +8,8 @@ import {lab,chat,price} from './helper.js';
 import {batch,getModel} from '../src/catalog.js';
 import {admit,authorise,complete,refund,spent} from '../src/ledger.js';
 import {snapshot,inspect,restore,verify} from '../scripts/backup.js';
+import {setRules} from '../src/teams.js';
+import {batchInfo} from '../src/batch-store.js';
 import {now,rand} from '../src/lib.js';
 
 function temp(t) {
@@ -33,13 +35,25 @@ test('coalesced writes preserve ordering and roll back only the failed subtransa
 });
 test('online backup, verification, wrong-key refusal, restore to a new directory and in-flight recovery',async t=>{
   const root=mkdtempSync(join(resolve(tmpdir()),'niceapi-store-')),dir=join(root,'source');
-  const x=await lab(t,{app:{memory:false,dir}});
+  const x=await lab(t,{app:{memory:false,dir,batchAuto:false}});
   t.after(()=>cleanup(root));
   const a=x.browser();await a.setup();
   const c=x.channel();x.model([c]);
   const r=await x.call();
   const req=x.read(r);
   const ticket=admit(x.db,{model:getModel(x.db,'nice'),key:authorise(x.db,x.k1.token),endpoint:'chat',input:100,output:100,stream:true});
+  setRules(x.db,'default',{protection:{batches:true}});
+  const endpoint='/v1/chat/completions';
+  const form=new FormData();
+  form.append('purpose','batch');
+  form.append('file',new Blob([JSON.stringify({custom_id:'before',method:'POST',url:endpoint,body:{model:'nice',messages:[{role:'user',content:'hello'}]}})]),'in.jsonl');
+  const uploaded=await fetch(x.url+'/v1/files',{method:'POST',body:form,headers:{authorization:'Bearer '+x.k1.token}});
+  assert.equal(uploaded.status,200);
+  const launch=await x.call({input_file_id:(await uploaded.json()).id,endpoint,completion_window:'24h'},'/v1/batches');
+  assert.equal(launch.status,200);
+  const pricePlan={entries:[{name:'nice',version:1,rate:{...getModel(x.db,'nice').rate,input:'2'}}],scheduled:Date.now()+600000,reason:'later'};
+  const preview=await a.ok('pricing/preview',pricePlan);
+  await a.ok('pricing/submit',{...pricePlan,revision:preview.revision,confirmed:true});
   const {dest,meta}=await snapshot(dir,join(root,'backups'));
   assert.equal(meta.pending,1);
   assert.equal(meta.requests,2);
@@ -57,6 +71,13 @@ test('online backup, verification, wrong-key refusal, restore to a new directory
   const restored=new Store({dir:target});
   try {
     assert.equal(restored.get('SELECT count(*) n FROM sessions').n,0);
+    const job=batchInfo(restored,restored.get('SELECT * FROM batches'));
+    assert.equal(job.status,'cancelled');
+    assert.equal(job.niceapi.restored,true);
+    assert.equal(job.niceapi.remaining_file_available,false);
+    assert.equal(restored.get('SELECT status FROM price_releases').status,'conflict');
+    assert.equal(x.db.get('SELECT status FROM price_releases').status,'scheduled');
+    assert.equal(x.db.get('SELECT status FROM batches').status,'in_progress');
     assert.equal(restored.get('SELECT status FROM requests WHERE id=?',ticket.requestId).status,'review');
     assert.equal(restored.vault.open(restored.get('SELECT secret FROM channels WHERE id=?',c).secret,c),'fixture-test-only');
     const s=spent(restored,'key=?',[x.k1.id]);

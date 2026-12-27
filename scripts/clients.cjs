@@ -73,6 +73,28 @@ async function verify(){
     assert.equal((await google.models.get({model:gem.model})).name,'models/'+gem.model);
     console.log('Google: model detail, generateContent, countTokens and stream OK');
     assert.equal(upstream.count,paths.length-3);
+    const before=upstream.count;
+    const endpoint='/v1/chat/completions';
+    const rows=['first','second'].map(custom_id=>JSON.stringify({custom_id,url:endpoint,method:'POST',body:{model,messages,max_tokens:80}}));
+    const input=await client.files.create({purpose:'batch',file:await toFile(Buffer.from(rows.join('\n')),'items.jsonl')});
+    assert.equal((await client.files.retrieve(input.id)).filename,'items.jsonl');
+    assert.equal((await client.files.list({purpose:'batch'})).data.length,1);
+    const job=await client.batches.create({input_file_id:input.id,endpoint,completion_window:'24h'});
+    assert.equal((await client.batches.list()).data[0].id,job.id);
+    let state=job;
+    for(let n=0;n<50&&state.status==='in_progress';n++){
+      await new Promise(done=>setTimeout(done,80));
+      state=await client.batches.retrieve(job.id);
+    }
+    assert.equal(state.request_counts.completed,2);
+    const output=await client.files.content(state.output_file_id);
+    const records=(await output.text()).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(records.map(x=>x.custom_id),['first','second']);
+    assert.ok(records.every(x=>x.response.body.choices[0].message.content));
+    assert.ok((await client.files.delete(state.output_file_id)).deleted);
+    assert.ok((await client.files.delete(input.id)).deleted);
+    assert.equal(upstream.count,before+2);
+    console.log('OpenAI: JSONL upload, metadata, listing, batch creation, retrieval, download and deletion OK');
     assert.ok(upstream.calls.every(c=>!JSON.stringify(c.headers).includes(apiKey)));
     console.log('Verified',paths.length,'SDK requests through local HTTP');
   }catch(e){

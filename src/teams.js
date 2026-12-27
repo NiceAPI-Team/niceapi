@@ -29,6 +29,7 @@ export function setRules(db,pid,data) {
   const protection=validatePolicy(db,merged.protection??{});
   db.set('policy:'+pid,protection);
   if(protection.stateless)db.run('DELETE FROM response_links WHERE project=?',pid);
+  if(!protection.batches)db.run("UPDATE batches SET status='cancelling',cancelling=?,due=? WHERE project=? AND status='in_progress'",now(),now(),pid);
   db.run('INSERT INTO project_rules VALUES(?,?,?,?,?,?) ON CONFLICT(project) DO UPDATE SET models=excluded.models,rpm=excluded.rpm,parallel=excluded.parallel,expires=excluded.expires,prepaid=excluded.prepaid',pid,json(names),rpm,parallel,expires,+prepaid);
   if(prepaid) db.run('INSERT OR IGNORE INTO wallets(project) VALUES(?)',pid);
   return {models:names,rpm,parallel,expires,prepaid,protection};

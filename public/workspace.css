@@ -314,3 +314,39 @@ dialog.prices{width:min(1200px,calc(100% - 36px));max-height:94dvh}
   .impact-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
   .prices footer .btn{padding-inline:9px;font-size:12px}#sheet-count{gap:5px;width:100%;justify-content:space-between}
 }
+/* A single batch can be created and reviewed without leaving the studio. */
+.batch-layout{align-items:start}
+.batch-layout .tabs button{flex:1}
+.batch-layout .play-config{gap:13px}
+.batch-layout .play-config textarea{resize:vertical;min-height:92px;line-height:1.7}
+.batch-layout .play-config>.primary{justify-content:center}
+#batch-plain:not([hidden]),#batch-upload:not([hidden]){display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.batch-monitor{min-width:0;overflow:hidden;scroll-margin-top:72px}
+.batch-monitor .panel-head{flex-wrap:wrap;gap:8px}
+#batch-result{padding:22px;overflow-wrap:anywhere}
+.job-idle,.job-progress,.batch-steps{display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+.batch-steps{gap:0;padding:6px 0 13px}
+.batch-steps>div{display:flex;align-items:flex-start;gap:14px;padding:18px 3px}
+.batch-steps>div+div{border-top:1px solid var(--line)}
+.batch-steps i{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;flex:none;background:var(--blue-bg);color:var(--brand)}
+.batch-steps>div:nth-child(2) i{background:var(--orange-bg);color:var(--orange)}
+.batch-steps>div:nth-child(3) i{background:var(--green-bg);color:var(--green)}
+.batch-steps small{display:block;margin-top:5px;line-height:1.65}
+.job-progress>.sub,.job-progress>.job-number{margin-top:-10px;font-size:12px;color:var(--muted)}
+.job-progress progress{margin-top:10px;width:100%}
+.job-progress dl{margin:0}
+.batch-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.batch-metrics>div{display:grid;gap:6px;align-content:start;background:var(--soft);border-radius:12px;padding:16px 13px}
+.batch-metrics strong{font-size:clamp(16px,1.4vw,21px);font-weight:620;line-height:1.25;color:var(--ink)}
+.batch-metrics>div:last-child strong{color:var(--blue)}
+@media(max-width:1090px) and (min-width:851px),(max-width:500px){
+  #batch-result{padding:15px}.batch-metrics{gap:6px}.batch-metrics>div{padding:10px}.batch-metrics small{font-size:11px}.batch-metrics strong{font-size:15px}
+}
+.batch-file-picker{position:relative;display:flex;justify-content:center;align-items:center;gap:8px;color:var(--brand);background:var(--blue-bg);border:1px dashed color-mix(in srgb, var(--brand) 50%, var(--line));padding:18px 12px;border-radius:10px;overflow-wrap:anywhere}
+.batch-file-picker input{position:absolute;inset:0;opacity:0;cursor:pointer;height:100%}
+.batch-file-picker:focus-within{outline:2px solid var(--brand);outline-offset:2px}
+.batch-file-picker svg{flex:none}
+@media(max-width:1090px) and (min-width:851px),(max-width:540px){
+  .batch-cost{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .batch-cost>div:last-child{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center}
+}

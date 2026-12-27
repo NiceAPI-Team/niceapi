@@ -34,9 +34,9 @@ export function subscriptionCard(p) {
   </section>`;
 }
 async function load(project,templates=false) {
-  const ref=Symbol();reading=ref;
+  const ref=Symbol(),revision=store.dialogRevision,route=store.route;reading=ref;
   const [history,list]=await Promise.all([api('subscriptions?'+params({project})),templates&&isAdmin()?api('plans'):[]]);
-  if (ref!==reading||!store.me?.user)return;
+  if (revision!==store.dialogRevision||route!==store.route||ref!==reading||!store.me?.user)return;
   panel={...history,project,list,p:byId(store.data.projects,project)};
   return panel;
 }

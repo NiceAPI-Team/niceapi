@@ -151,10 +151,12 @@ function logs(query={}) {
   go('logs');
 }
 async function saved(message='已保存',fn) {
+  const route=store.route,revision=store.dialogRevision;
   close();
   await render(true);
+  if(!store.me?.user||store.route!==route||revision!==store.dialogRevision)return;
   if(message)toast(message);
-  if(fn) await fn();
+  if(fn)await fn();
 }
 Object.assign(store,{render,go,logs,saved});
 const actions={
@@ -227,12 +229,14 @@ document.addEventListener('keydown',e=>{
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k' && store.data && !$('#modal').open){e.preventDefault();command();}
   if(e.key==='Enter' && e.target.matches('tr[data-action]')) e.target.click();
 });
-$('#modal').addEventListener('close',()=>{
-  if (!$('#modal').open) {
-    show($('#modal'),'');store.confirm=null;
-    for(const m of modules) m.closed?.();
-  }
-});
+function dialogClosed(){
+  const el=$('#modal');
+  if(el.open||!el.hasChildNodes())return;
+  show(el,'');store.confirm=null;
+  for(const m of modules)m.closed?.();
+}
+store.dialogClosed=dialogClosed;
+$('#modal').addEventListener('close',dialogClosed);
 function readInvite() {
   if(!store.me?.setup && /^#join\/ni_[\w-]{43}$/.test(location.hash)) {
     store.invitation=location.hash.slice(6);

@@ -48,11 +48,11 @@ function errorForStatus(code) {
   return new Fault(upstreamStatus(code), 'upstream_' + code, '上游未完成请求，HTTP ' + code);
 }
 
-function reserve(ctx, request, res, input, token) {
+function reserve(ctx, request, res, input, token, job) {
   const { db, router } = ctx;
-  check(!res.destroyed,'客户端已断开','client_cancelled',499);
-  const key=authorise(db,token,request.nicePeer);
-  if(key.grace)res.setHeader('x-niceapi-key-retire-at',new Date(key.grace.expires).toISOString());
+  check(!res?.destroyed,'客户端已断开','client_cancelled',499);
+  const key=job?job.identity():authorise(db,token,request.nicePeer);
+  if(key.grace)res?.setHeader('x-niceapi-key-retire-at',new Date(key.grace.expires).toISOString());
   const { endpoint, body } = input;
   const alias = modelName(input.alias ?? body.model);
   const config=getModel(db,alias);
@@ -61,7 +61,7 @@ function reserve(ctx, request, res, input, token) {
   const req=prepare(config,endpoint,body,input.stream);
   if(redactions){
     req.redactions=redactions;
-    res.setHeader('x-niceapi-redactions',String(Object.values(redactions).reduce((a,b)=>a+b,0)));
+    res?.setHeader('x-niceapi-redactions',String(Object.values(redactions).reduce((a,b)=>a+b,0)));
   }
   req.retiring=!!key.grace;
   if(input.entries)req.entries=input.entries;
@@ -73,18 +73,19 @@ function reserve(ctx, request, res, input, token) {
   priceCheck(request.headers,model,req);
   const {candidates:choices}=requestPlan(router,model,lanes,req,{seed});
   check(choices.length, '暂无符合协议且可用的线路', 'no_route', 503);
-  const rid = res.getHeader('x-request-id') || id('req');
-  res.setHeader('x-request-id', rid);
-  res.setHeader('x-niceapi-price-version',String(model.priceId));
-  if(request.headers['x-niceapi-preference'])res.setHeader('x-niceapi-preference',request.headers['x-niceapi-preference']);
+  const rid = res?.getHeader('x-request-id') || id('req');
+  res?.setHeader('x-request-id', rid);
+  res?.setHeader('x-niceapi-price-version',String(model.priceId));
+  if(request.headers['x-niceapi-preference'])res?.setHeader('x-niceapi-preference',request.headers['x-niceapi-preference']);
   const ticket = admit(db, { key, model, endpoint, stream:req.stream, input:req.input, output:req.output, requestId:rid, idem:request.headers['idempotency-key'] });
+  job?.start(ticket);
   return {req,model,choices,lanes,ticket,rid,key};
 }
 
 // A rejected first attempt can span an access revocation or a change to the
 // privacy policy. Never forward the already prepared payload under new rules.
-function recheck(db,request,token,key,model,lane) {
-  const live=authorise(db,token,request.nicePeer);
+function recheck(db,request,token,key,model,lane,job) {
+  const live=job?job.identity(true):authorise(db,token,request.nicePeer);
   const config=getModel(db,model.name);
   check(live.id===key.id&&live.project===key.project&&config?.enabled&&permitted(live,model.name)&&allowedLanes(live,[lane]).length,
     '请求期间访问范围已变更，已停止切换线路','access_changed',403);
@@ -92,15 +93,15 @@ function recheck(db,request,token,key,model,lane) {
     '调用期间配置已更新，请使用新配置重新发起请求','configuration_changed',409);
 }
 
-export async function relay(ctx, request, res, input, token) {
+export async function relay(ctx, request, res, input, token, job) {
   const { db, router } = ctx;
   const {endpoint}=input;
   const video=endpoint==='video';
-  const {req,model,choices,lanes,ticket,rid,key}=await db.write(()=>reserve(ctx,request,res,input,token));
+  const {req,model,choices,lanes,ticket,rid,key}=await db.write(()=>reserve(ctx,request,res,input,token,job));
   const ctrl = new AbortController();
   const close = () => { if (!res.writableFinished) ctrl.abort(); };
-  res.once('close', close);
-  if (res.destroyed) ctrl.abort();
+  res?.once('close', close);
+  if (res?.destroyed) ctrl.abort();
   const trail = [];
   let lastError = new Fault(503,'no_route','没有空闲线路');
   let final = { status:'failed', error:lastError.code, code:503, trail };
@@ -112,7 +113,7 @@ export async function relay(ctx, request, res, input, token) {
       const channel = lane.target;
       // Recheck the config before sending a retry to a second provider.
       if (trail.length) {
-        try {recheck(db,request,token,key,model,lane);}
+        try {recheck(db,request,token,key,model,lane,job);}
         catch(error) {
           lastError=error instanceof Fault?error:new Fault(503,'retry_unavailable','暂时无法核实访问权限，已中止切换');
           final.error=lastError.code;final.code=lastError.status;
@@ -209,22 +210,25 @@ export async function relay(ctx, request, res, input, token) {
     }
   } finally {
     if (trail.at(-1)?.outcome==='retry') trail.at(-1).outcome='stop';
-    res.off('close', close);
+    res?.off('close', close);
     const result = await db.write(()=>{
       if(final.remoteTask)return acceptTask(ctx,ticket,req,final);
       remember(db,req,final);
-      return complete(db,ticket,final);
+      const receipt=complete(db,ticket,final);
+      // Queued responses and their debit share one durable commit.
+      job?.finish(ticket,receipt,final,response?.body,lastError);
+      return receipt;
     });
     if(final.remoteTask){
       response={body:{id:result.id,status:'queued',request_id:rid}};
       ctx.jobs.schedule();
     }
-    if (!res.headersSent && !res.destroyed) {
+    if (res && !res.headersSent && !res.destroyed) {
       res.setHeader('x-niceapi-charge-nano-usd', String(result.charged));
       res.setHeader('x-niceapi-status', result.status);
     }
   }
-  if (res.destroyed) return;
+  if (job || res.destroyed) return;
   if (final.status !== 'ok') {
     if (res.headersSent) { res.end(streamFailure(endpoint, lastError.code, rid)); return; }
     throw lastError;

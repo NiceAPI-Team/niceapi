@@ -6,6 +6,7 @@ const quotes=new WeakMap();
 const checks=new WeakMap();
 import {codeFor,protocols} from './examples.js';
 import {lab,labBusy,labChange,labActions,runLab,stopLab,resetAccess} from './lab.js';
+import {batchPanel,forgetBatch,batchCode,resetBatch} from './batch.js';
 const threads=new WeakMap();
 export function snippet(name) {
   const m=modelByName(name)||store.data.models.find(x=>x.enabled);
@@ -24,13 +25,16 @@ function renderCode() {
     <pre class="code-block snippet" id="snippet">${codeFor(name,kind,lang)}</pre>`);
 }
 function play() {
-  stopLab();
+  stopLab();forgetBatch();
   const available=store.data.models.filter(m=>m.enabled);
   if(!available.length)return h`${heading('体验台')}<div class="panel">${empty('terminal','还没有可用的模型','配置一条上游线路就可以开始调试。',isAdmin()?button('new-model','创建模型','plus','primary'):button('go','模型广场','layers','','catalog'))}</div>`;
   const models=available.filter(m=>m.kind==='chat');
-  const mode=store.playMode=models.length?store.playMode||'chat':'lab';
+  const mode=store.playMode=store.playMode==='batch'?'batch':models.length?store.playMode||'chat':'lab';
   const initial=store.playToken||'';store.playToken='';
-  const top=heading('体验台',mode==='lab'?'测试原生协议、文件上传和非流式接口，核对响应和收据。':'通过网关实际调用，比较首字时间、速度与本次费用。',h`${models.length?tabs('play-mode',{chat:'对话对比',lab:'接口调试'},mode):''}${button('play-code','接入代码','code')}`);
+  const tabsList={...(models.length?{chat:'对话对比'}:{}),lab:'接口调试',batch:'批处理'};
+  const help={chat:'通过网关实际调用，比较首字时间、速度与本次费用。',lab:'测试原生协议、文件上传和非流式接口，核对响应和收据。',batch:'一次提交多条请求。离开页面后任务会继续，凭同一密钥取回结果。'};
+  const top=heading('体验台',help[mode],h`${tabs('play-mode',tabsList,mode)}${button('play-code','接入代码','code')}`);
+  if(mode==='batch')return h`${top}${batchPanel(available,initial)}`;
   if(mode==='lab')return h`${top}${lab(available,initial)}`;
   const name=models.find(m=>m.name===store.playModel)?.name||models[0].name;
   const options=optionMap(models,'name');
@@ -148,6 +152,7 @@ async function demoKey(_,btn) {
   if(!f.isConnected)return;
   if(f.dataset.form==='prompt')clearThread(f);
   else if(f.dataset.form==='lab')resetAccess(f);
+  else if(f.dataset.form==='batch')resetBatch(f);
   $('#key-info').hidden=true;
   f.elements.token.value=out.token;
   toast('已填入 1 小时有效的演示密钥');
@@ -244,7 +249,7 @@ async function prompt(f,d) {
 export const views={play};
 export const actions={
   ...labActions,
-  snippet,'play-code':()=>snippet($('.play-config [name=model]').value),
+  snippet,'play-code':()=>store.playMode==='batch'?batchCode():snippet($('.play-config [name=model]').value),
   'thread-show':(_,btn)=>threadView(btn.form),
   'thread-forget':(_,btn)=>clearThread(btn.form),
   'play-mode':v=>{
@@ -283,5 +288,5 @@ export function mounted(route) {
     if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();f.requestSubmit();}
   };
 }
-export function leave(route){if(route==='play'){active?.abort();stopLab();store.playMode=null;store.playModel=null;store.playToken='';}}
+export function leave(route){if(route==='play'){active?.abort();stopLab();forgetBatch();store.playMode=null;store.playModel=null;store.playToken='';}}
 export function clear(){active?.abort();stopLab();store.playMode=null;store.playModel=null;store.playToken='';store.example=null;}

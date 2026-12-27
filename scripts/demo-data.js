@@ -29,7 +29,7 @@ export function seed(ctx,origin) {
   for(const m of setting) if(!m.kind)m.tuning={...m.tuning,allowCount:true};
   batch(db,actor.name,{models:setting,reason:'建立演示模型目录'});
   batch(db,actor.name,{models:[{...setting[0],version:1,rate:token(1.25,5,.12)}],reason:'同步最新采购折扣'});
-  saveProject(db,actor,{name:'研发工作区',version:1,budget:'450'},'default');
+  saveProject(db,actor,{name:'研发工作区',version:1,budget:'450',protection:{batches:true}},'default');
   const p=saveProject(db,actor,{name:'客户支持',budget:'160'}).id;
   const q=saveProject(db,actor,{name:'探索实验室',budget:'65'}).id;
   const issue=(name,project,budget)=>({project,...saveKey(db,actor,{name,project,budget,rpm:240})});

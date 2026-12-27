@@ -92,7 +92,7 @@ async function settings(signal) {
       ${index}
       <div class="panel access-box"><h2>请求和账单</h2>
         <details><summary>为什么预留金额可能高于最终费用？</summary><p>系统用请求字节、消息开销和输出上限估算预留。请求完成后按供应商报告的用量和发起时冻结的价格结算，释放差额。凭据不完整时进入待核对。预留不会直接转成扣费。</p></details>
-        <details><summary>怎样防止同一个操作发两次？</summary><p>发送 Idempotency-Key 请求头。相同访问密钥再次使用同一标识会得到 409 和原请求编号。可用相同请求头调用 GET /v1/requests/by-idempotency-key 查回收据。网关不保存完整响应，无法重放原文。已输出的流不会拼接其他服务商的回答。</p></details>
+        <details><summary>怎样防止同一个操作发两次？</summary><p>发送 Idempotency-Key 请求头。相同访问密钥再次使用同一标识会得到 409 和原请求编号。可用相同请求头调用 GET /v1/requests/by-idempotency-key 查回收据。普通调用不保存完整响应，无法重放原文。批处理会单独加密保留输入与结果文件，并提供建批幂等查询。已输出的流不会拼接其他服务商的回答。</p></details>
         <details><summary>在哪里查看错误原因？</summary><p>响应头 x-request-id 可在请求记录中查询。日志不保存请求和回答正文。入账前的认证、请求格式和预算错误直接返回错误码。</p></details>
         ${isAdmin()?h`<details><summary>如何连接内网服务和监控系统？</summary><p>通过环境变量 NICEAPI_ALLOW_ORIGINS 精确指定受信任的来源。NICEAPI_METRICS_TOKEN 设为至少 24 个字符的独立随机令牌后，可通过 Bearer 认证读取 /metrics。服务环境发生变化时需重启。</p></details>`:''}
       </div>

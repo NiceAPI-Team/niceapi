@@ -16,6 +16,7 @@ export async function upload(endpoint,data,type) {
   let parsed;
   try {parsed=await new Response(data,{headers:{'content-type':type}}).formData();}
   catch {throw new Fault(400,'invalid_multipart','无法读取上传表单，请检查 boundary 和文件字段');}
+  if(endpoint==='batchFile')return parsed;
   const image=endpoint==='imageEdit';
   const allowed=fields[endpoint];
   const extensions=image?pictureTypes:audioTypes;

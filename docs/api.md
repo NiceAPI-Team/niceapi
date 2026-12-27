@@ -68,6 +68,8 @@ if (preview.route_available && preview.budget_ok) {
 
 推荐统一使用 `Authorization: Bearer nk_…`。也可使用上表的密钥请求头。密钥禁止写入 URL。原生协议保留其内部消息结构，外层模型名映射为指定的上游标识。不要把「兼容 Chat」理解为支持每个第三方扩展，特别是实时双工、内置工具、跨会话资源句柄和厂商私有字段。请先用测试项目验证所需功能。
 
+批量推理使用 [Files 和 Batches 子集](batches.md)，提供上传、整批预览、建批、查询、取消、结果下载和清理等接口。需要项目明确授权。
+
 ### 多模态与预检
 
 图片编辑、语音转写、翻译使用 `multipart/form-data`，暂不接受流式上传响应。每种接口需使用相应类型的独立模型。上传只在内存解析。网关只转发白名单字段，重建文件名、类型和表单边界。不会清理文件内部的 EXIF、标签等元数据，请在上传前自行检查。每个表单默认不超过 8 MiB，单进程同时在处理的原始请求体总额最多 128 MiB，实际内存还包括解析、转发和响应缓冲。图片接受 PNG、JPEG 或 WebP，最多 16 个输入文件和一份可选蒙版。音频按文件扩展名接受 FLAC、MP3、MP4、MPEG、MPGA、M4A、OGG、WAV、WebM，具体编码由供应商校验。字幕和纯文本统一用 `text/plain` 返回。
@@ -102,7 +104,7 @@ await post('/responses/forget', {id:first.id})
 
 ### 密钥切换与数据保护
 
-过渡期的旧密钥会收到 `X-NiceAPI-Key-Retire-At` UTC 截止时间。`GET /v1/usage` 的 `rotated` 为 true 时应更新应用配置。新旧密钥共享相同的权限、账单、并发与幂等标识。
+过渡期的旧密钥会收到 `X-NiceAPI-Key-Retire-At` UTC 截止时间。`GET /v1/usage` 的 `rotated` 为 true 时应更新应用配置。新旧密钥共享相同的权限、账单、并发与幂等标识。 批处理文件与队列不接受过渡期旧密钥。
 
 管理员可以按项目限制来源网段和上游渠道。文本保护启用后，预检的 `redactions` 仅包含匹配类型与替换数量，调用时 `X-NiceAPI-Redactions` 表示替换总数。`source_denied`、`sensitive_input`、`stateless_required` 和 `uninspectable_input` 均表示请求已在本地被拒绝，不能通过重试切换渠道。
 

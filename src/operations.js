@@ -17,6 +17,7 @@ export function inspect(ctx,user) {
   const review=db.get("SELECT count(*) n, min(started) oldest, coalesce(sum(hold),0) amount FROM requests WHERE status='review'");
   const add=(level,code,title,hint,action,value='',subject=value)=>alerts.push({level,code,title,hint,action,value,subject});
   if (review.n) add('warn','review',review.n+' 笔用量待核对','上游没有给出可靠用量，或请求可能已被接受。请核对后释放或确认。','review-list');
+  if(ctx.batches?.failed)add('bad','batch_worker','批处理遇到内部错误','查看审计日志中的中断记录，核对数据库空间与待核对请求。修复后重启服务。','review-list');
   for (const c of list) {
     if (!c.enabled) continue;
     const snapshot=inventory.get(c.id);
@@ -96,6 +97,10 @@ export function metrics(ctx) {
   out.push('# TYPE niceapi_incidents_open gauge','niceapi_incidents_open '+incidents.actionable);
   out.push('# TYPE niceapi_incidents_quiet gauge','niceapi_incidents_quiet '+(incidents.ongoing-incidents.actionable));
   out.push('# TYPE niceapi_incident_scan_ok gauge','niceapi_incident_scan_ok '+(ctx.alerts?.failure?0:1));
+  const queue=db.get('SELECT count(*) n,coalesce(sum(total-completed-failed),0) remaining,coalesce(sum(running IS NOT NULL),0) active FROM batches WHERE ended IS NULL');
+  out.push('# TYPE niceapi_batches_running gauge','niceapi_batches_running '+queue.n);
+  out.push('# TYPE niceapi_batch_items_queued gauge','niceapi_batch_items_queued '+(queue.remaining-queue.active));
+  out.push('# TYPE niceapi_batch_worker_ok gauge','niceapi_batch_worker_ok '+(ctx.batches?.failed?0:1));
   out.push('# TYPE niceapi_resident_memory_bytes gauge','niceapi_resident_memory_bytes '+process.memoryUsage().rss);
   return out.join('\n')+'\n';
 }

@@ -260,6 +260,10 @@ async function team({page,app,ready,capture}) {
   assert.equal(app.ctx.db.get('SELECT balance FROM wallets').balance,7500000000);
   await act('templates');await act('edit-plan',modal);await title('新建套餐模板');
   await field('name').fill('开发者月包');await field('quota').fill('25');
+  await page.route('**/api/plans',async route=>{
+    if(route.request().method()==='GET')await new Promise(done=>setTimeout(done,85));
+    await route.continue();
+  });
   await field('cycle').selectOption('hours');await field('hours').fill('5');
   await field('overage').selectOption('wallet');await submit();await title('套餐模板');
   await modal.getByText('开发者月包',{exact:true}).first().waitFor();
@@ -500,8 +504,53 @@ async function pricing({page,app,ready,capture}){
   await modal.getByText('共 1 批',{exact:false}).waitFor();
   console.log('Pricing sheet, fixed margin, filtered preview, group rollback, scheduling and mobile cancellation OK');
 }
+async function batches({page,ready,app,capture,provider}){
+  const {act,field,modal,closed,nav,title,submit}=controls(page);
+  await ready();await nav('play');
+  await page.locator('[data-action=play-mode][data-value=batch]').click();
+  const f=page.locator('[data-form=batch]');
+  const result=page.locator('#batch-result');
+  await act('demo-key',f);
+  await page.waitForFunction(()=>!!document.querySelector('[data-form=batch] [name=token]')?.value);
+  await field('model',f).selectOption('nova-chat');
+  await act('batch-sample',f);
+  await submit(f);
+  await result.getByText('待确认',{exact:true}).waitFor();
+  assert.equal(provider.count,0);
+  await capture('batch-quote',1440,990);
+  await act('batch-launch');
+  await result.getByText('处理完毕',{exact:true}).waitFor();
+  assert.equal(provider.count,3);
+  await capture('batch-ready',1440,990);
+  const [download]=await Promise.all([page.waitForEvent('download'),act('batch-download',result)]);
+  const text=require('node:fs').readFileSync(await download.path(),'utf8');
+  assert.deepEqual(text.trim().split('\n').map(row=>JSON.parse(row).custom_id),['line-1','line-2','line-3']);
+  await act('batch-history');await title('近期批次');
+  await act('batch-open',modal);await closed();
+  await result.getByText('处理完毕',{exact:true}).waitFor();
+  await act('batch-files');await title('批处理文件');
+  assert.equal(await modal.locator('tbody tr').count(),2);
+  await act('batch-remove',modal);await title('删除批处理文件');
+  await submit();await closed();
+  assert.equal(app.ctx.db.get('SELECT count(*) n FROM batch_files').n,1);
+  await page.locator('[data-action=batch-format][data-value=jsonl]').click();
+  const example=JSON.stringify({custom_id:'user-item',method:'POST',url:'/v1/embeddings',body:{model:'vector-3',input:'This is synthetic data'}});
+  await field('file',f).setInputFiles({name:'vector.jsonl',mimeType:'application/jsonl',buffer:Buffer.from(example)});
+  await submit(f);
+  await result.getByText('待确认',{exact:true}).waitFor();
+  await capture('batch-mobile',390,844,true);
+  assert.ok(await result.locator('.batch-cost strong').last().evaluate(el=>el.clientHeight<=parseFloat(getComputedStyle(el).lineHeight)+2),'mobile price wrapped');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2),'batch page mobile overflow');
+  await act('batch-launch');await result.getByText('处理完毕',{exact:true}).waitFor();
+  assert.equal(provider.count,4);
+  await field('token',f).fill('');
+  assert.equal(await result.locator('.job-number').count(),0);
+  await act('play-code');await title('批处理示例');
+  assert.ok((await modal.locator('#batch-source').textContent()).includes('client.batches.create'));
+  console.log('Batch upload, quote, SDK example, result download, history, file deletion and mobile flow OK');
+}
 async function run() {
-  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}],[policies,{demo:true}],[media,{demo:true}],[accounts,{demo:true}],[alerts,{demo:true}],[pricing,{demo:true}]]) {
+  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}],[policies,{demo:true}],[media,{demo:true}],[accounts,{demo:true}],[alerts,{demo:true}],[pricing,{demo:true}],[batches,{demo:true}]]) {
     if(process.argv[2]&&process.argv[2]!==fn.name)continue;
     await browserTest(async c=>{
       try {await fn(c);}

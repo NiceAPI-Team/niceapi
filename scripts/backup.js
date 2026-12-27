@@ -5,6 +5,7 @@ import {createReadStream,existsSync,readFileSync,writeFileSync,mkdirSync,chmodSy
 import {createHash} from 'node:crypto';
 import {check,rand,secretKey,vault,parse} from '../src/lib.js';
 import {Store} from '../src/store.js';
+import {recoverBatches} from '../src/batch-store.js';
 
 async function digest(path) {
   const hash=createHash('sha256');
@@ -97,8 +98,16 @@ export async function restore(dir,out,keyFile,master=process.env.NICEAPI_MASTER_
   const db=new Store({dir:out,master:master||undefined});
   try {
     db.recover();
-    db.run('DELETE FROM sessions');
-    db.log('system','backup.restore','database',{version:info.version,records:info.requests});
+    db.tx(()=>{
+      db.run('DELETE FROM sessions');
+      // Restoring yesterday's queue must never redispatch a request that
+      // might have completed in the original installation after backup.
+      const t=Date.now();
+      const batches=db.run("UPDATE batches SET status='cancelling',cancelling=?,restored=1 WHERE ended IS NULL",t).changes;
+      recoverBatches(db);
+      const releases=db.run("UPDATE price_releases SET status='conflict',finished=?,issue=? WHERE status='scheduled'",t,'从备份恢复，原调价计划已停止，请核对后重新排期').changes;
+      db.log('system','backup.restore','database',{version:info.version,records:info.requests,batches,releases});
+    });
     return verify(db.db);
   } finally {db.close();}
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {lab,chat} from './helper.js';
 import {modelKinds} from '../src/protocol.js';
+import {setRules} from '../src/teams.js';
 
 const require=createRequire(import.meta.url);
 async function checker(doc){
@@ -16,7 +17,8 @@ async function checker(doc){
   };
 }
 test('下载的 OpenAPI 入口逐项发起实际 HTTP 请求，检查操作可用性和返回格式',async t=>{
-  const s=await lab(t),channels=[s.channel('open'),s.channel('native','anthropic'),s.channel('native2','gemini')];
+  const s=await lab(t,{app:{batchAuto:false}}),channels=[s.channel('open'),s.channel('native','anthropic'),s.channel('native2','gemini')];
+  setRules(s.db,'default',{protection:{batches:true}});
   const hidden='never-document-test';
   for(const kind of modelKinds){
     const name=kind==='chat'?'nice':kind;
@@ -44,7 +46,7 @@ test('下载的 OpenAPI 入口逐项发起实际 HTTP 请求，检查操作可�
       check(form.schema,data,id+' form');
       request.body=new FormData();
       for(const [name,value] of Object.entries(data)){
-        if(name==='image'||name==='file')request.body.append(name,new Blob(['fixture']),value);
+        if(name==='image'||name==='file')request.body.append(name,new Blob([id==='uploadBatchFile'?JSON.stringify({custom_id:'item',method:'POST',url:'/v1/chat/completions',body:chat}):'fixture']),value);
         else request.body.append(name,value);
       }
     }else if(data){
@@ -92,6 +94,18 @@ test('下载的 OpenAPI 入口逐项发起实际 HTTP 请求，检查操作可�
     await run('listVideo'+suffix);
     await run('getVideo'+suffix,null,{},job);
   }
+  const file=await run('uploadBatchFile',{purpose:'batch',file:'fixture.jsonl'});
+  await run('listBatchFiles');
+  await run('batchFile',null,{},file);
+  await run('batchContent',null,{},file);
+  const data={input_file_id:file.id,endpoint:'/v1/chat/completions',completion_window:'24h'};
+  await run('previewBatch',data);
+  const batch=await run('createBatch',data);
+  await run('listBatches');
+  await run('getBatch',null,{},batch);
+  await run('cancelBatch',null,{},batch);
+  await run('unsubmitted',null,{},batch);
+  await run('deleteBatchFile',null,{},file);
   const remaining=[...operations.keys()].filter(id=>!completed.has(id));
   assert.deepEqual(remaining,[]);
   t.diagnostic('Validated '+completed.size+' operations'+(process.env.NICEAPI_VALIDATE_OAS?' with Swagger Parser and Ajv':''));
