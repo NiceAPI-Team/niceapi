@@ -1,0 +1,109 @@
+import { Fault, check, id, integer, str, now, json, parse, periodStart, sha } from './lib.js';
+import { counts, totalIn, invoice, ceiling, budget, usd } from './money.js';
+
+// Admission, holds and settlement are synchronous transactions. No network I/O
+// is performed between checking a budget and making a reservation.
+export function spent(db, where, params, since = 0) {
+  const row = db.get('SELECT COALESCE(SUM(charged),0) spent,COALESCE(SUM(hold),0) held FROM requests WHERE ' + where + ' AND started>=?', ...params, since);
+  return { spent: row.spent, held: row.held };
+}
+function checkCap(db, limit, clause, args, since, amount, name) {
+  if (limit == null) return;
+  const s = spent(db, clause, args, since);
+  if (amount > limit - s.spent - s.held) throw new Fault(402, 'budget_exceeded', name + '剩余预算不足以预留本次上限', { limit, available: Math.max(0, limit - s.spent - s.held), required: amount });
+}
+export function authorise(db, token) {
+  check(typeof token === 'string' && /^nk_[\w-]{30,90}$/.test(token), '缺少有效的访问密钥', 'invalid_api_key', 401);
+  const k = db.get('SELECT k.*,p.budget projectBudget,p.enabled projectActive FROM keys k JOIN projects p ON p.id=k.project WHERE hash=?', sha(token));
+  check(k && k.enabled && !k.revoked && k.projectActive && (k.expires === null || k.expires > now()), '密钥无效、过期或已停用', 'invalid_api_key', 401);
+  return { ...k, models: parse(k.models), modelCaps: parse(k.modelCaps) };
+}
+export function admit(db, { key, model, endpoint, stream, input, output, idem, requestId = id('req') }) {
+  const ts = now();
+  const amount = ceiling(model.rate, input, output);
+  const dedup = idem ? sha(str(idem, 'Idempotency-Key', 160)) : null;
+  return db.tx(() => {
+    if (dedup) {
+      const old = db.get('SELECT id,status FROM requests WHERE key=? AND dedup=?', key.id, dedup);
+      if (old) throw new Fault(409, 'duplicate_request', '该幂等标识已使用，原请求 ' + old.id, { original: old.id });
+    }
+    const load = db.get("SELECT count(*) n FROM requests WHERE key=? AND status='pending'", key.id);
+    check(load.n < key.parallel, '密钥并发数已达上限', 'concurrency_limit', 429);
+    const recent = db.get('SELECT count(*) n FROM requests WHERE key=? AND started>?', key.id, ts - 60000);
+    check(recent.n < key.rpm, '每分钟请求次数已达上限', 'rate_limit', 429);
+    const month = periodStart(ts, db.zone);
+    const start = key.period === 'month' ? month : periodStart(ts, db.zone, key.period);
+    checkCap(db, key.projectBudget, 'project=?', [key.project], month, amount, '项目');
+    checkCap(db, key.budget, 'key=?', [key.id], start, amount, '密钥');
+    const cap = Object.hasOwn(key.modelCaps, model.name) ? key.modelCaps[model.name] : null;
+    checkCap(db, cap, 'key=? AND model=?', [key.id, model.name], start, amount, '模型');
+    db.run("INSERT INTO requests(id,started,key,project,model,endpoint,stream,status,hold,reserved,price,rate,dedup) VALUES(?,?,?,?,?,?,?,'pending',?,?,?,?,?)",
+      requestId, ts, key.id, key.project, model.name, endpoint, +stream, amount, amount, model.priceId, json(model.rate), dedup);
+    db.run('UPDATE keys SET lastUsed=? WHERE id=?', ts, key.id);
+    return { requestId, ts, amount, rate: model.rate };
+  });
+}
+
+function receipt(rate, usage, reserved) {
+  const due = invoice(rate, usage);
+  return { ...due, amount: Math.min(reserved, due.amount), uncovered: Math.max(0, due.amount - reserved), reserved };
+}
+
+// A provider can omit usage, or upstream acceptance can be ambiguous. Keep
+// a visible hold in that case. Never convert an estimate into an actual debit.
+export function complete(db, ticket, result) {
+  const { requestId, rate, amount, ts } = ticket;
+  const { channel, upstream, returned, trail = [], error, code, ttft, usage, wholesale } = result;
+  const successful = result.status === 'ok';
+  const billable = successful || result.delivered;
+  const uncertain = result.uncertain && !usage;
+  const needsUsage = rate.mode === 'tokens' && billable && !usage;
+  const review = needsUsage || (uncertain && amount > 0);
+  const actual = usage ? counts(usage) : null;
+  const detail = billable && !review ? receipt(rate, actual ?? {}, amount) : null;
+  const cost = wholesale && (actual || (wholesale.mode !== 'tokens' && successful)) ? invoice(wholesale, actual ?? {}).amount : null;
+  const state = review ? 'review' : result.status;
+  const ended = now();
+  const changed = db.run('UPDATE requests SET ended=?,provider=?,channel=?,upstream=?,returned=?,status=?,http=?,error=?,hold=?,charged=?,cost=?,wholesale=?,usage=?,receipt=?,trail=?,input=?,output=?,cached=?,elapsed=?,ttft=?,note=? WHERE id=? AND status=?',
+    ended, channel?.provider ?? null, channel?.id ?? null, upstream ?? null, returned ?? null, state, code ?? null,
+    error ?? (review ? 'missing_usage' : null), review ? amount : 0, detail?.amount ?? 0, cost, wholesale ? json(wholesale) : null,
+    actual ? json(actual) : null, detail ? json(detail) : null, json(trail), actual ? totalIn(actual) : 0, actual?.output ?? 0, actual?.read ?? 0,
+    ended - ts, ttft ?? null, review ? result.status : null, requestId, 'pending').changes;
+  check(changed === 1, '请求已完成，无法重复结算', 'already_settled', 409);
+  return { status: state, charged: detail?.amount ?? 0, held: review ? amount : 0 };
+}
+
+export function reconcile(db, actor, requestId, input) {
+  const note = str(input.note, '核对依据', 260, 2);
+  return db.tx(() => {
+    const row = db.get('SELECT * FROM requests WHERE id=?', requestId);
+    check(row?.status === 'review', '该请求无需核对或已处理', 'already_settled', 409);
+    check(['release', 'confirm'].includes(input.action), '请选择释放或确认用量');
+    const release = input.action === 'release';
+    const data = release ? null : counts(input.usage);
+    const detail = release ? null : receipt(parse(row.rate), data, row.reserved);
+    const charge = detail?.amount ?? 0;
+    const cost = data && row.wholesale ? invoice(parse(row.wholesale), data).amount : null;
+    db.run("UPDATE requests SET status=?,hold=0,charged=?,cost=?,usage=?,receipt=?,input=?,output=?,cached=?,note=? WHERE id=? AND status='review'",
+      release ? 'released' : 'confirmed', charge, cost, data ? json(data) : null, detail ? json(detail) : null, data ? totalIn(data) : 0, data?.output ?? 0, data?.read ?? 0, note, requestId);
+    db.log(actor, 'review.' + input.action, requestId, { note, charged: usd(charge), reserved: usd(row.reserved), original: row.note });
+    return { charged: charge, released: row.hold - charge };
+  });
+}
+
+// Credits are explicit, linked to an existing receipt, and cannot exceed it.
+export function refund(db, actor, requestId, input) {
+  const note = str(input.note, '退款原因', 260, 2);
+  const amount = budget(input.amount);
+  check(amount > 0, '退款金额必须大于零');
+  return db.tx(() => {
+    const row = db.get('SELECT * FROM requests WHERE id=?', requestId);
+    check(row && row.charged === integer(input.expected, '原实付', 0, 1e15), '记录已变动，请刷新', 'conflict', 409);
+    check(row.charged >= amount, '退款不能超过实付');
+    const bill = parse(row.receipt);
+    bill.credits = [...(bill.credits || []), { amount, note, at: now() }];
+    db.run('UPDATE requests SET charged=charged-?,receipt=? WHERE id=?', amount, json(bill), requestId);
+    db.log(actor, 'request.refund', requestId, { note, amount: usd(amount) });
+    return { charged: row.charged - amount };
+  });
+}

@@ -1,0 +1,151 @@
+import { check, choice, integer, record, str, flag, id, list, uniq, modelName, now, json, parse } from './lib.js';
+import { price, invoice, counts, usd } from './money.js';
+import { baseURL } from './transport.js';
+
+export function exists(row, name = '记录') {
+  check(row, name + '不存在', 'not_found', 404);
+  return row;
+}
+export function current(old, data) {
+  check(Number(data.version ?? 0) === (old?.version ?? 0), '内容已经变化，请刷新后重试', 'conflict', 409);
+}
+
+export function saveChannel(ctx, actor, data, cid) {
+  const { db, allow } = ctx;
+  const old = cid ? exists(db.get('SELECT * FROM channels WHERE id=? AND archived=0', cid), '渠道') : null;
+  current(old, data);
+  const name = str(data.name, '渠道名称');
+  const url = baseURL(data.url, allow);
+  const provider = choice(data.provider, ['openai','anthropic','gemini'], '协议');
+  const timeout = integer(data.timeout ?? 90, '超时', 2, 600);
+  const parallel = integer(data.parallel ?? 32, '并发上限', 1, 512);
+  const enabled = +flag(data.enabled);
+  const channel = cid || id('ch');
+  if (ctx.demo) check(allow.has(new URL(url).origin), '演示环境仅允许内置模拟渠道', 'demo_only', 403);
+  check(!old || old.provider === provider || !linkedModels(db, channel).length, '该渠道已关联模型，请先移除路由再切换协议');
+  let secret = old?.secret;
+  if (data.apiKey || data.noKey === true) {
+    const raw = data.noKey === true ? '' : str(data.apiKey, '上游密钥', 8192);
+    check(/^[\x21-\x7e]*$/.test(raw), '密钥必须为可打印 ASCII 字符');
+    check(!ctx.demo || !raw, '演示环境请勿填写任何真实密钥');
+    secret = db.vault.seal(raw, channel);
+  } else {
+    check(secret && old.url === url && old.provider === provider, '新建或更改上游时请重新填写密钥，或明确选择无需认证');
+  }
+  return db.tx(() => {
+    if (old) db.run('UPDATE channels SET name=?,provider=?,url=?,secret=?,enabled=?,timeout=?,parallel=?,version=version+1 WHERE id=?', name, provider, url, secret, enabled, timeout, parallel, channel);
+    else db.run('INSERT INTO channels(id,name,provider,url,secret,enabled,timeout,parallel,version,created) VALUES(?,?,?,?,?,?,?,?,1,?)', channel, name, provider, url, secret, enabled, timeout, parallel, now());
+    db.log(actor, old ? 'channel.update' : 'channel.create', channel, { name, enabled: !!enabled, provider, credentialsChanged: secret !== old?.secret });
+    ctx.router.clear(channel);
+    return { id: channel };
+  });
+}
+function linkedModels(db, cid) {
+  return db.all('SELECT name,lanes FROM models WHERE archived=0').filter(row => parse(row.lanes).some(l => l.channel === cid)).map(m => m.name);
+}
+export function archiveChannel(db, actor, cid, data) {
+  const old = exists(db.get('SELECT * FROM channels WHERE id=? AND archived=0', cid));
+  current(old, data);
+  const linked = linkedModels(db, cid);
+  check(!linked.length, '仍在以下模型的路由中，请先解除关联 · ' + linked.join(', '));
+  db.tx(() => {
+    db.run("UPDATE channels SET enabled=0,archived=1,secret='',name=name||' / '||id,version=version+1 WHERE id=?", cid);
+    db.log(actor, 'channel.archive', cid, { name: old.name });
+  });
+}
+
+export const modelSelect = 'SELECT m.*,p.id priceId,p.rate FROM models m JOIN prices p ON p.id=(SELECT id FROM prices WHERE model=m.name ORDER BY id DESC LIMIT 1)';
+function unpack(row) {
+  return { ...row, enabled: !!row.enabled, rate: parse(row.rate), lanes: parse(row.lanes) };
+}
+export function models(db) {
+  return db.all(modelSelect + ' WHERE m.archived=0 ORDER BY m.name').map(unpack);
+}
+export function getModel(db, name) {
+  const row = db.get(modelSelect + ' WHERE m.name=? AND m.archived=0', name);
+  return row && unpack(row);
+}
+export function validateModel(db, data, previous) {
+  record(data);
+  const name = modelName(data.name);
+  const kind = choice(data.kind ?? 'chat', ['chat','embedding','image','rerank','speech','responses'], '模型类型');
+  check(!previous || previous.kind === kind, '已有模型不能更换类型');
+  const policy = choice(data.policy ?? 'balanced', ['balanced','weighted','latency','cost','sticky'], '选路偏好');
+  const rate = price(data.rate);
+  if (['image','speech','rerank'].includes(kind)) check(rate.mode !== 'tokens', '此类模型请选择按请求计价或免费');
+  const lanes = list(data.lanes, 32, '渠道线路').map(raw => {
+    record(raw);
+    const channel = str(raw.channel, '渠道');
+    const target = exists(db.get('SELECT provider,enabled FROM channels WHERE id=? AND archived=0', channel), '渠道');
+    check(kind === 'chat' || target.provider === 'openai', '此类模型需要 OpenAI 兼容渠道');
+    const upstream = modelName(raw.upstream);
+    if (target.provider === 'gemini') check(/^[\w.-]+$/.test(upstream), 'Gemini 请只填不带路径的模型名');
+    const cost = raw.cost != null ? price(raw.cost) : null;
+    check(!cost || !['image','speech','rerank'].includes(kind) || cost.mode !== 'tokens', '此类模型的采购成本需按请求计算');
+    return { channel, upstream, priority: integer(raw.priority ?? 1, '优先级', 1, 1000), weight: integer(raw.weight ?? 100, '权重', 0, 10000), cost };
+  });
+  uniq(lanes.map(l => l.channel), '同一模型的渠道');
+  const enabled = flag(data.enabled);
+  check(!enabled || lanes.some(l => l.weight), '发布前需有至少一条权重大于零的线路');
+  check(policy !== 'cost' || lanes.every(l => !l.weight || l.cost), '成本优先需要填写每条可用线路的采购单价');
+  return { name, kind, policy, rate, enabled, lanes,
+    attempts: integer(data.attempts ?? 2, '最多尝试次数', 1, 8),
+    maxOutput: integer(data.maxOutput ?? 4096, '输出上限', 1, 1000000) };
+}
+export function batch(db, actor, input, preview = false) {
+  const rows = list(input.models, 200, '模型');
+  check(rows.length, '没有需要保存的模型');
+  const reason = str(input.reason || '更新模型', '变更说明', 140);
+  const sample = counts(input.sample ?? { input: 1000, output: 300 });
+  return db.tx(() => {
+    const changes = rows.map(raw => {
+      const name = modelName(record(raw).name);
+      const old = getModel(db, name);
+      current(old, raw);
+      const model = validateModel(db, raw, old);
+      const priceChanged = json(old?.rate) !== json(model.rate);
+      const before = old ? invoice(old.rate, sample).amount : null;
+      const after = invoice(model.rate, sample);
+      if (!preview) {
+        const { kind, policy, attempts, maxOutput, lanes, enabled, rate } = model;
+        const archived = db.get('SELECT archived FROM models WHERE name=?', name);
+        check(!archived?.archived, '该模型已归档，请使用新标识以免旧密钥获得新权限');
+        if (old) db.run('UPDATE models SET policy=?,attempts=?,maxOutput=?,lanes=?,enabled=?,version=version+1 WHERE name=?',
+          policy, attempts, maxOutput, json(lanes), +enabled, name);
+        else db.run('INSERT INTO models(name,kind,policy,attempts,maxOutput,lanes,enabled,version,created) VALUES(?,?,?,?,?,?,?,1,?)',
+          name, kind, policy, attempts, maxOutput, json(lanes), +enabled, now());
+        if (priceChanged) db.run('INSERT INTO prices(model,rate,at,actor,reason) VALUES(?,?,?,?,?)', name, json(rate), now(), actor, reason);
+        db.log(actor, old ? 'model.update' : 'model.create', name, { priceChanged, reason, policy, enabled, lanes: lanes.length, version: (old?.version ?? 0) + 1 });
+      }
+      return { name, priceChanged, before, after: after.amount, delta: before == null ? null : after.amount - before, lines: after.lines, tier: after.tier, version: old?.version ?? 0 };
+    });
+    uniq(changes.map(x => x.name), '模型');
+    return { changes, sample, preview };
+  });
+}
+export function rollback(db, actor, data) {
+  const model = exists(getModel(db, modelName(data.name)), '模型');
+  current(model, data);
+  const entry = exists(db.get('SELECT * FROM prices WHERE id=? AND model=?', integer(data.priceId, '价格版本', 1, 2e9), model.name), '价格版本');
+  return batch(db, actor, { models: [{ ...model, rate: parse(entry.rate) }], reason: '恢复价格版本 #' + entry.id });
+}
+export function archiveModel(db, actor, data) {
+  const model = exists(getModel(db, modelName(data.name)), '模型');
+  current(model, data);
+  db.tx(() => {
+    db.run('UPDATE models SET archived=1,enabled=0,version=version+1 WHERE name=?', model.name);
+    db.log(actor, 'model.archive', model.name);
+  });
+}
+export function listChannels(ctx) {
+  return ctx.db.all('SELECT id,name,provider,url,enabled,timeout,parallel,version,created FROM channels WHERE archived=0 ORDER BY created').map(c => ({
+    ...c, enabled: !!c.enabled, health: ctx.router.health(c.id)
+  }));
+}
+export function expandLanes(db, model) {
+  return model.lanes.map(l => ({ ...l, target: db.get('SELECT * FROM channels WHERE id=? AND archived=0', l.channel) }));
+}
+export function visibleModels(db, key) {
+  const live = new Set(db.all('SELECT id FROM channels WHERE enabled=1 AND archived=0').map(c => c.id));
+  return models(db).filter(m => m.enabled && (!key.models.length || key.models.includes(m.name)) && m.lanes.some(l => l.weight > 0 && live.has(l.channel)));
+}
