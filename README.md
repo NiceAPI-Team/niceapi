@@ -169,7 +169,7 @@ docker compose logs gateway
 
 这是独立开发的早期版本，适合在单机和受控团队中试用。多协议转换只覆盖[文档列明的范围](docs/api.md)。上游服务随账号、地域和版本变化，上线前请用自己有权使用的模型执行小额验证。默认只记录站内额度。可选的 [Stripe Checkout](docs/workspace.md#可选的-stripe-checkout) 仅做过本机模拟验证，未实测真实收款。退款和争议需另行处理。项目尚未通过独立安全审计，也不提供多机共享写入能力。
 
-[设计依据](docs/research.md)给出 New API 源码位置和用户反馈样本。[本机对照记录](docs/benchmark.md)列出相同输入下的串行、并发和流式测量，包括原始数据与局限。
+[设计依据](docs/research.md)给出 New API 源码位置和用户反馈样本。[本机对照记录](docs/benchmark.md)列出相同输入下的串行、并发和流式测量，包括原始数据与局限。 同一浏览器直接打开用量概览和钱包，Alpha.2 的静态资源传输量比 Alpha.1 分别减少 86.1% 和 81.5%。详见[工作区测量方法](docs/benchmark.md#工作区资源量)。
 
 ## 测试反馈
 
@@ -195,6 +195,6 @@ node scripts/backup.js verify
 
 `test/contract.test.js` 对下载到的每个 OpenAPI 操作实际发起本机 HTTP 调用。若独立测试环境能加载 `@apidevtools/swagger-parser@12` 和 `ajv@8`，设置 `NICEAPI_VALIDATE_OAS=1` 可额外验证规范与请求响应样本。
 
-核心代码位于 [src](https://github.com/NiceAPI-Team/niceapi/tree/main/src)，控制台位于 [public](https://github.com/NiceAPI-Team/niceapi/tree/main/public)，[品牌文件](brand/README.md)包含标志、矢量版本和使用说明。验证器设置页面按需加载本地的 [MIT 二维码组件](THIRD_PARTY_NOTICES.md)。
+核心代码位于 [src](https://github.com/NiceAPI-Team/niceapi/tree/main/src)，控制台位于 [public](https://github.com/NiceAPI-Team/niceapi/tree/main/public)，[品牌文件](brand/README.md)包含标志、矢量版本和使用说明。验证器设置和好友邀请按需加载本地的 [MIT 二维码组件](THIRD_PARTY_NOTICES.md)。
 
 </details>

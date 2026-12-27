@@ -1,0 +1,54 @@
+{
+  "version": "0.1.0-alpha.2",
+  "chromium": "159.0.8154.6",
+  "results": [
+    {
+      "route": "home",
+      "title": "用量概览",
+      "assets": 13,
+      "staticBytes": 61577,
+      "rawBytes": 181527,
+      "bodyBytesWithAPIs": 86874
+    },
+    {
+      "route": "wallet",
+      "title": "钱包",
+      "assets": 18,
+      "staticBytes": 81802,
+      "rawBytes": 230108,
+      "bodyBytesWithAPIs": 101414
+    },
+    {
+      "route": "desk",
+      "title": "夜深了，Lin",
+      "assets": 13,
+      "staticBytes": 61577,
+      "rawBytes": 181527,
+      "bodyBytesWithAPIs": 81003
+    },
+    {
+      "route": "profile",
+      "title": "个人中心",
+      "assets": 13,
+      "staticBytes": 61577,
+      "rawBytes": 181527,
+      "bodyBytesWithAPIs": 80846
+    },
+    {
+      "route": "rewards",
+      "title": "邀请与奖励",
+      "assets": 15,
+      "staticBytes": 70975,
+      "rawBytes": 204785,
+      "bodyBytesWithAPIs": 91057
+    },
+    {
+      "route": "catalog",
+      "title": "模型广场",
+      "assets": 18,
+      "staticBytes": 85995,
+      "rawBytes": 237232,
+      "bodyBytesWithAPIs": 104690
+    }
+  ]
+}

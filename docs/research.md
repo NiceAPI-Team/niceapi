@@ -97,7 +97,7 @@ NiceAPI 将周期发放额度、消费上限、补差授权分开。管理员能
 | 决定是否续费 | [自动续费建议](https://github.com/QuantumNous/new-api/issues/7850)反映了续订需求。本版先让用户预览排期与剩余余额，确认一次购买后不再持续扣款。 |
 | 推荐新用户 | 好友有独立项目，不能借此查看邀请人的请求、余额或密钥。审批和两份奖励一并提交。奖励池不足时全部回滚。 |
 
-以上议题用于挑选测试场景，不判定上游当前版本仍存在同类问题。实现和可复查的测试分别见[工作区指南](workspace.md)、[浏览器流程](../scripts/portal-ui.cjs)、[奖励测试](../test/rewards.test.js)与[钱包测试](../test/commerce.test.js)。
+以上议题用于挑选测试场景，不判定上游当前版本仍存在同类问题。实现和可复查的测试分别见[工作区指南](workspace.md)、[浏览器流程](https://github.com/NiceAPI-Team/niceapi/blob/ff894abf6f0a26fe73e202ce0c0b0951df3d2128/scripts/portal-ui.cjs)、[奖励测试](https://github.com/NiceAPI-Team/niceapi/blob/ff894abf6f0a26fe73e202ce0c0b0951df3d2128/test/rewards.test.js)与[钱包测试](https://github.com/NiceAPI-Team/niceapi/blob/ff894abf6f0a26fe73e202ce0c0b0951df3d2128/test/commerce.test.js)。
 
 ## 补充参照
 

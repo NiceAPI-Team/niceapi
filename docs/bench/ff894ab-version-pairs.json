@@ -1,0 +1,206 @@
+{
+  "note": "Same host, fresh disk databases. Each row is a pair of sequential measurements. Order alternates. No independent inference network.",
+  "alpha1": "096ba43c94984d9d2b042e0280bab03f1fefa156",
+  "alpha2": "ff894abf6f0a26fe73e202ce0c0b0951df3d2128",
+  "runtime": "Node.js 24.19.0 on Windows x64",
+  "results": [
+    {
+      "first": "v1",
+      "v1": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": false,
+        "errors": 0,
+        "rps": 220.09,
+        "p50": 36.02,
+        "p95": 47.68,
+        "p99": 50.6,
+        "elapsed": 2271.8,
+        "bytes": 486,
+        "initialMiB": 70.07,
+        "finalMiB": 86.11,
+        "rows": 550
+      },
+      "v2": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": false,
+        "errors": 0,
+        "rps": 234.28,
+        "p50": 34.16,
+        "p95": 43.88,
+        "p99": 47.1,
+        "elapsed": 2134.21,
+        "bytes": 486,
+        "initialMiB": 70.89,
+        "finalMiB": 86.08,
+        "rows": 550
+      }
+    },
+    {
+      "first": "v2",
+      "v1": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": false,
+        "errors": 0,
+        "rps": 237.9,
+        "p50": 32.47,
+        "p95": 45.06,
+        "p99": 48.39,
+        "elapsed": 2101.71,
+        "bytes": 486,
+        "initialMiB": 69.84,
+        "finalMiB": 85.51,
+        "rows": 550
+      },
+      "v2": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": false,
+        "errors": 0,
+        "rps": 224.2,
+        "p50": 35.28,
+        "p95": 46.03,
+        "p99": 49.22,
+        "elapsed": 2230.12,
+        "bytes": 486,
+        "initialMiB": 70.6,
+        "finalMiB": 86.3,
+        "rows": 550
+      }
+    },
+    {
+      "first": "v1",
+      "v1": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": false,
+        "errors": 0,
+        "rps": 274.45,
+        "p50": 28.47,
+        "p95": 37.81,
+        "p99": 42.13,
+        "elapsed": 1821.86,
+        "bytes": 486,
+        "initialMiB": 69.93,
+        "finalMiB": 85.06,
+        "rows": 550
+      },
+      "v2": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": false,
+        "errors": 0,
+        "rps": 233.84,
+        "p50": 34.29,
+        "p95": 44.09,
+        "p99": 48.08,
+        "elapsed": 2138.25,
+        "bytes": 486,
+        "initialMiB": 70.77,
+        "finalMiB": 86.31,
+        "rows": 550
+      }
+    },
+    {
+      "first": "v2",
+      "v1": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": true,
+        "errors": 0,
+        "rps": 204.09,
+        "p50": 37.97,
+        "p95": 52.01,
+        "p99": 54.93,
+        "elapsed": 2449.88,
+        "bytes": 3808,
+        "initialMiB": 69.74,
+        "finalMiB": 103.66,
+        "rows": 550
+      },
+      "v2": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": true,
+        "errors": 0,
+        "rps": 188.11,
+        "p50": 41.84,
+        "p95": 52.36,
+        "p99": 78.05,
+        "elapsed": 2657.96,
+        "bytes": 3808,
+        "initialMiB": 70.66,
+        "finalMiB": 103.29,
+        "rows": 550
+      }
+    },
+    {
+      "first": "v1",
+      "v1": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": true,
+        "errors": 0,
+        "rps": 179.33,
+        "p50": 43.72,
+        "p95": 59.61,
+        "p99": 66.16,
+        "elapsed": 2788.16,
+        "bytes": 3808,
+        "initialMiB": 70.24,
+        "finalMiB": 103.01,
+        "rows": 550
+      },
+      "v2": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": true,
+        "errors": 0,
+        "rps": 171.2,
+        "p50": 45.81,
+        "p95": 54.75,
+        "p99": 140.05,
+        "elapsed": 2920.54,
+        "bytes": 3808,
+        "initialMiB": 70.63,
+        "finalMiB": 102.86,
+        "rows": 550
+      }
+    },
+    {
+      "first": "v2",
+      "v1": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": true,
+        "errors": 0,
+        "rps": 159.96,
+        "p50": 48.53,
+        "p95": 63.97,
+        "p99": 66.57,
+        "elapsed": 3125.87,
+        "bytes": 3808,
+        "initialMiB": 70.22,
+        "finalMiB": 103.9,
+        "rows": 550
+      },
+      "v2": {
+        "n": 500,
+        "concurrency": 8,
+        "stream": true,
+        "errors": 0,
+        "rps": 163.59,
+        "p50": 48.24,
+        "p95": 59.84,
+        "p99": 66.25,
+        "elapsed": 3056.39,
+        "bytes": 3808,
+        "initialMiB": 70.66,
+        "finalMiB": 106.73,
+        "rows": 550
+      }
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "version": "0.1.0-alpha.1",
+  "chromium": "159.0.8154.6",
+  "results": [
+    {
+      "route": "home",
+      "title": "用量概览",
+      "assets": 42,
+      "staticBytes": 442779,
+      "rawBytes": 442779,
+      "bodyBytesWithAPIs": 467416
+    },
+    {
+      "route": "wallet",
+      "title": "额度与流水",
+      "assets": 42,
+      "staticBytes": 442779,
+      "rawBytes": 442779,
+      "bodyBytesWithAPIs": 460852
+    }
+  ]
+}
