@@ -84,6 +84,9 @@ function settings() {
   const paths=[
     ['/v1/chat/completions','对话与流式聊天，可跨协议转换'],['/v1/messages','Anthropic 原生消息'],['/v1beta/models/{model}:generateContent','Gemini 原生生成，也支持 streamGenerateContent'],
     ['/v1/responses','Responses 原生接口'],['/v1/embeddings','文本向量'],['/v1/rerank','重排序'],['/v1/images/generations','图像生成'],['/v1/audio/speech','文本转语音'],
+    ['/v1/images/edits','图像编辑 · 表单上传'],['/v1/audio/transcriptions','语音转写 · 表单上传'],['/v1/audio/translations','语音翻译 · 表单上传'],
+    ['/v1/moderations','内容审核'],['/v1/completions','文本补全'],
+    ['/v1/messages/count_tokens','Messages 输入计数'],['/v1/responses/input_tokens','Responses 输入计数'],['/v1beta/models/{model}:countTokens','Gemini 输入计数'],
     ['/v1/models','查询当前密钥可用模型与价格'],['/v1/usage','查询密钥预算与预留'],['/v1/estimate','预检单次请求的预留上限']
   ];
   return h`${heading('使用与设置','接入地址、账户安全、使用规则和部署信息。')}

@@ -1,4 +1,4 @@
-import { integer, record, choice, now } from './lib.js';
+import { integer, record, choice, now, flag } from './lib.js';
 
 // One observation per completed attempt. The first real content token anchors
 // generation speed, excluding queueing and final usage/transport overhead.
@@ -17,6 +17,7 @@ export function thresholds(raw={}) {
     minSamples:integer(v.minSamples??3,'最小样本数',1,40),
     window:integer(v.window??900,'观测窗口',60,86400),
     explore:integer(v.explore??3,'探索比例',0,25),
+    allowCount:flag(v.allowCount,false),
     fallback:choice(v.fallback??'best',['best','strict'],'无达标线路时')
   };
 }

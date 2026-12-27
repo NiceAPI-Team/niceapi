@@ -2,6 +2,7 @@ import { check, choice, integer, record, str, flag, id, list, uniq, modelName, n
 import { price, invoice, counts, usd } from './money.js';
 import { baseURL } from './transport.js';
 import { thresholds } from './performance.js';
+import { modelKinds, flatKinds } from './protocol.js';
 import { permitted } from './teams.js';
 import { constraints } from './capabilities.js';
 
@@ -80,12 +81,12 @@ export function getModel(db, name) {
 export function validateModel(db, data, previous) {
   record(data);
   const name = modelName(data.name);
-  const kind = choice(data.kind ?? 'chat', ['chat','embedding','image','rerank','speech','responses'], '模型类型');
+  const kind = choice(data.kind ?? 'chat', modelKinds, '模型类型');
   check(!previous || previous.kind === kind, '已有模型不能更换类型');
   const policy = choice(data.policy ?? 'adaptive', ['adaptive','throughput','balanced','weighted','latency','cost','economy','sticky'], '选路偏好');
   const tuning = thresholds(data.tuning ?? previous?.tuning);
   const rate = price(data.rate);
-  if (['image','speech','rerank'].includes(kind)) check(rate.mode !== 'tokens', '此类模型请选择按请求计价或免费');
+  if (flatKinds.has(kind)) check(rate.mode !== 'tokens', '此类模型请选择按请求计价或免费');
   const lanes = list(data.lanes, 32, '渠道线路').map(raw => {
     record(raw);
     const channel = str(raw.channel, '渠道');
@@ -94,7 +95,7 @@ export function validateModel(db, data, previous) {
     const upstream = modelName(raw.upstream);
     if (target.provider === 'gemini') check(/^[\w.-]+$/.test(upstream), 'Gemini 请只填不带路径的模型名');
     const cost = raw.cost != null ? price(raw.cost) : null;
-    check(!cost || !['image','speech','rerank'].includes(kind) || cost.mode !== 'tokens', '此类模型的采购成本需按请求计算');
+    check(!cost || !flatKinds.has(kind) || cost.mode !== 'tokens', '此类模型的采购成本需按请求计算');
     return { channel, upstream, priority: integer(raw.priority ?? 1, '优先级', 1, 1000), weight: integer(raw.weight ?? 100, '权重', 0, 10000), cost,
       constraints:constraints(raw.constraints) };
   });

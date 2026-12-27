@@ -21,7 +21,7 @@ export function health(ctx,user) {
   }
   for (const m of models(db)) {
     if (!m.enabled) continue;
-    const stream=['chat','responses'].includes(m.kind);
+    const stream=['chat','responses','completion'].includes(m.kind);
     const plan=router.plan(m,expandLanes(db,m),{preview:true,stream});
     const active=plan.filter(p=>!p.reason);
     if (!active.length) add('bad','offline',m.name+' 当前没有可用线路','检查是否所有上游均暂停、超出限额或无法达到设定的性能目标。','simulate',m.name);

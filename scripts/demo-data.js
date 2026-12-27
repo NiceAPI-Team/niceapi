@@ -18,8 +18,13 @@ export function seed(ctx,origin) {
     {name:'nova-mini',rate:token(.32,1.2,.08),policy:'throughput',lanes:[lane(e,'nova-mini',token(.25,1,.04),1,65),lane(g,'orbit-flash',token(.2,.9,.04),1,35)]},
     {name:'lumen-pro',rate:{...token(3,15,.3),write:'3.75',write1h:'6',tier:{above:200000,...token(6,22.5,.6)}},policy:'sticky',lanes:[lane(c,'lumen',token(2,10,.2),2),lane(w,'nova',token(2,9,.2))]},
     {name:'orbit-flash',rate:token(.45,1.8,.12),policy:'latency',lanes:[lane(g,'orbit-flash',token(.28,1.5,.1)),lane(e,'nova-mini',token(.32,1.2,.08))]},
-    {name:'vector-3',kind:'embedding',rate:token(.03,0),policy:'cost',lanes:[lane(w,'vector-3',token(.017,0)),lane(e,'vector-3',token(.02,0))]}
+    {name:'vector-3',kind:'embedding',rate:token(.03,0),policy:'cost',lanes:[lane(w,'vector-3',token(.017,0)),lane(e,'vector-3',token(.02,0))]},
+    {name:'sample/complete',kind:'completion',rate:token(.3,1),lanes:[lane(w,'complete',token(.2,.8))]},
+    {name:'sample/respond',kind:'responses',rate:token(1,3),lanes:[lane(e,'respond',token(.7,2))],tuning:{allowCount:true}},
+    ...Object.entries({image:'0.04',imageEdit:'0.05',rerank:'0.001',speech:'0.015',transcription:'0.01',translation:'0.02',moderation:'0.001'})
+      .map(([kind,each])=>({name:'sample/'+kind,kind,rate:{mode:'request',each},lanes:[lane(w,kind,{mode:'request',each:String(Number(each)/2)})]}))
   ];
+  for(const m of setting) if(!m.kind)m.tuning={allowCount:true};
   batch(db,actor.name,{models:setting,reason:'建立演示模型目录'});
   batch(db,actor.name,{models:[{...setting[0],version:1,rate:token(1.25,5,.12)}],reason:'同步最新采购折扣'});
   saveProject(db,actor,{name:'研发工作区',version:1,budget:'450'},'default');

@@ -62,9 +62,11 @@ export function client(allowed = new Set(), demo = false) {
       } else if (channel.provider === 'gemini') {
         if (apiKey) headers['x-goog-api-key'] = apiKey;
       } else if (apiKey) headers.authorization = 'Bearer ' + apiKey;
-      const payload = body == null ? null : Buffer.from(JSON.stringify(body));
+      const form=body instanceof FormData?new Response(body):null;
+      const payload=form?Buffer.from(await form.arrayBuffer()):body==null?null:Buffer.from(JSON.stringify(body));
       if (payload) {
-        headers['content-type'] = 'application/json';
+        headers['content-type'] = form?form.headers.get('content-type'):'application/json';
+        if(form||path==='/audio/speech')headers.accept='*/*';
         headers['content-length'] = payload.length;
       }
       return new Promise((resolve, reject) => {

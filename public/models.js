@@ -20,7 +20,7 @@ function modelList(admin) {
     <div class="actions">${pill(kinds[m.kind],'blue')}${pill(modes[m.rate.mode])}${m.rate.tier?pill('长上下文分档','orange'):''}${!m.enabled?pill('已暂停','warn'):''}</div>
     <div class="pricing-box">${m.rate.mode==='tokens'?h`<div><small>输入 / 1M</small><b>$${m.rate.input}</b></div><div><small>输出 / 1M</small><b>$${m.rate.output}</b></div><div><small>读取缓存 / 1M</small><b>$${m.rate.read}</b></div>`:priceSummary(m.rate)}</div>
     <div class="split">${button('quote','价格明细与试算','tag','text',m.name)}
-    ${m.enabled&&m.kind==='chat'?button('play','试用','play','small',m.name):button('snippet','接入示例','code','small',m.name,!m.enabled)}</div>
+    ${button('play','试用','play','small',m.name,!m.enabled)}</div>
   </article>`)}</div>`;
   return h`<div class="panel">${table(['对外模型','售价 · USD','路由策略','上游线路','状态','操作'],list.map((m,i)=>{
     const active=m.lanes.filter(l=>l.weight&&channelById(l.channel)?.enabled);
@@ -128,7 +128,7 @@ function endpoints(m) {
 function simOptions(m) {
   return h`<div class="cols">
     ${field('请求接口',select('endpoint',endpoints(m),m.kind))}
-    ${field('模拟模式',select('stream',{yes:'流式响应',no:'非流式响应'},['chat','responses'].includes(m.kind)?'yes':'no'))}
+    ${field('模拟模式',select('stream',{yes:'流式响应',no:'非流式响应'},['chat','responses','completion'].includes(m.kind)?'yes':'no'))}
     </div>
     <div class="split">${pill(policy[m.policy],'blue')}<small>尝试上限 ${m.attempts} · 观测窗口 ${m.tuning.window} 秒</small></div>
     ${['chat','responses'].includes(m.kind)?h`<div><small>本次调用需要的能力</small><div class="actions exclusions">${Object.entries(features).filter(([key])=>key!=='stream').map(([key,label])=>h`<label class="check-row"><input type="checkbox" name="feature" value="${key}">${label}</label>`)}</div></div>`:''}

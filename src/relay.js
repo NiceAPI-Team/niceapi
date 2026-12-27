@@ -1,7 +1,8 @@
 import { check, Fault, now, modelName, json, str, id } from './lib.js';
 import { getModel, expandLanes } from './catalog.js';
 import { admit, complete, authorise } from './ledger.js';
-import { incoming, outgoing, prepare } from './protocol.js';
+import { incoming, outgoing, prepare, rated } from './protocol.js';
+import { transcriptText } from './uploads.js';
 import { requestPlan, priceCheck } from './capabilities.js';
 import { upstreamJSON } from './transport.js';
 import { streamReply, streamFailure } from './stream.js';
@@ -27,10 +28,10 @@ async function binary(res) {
   let size = 0;
   for await (const b of res) {
     size += b.length;
-    check(size <= 32 * 1024 * 1024, '上游音频过大', 'invalid_response', 502);
+    check(size <= 32 * 1024 * 1024, '上游返回文件过大', 'invalid_response', 502);
     chunks.push(b);
   }
-  check(size, '上游音频为空', 'invalid_response', 502);
+  check(size, '上游返回文件为空', 'invalid_response', 502);
   return Buffer.concat(chunks);
 }
 function upstreamStatus(code) {
@@ -48,9 +49,11 @@ function reserve(ctx, request, res, input, token) {
   const key=authorise(db,token);
   const { endpoint, body } = input;
   const alias = modelName(input.alias ?? body.model);
-  const model = getModel(db, alias);
-  check(model?.enabled && permitted(key,alias), '该模型不可用或未授权', 'model_not_found', 404);
-  const req = prepare(model, endpoint, body, input.stream);
+  const config=getModel(db,alias);
+  check(config?.enabled && permitted(key,alias), '该模型不可用或未授权', 'model_not_found', 404);
+  const req=prepare(config,endpoint,body,input.stream);
+  if(input.entries)req.entries=input.entries;
+  const model=rated(config,req);
   const lanes = expandLanes(db, model);
   const session = request.headers['x-niceapi-session'];
   const seed = key.id + ':' + (session ? str(session,'会话标识',160) : '');
@@ -92,7 +95,7 @@ export async function relay(ctx, request, res, input, token) {
       const attempt = { id:channel.id, name:channel.name, version:channel.version, priority:option.priority, upstream:lane.upstream,
         policy:model.policy, share:option.share, flags:option.flags, exploring:option.exploring, cold:option.cold, rank:option.rank };
       trail.push(attempt);
-      const shared = { channel, upstream:lane.upstream, wholesale:lane.cost, trail };
+      const shared = { channel, upstream:lane.upstream, wholesale:req.counting?null:lane.cost, trail };
       let health = 'ignore', retryAfter = 0, responseStream, dispatched = false;
       try {
         const target = outgoing(req, lane);
@@ -108,6 +111,13 @@ export async function relay(ctx, request, res, input, token) {
         if (req.stream) {
           check(String(responseStream.headers['content-type']).toLowerCase().includes('text/event-stream'), '上游未返回事件流', 'invalid_stream', 502);
           await streamReply(req,channel,responseStream,res,ticket,signal,state);
+        } else if(transcriptText(req)) {
+          const mime=String(responseStream.headers['content-type']||'').split(';')[0].trim().toLowerCase();
+          check(['text/plain','application/x-subrip','text/srt','text/vtt'].includes(mime),'无效字幕或转写格式','invalid_response',502);
+          const body=await binary(responseStream);
+          const start=body.subarray(0,512).toString('utf8').trimStart();
+          check(!/^(?:<!doctype|<html\b|\{\s*"error"\s*:)/i.test(start),'上游未返回转写文本','invalid_response',502);
+          response={type:'text/plain; charset=utf-8',body};
         } else if (endpoint === 'speech') {
           const mime = String(responseStream.headers['content-type'] || '').split(';')[0];
           check(/^audio\/[a-z0-9.+-]+$|^application\/octet-stream$/i.test(mime),'无效音频类型','invalid_response',502);
@@ -119,7 +129,7 @@ export async function relay(ctx, request, res, input, token) {
           response = { body:answer.payload };
         }
         signal.throwIfAborted();
-        health = 'ok';
+        health = req.counting?'ignore':'ok';
         attempt.outcome = 'ok';
         final = { ...shared, status:'ok', code:200, usage:state.usage, returned:state.returned, ttft:state.ttft ?? null };
         break;

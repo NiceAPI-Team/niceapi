@@ -5,7 +5,7 @@ import {seed} from './demo-data.js';
 const f=await fixture();
 const app=createApp({demo:true,memory:true,allow:[f.url]});
 try {
-  seed(app.ctx,f.url);
+  const demo=seed(app.ctx,f.url);
   const base=await app.listen();
   const http=async(path,options={})=>{
     const r=await fetch(base+path,options);
@@ -26,6 +26,9 @@ try {
   assert.match(await relay.text(),/\[DONE\]/);
   const row=await (await http('/api/logs/'+relay.headers.get('x-request-id'),{headers})).json();
   assert.equal(row.status,'ok');assert.ok(row.charged>0 && row.charged<=row.reserved);
-  assert.equal((await (await http('/api/health',{headers})).json()).runtime.modelCount,5);
+  const catalog=(await (await http('/v1/models',{headers:client})).json()).data;
+  assert.ok(catalog.some(m=>m.kind==='imageEdit')&&catalog.some(m=>m.kind==='transcription'));
+  assert.equal(catalog.length,demo.models);
+  assert.equal((await (await http('/api/health',{headers})).json()).runtime.modelCount,demo.models);
   console.log('NiceAPI smoke OK · console → key → estimate → stream → receipt → health');
 } finally {await app.close();await f.close();}

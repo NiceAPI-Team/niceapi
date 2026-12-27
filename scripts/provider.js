@@ -15,17 +15,26 @@ export async function fixture({delay=0,capture=false,override}={}) {
   async function handle(req,res) {
     const buf = [];
     for await (const chunk of req) buf.push(chunk);
-    const body = buf.length ? JSON.parse(Buffer.concat(buf).toString()) : {};
+    let body={};
+    const files=[];
+    if(req.headers['content-type']?.startsWith('multipart/form-data')) {
+      const form=await new Response(Buffer.concat(buf),{headers:{'content-type':req.headers['content-type']}}).formData();
+      for(const [key,v] of form) {
+        if(typeof v==='string')body[key]=v;
+        else files.push({key,name:v.name,size:v.size,type:v.type});
+      }
+    } else if(buf.length)body=JSON.parse(Buffer.concat(buf).toString());
     const url = new URL(req.url,'http://localhost');
     const path = url.pathname;
     const model = body.model || path.match(/models\/([^:]+):/)?.[1] || 'spark';
     const scenario=path.split('/')[1];
-    const call={method:req.method,path,query:url.search,body,headers:req.headers,model,scenario};
+    const call={method:req.method,path,query:url.search,body,files,headers:req.headers,model,scenario};
     count++;
     if (capture) calls.push(call);
     if (override && await override(call,res)) return;
     const gemini = path.includes(':generateContent') || path.includes(':streamGenerateContent');
     const claude = path.endsWith('/messages');
+    const completion=path.endsWith('/completions')&&!path.endsWith('/chat/completions');
     const responses = path.endsWith('/responses');
     const stream = body.stream || path.includes(':streamGenerateContent');
     const missing = scenario==='missing';
@@ -44,7 +53,18 @@ export async function fixture({delay=0,capture=false,override}={}) {
     }
     if (delay) await wait(delay*3);
     if (path.endsWith('/embeddings')) return data({object:'list',model,data:[{object:'embedding',index:0,embedding:[0.01,0.99]}],usage:{prompt_tokens:16,total_tokens:16}});
-    if (path.endsWith('/images/generations')) return data({data:[{url:'https://example.invalid/demo-image'}]});
+    if (path.endsWith('/images/generations')||path.endsWith('/images/edits')) return data({data:[{url:'https://example.invalid/demo-image'}]});
+    if(path.endsWith('/audio/transcriptions')||path.endsWith('/audio/translations')){
+      const text='这是一段演示转写。';
+      if (['text','srt','vtt'].includes(body.response_format)) {
+        res.writeHead(200,{'content-type':'text/plain; charset=utf-8'});res.end(text);return;
+      }
+      return data({text});
+    }
+    if (path.endsWith('/moderations'))return data({id:'modr_demo',model,results:[{flagged:false,categories:{},category_scores:{}}]});
+    if (path.endsWith('/messages/count_tokens'))return data({input_tokens:14});
+    if (path.endsWith(':countTokens'))return data({totalTokens:15});
+    if (path.endsWith('/responses/input_tokens'))return data({object:'response.input_tokens',input_tokens:16});
     if (path.endsWith('/rerank')) return data({results:[{index:0,relevance_score:0.93}]});
     if (path.endsWith('/audio/speech')) {res.writeHead(200,{'content-type':'audio/wav'});res.end('RIFFfixture');return;}
     const text = scenario==='tool' ? '' : message;
@@ -59,6 +79,7 @@ export async function fixture({delay=0,capture=false,override}={}) {
       if (claude) return data(anthropic);
       if (gemini) return data(google(text,true));
       if (responses) return data(response);
+      if (completion) return data({...base,object:'text_completion',choices:[{index:0,text,finish_reason:'stop'}],usage:maybe(chatUsage)});
       return data({...base,object:'chat.completion',choices:[{index:0,message:assistant,finish_reason:'stop'}],usage:maybe(chatUsage)});
     }
     res.writeHead(200,{'content-type':'text/event-stream; charset=utf-8'});
@@ -72,7 +93,9 @@ export async function fixture({delay=0,capture=false,override}={}) {
       } else res.write(b);
     };
     const event = (type,payload={})=>emit({type,...payload},type);
-    const delta = (part,finish=null)=>emit({...base,object:'chat.completion.chunk',choices:[{index:0,delta:part,finish_reason:finish}]});
+    const delta = (part,finish=null)=>completion?
+      emit({...base,object:'text_completion',choices:[{index:0,text:part.content||'',finish_reason:finish}]}):
+      emit({...base,object:'chat.completion.chunk',choices:[{index:0,delta:part,finish_reason:finish}]});
     const err = ()=>event('error',{error:{message:'private upstream detail'}});
     if (scenario==='pre-error') {await err();res.end();return;}
     if (claude) {

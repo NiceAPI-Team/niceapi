@@ -55,6 +55,7 @@ export async function sendChunk(res, text, signal) {
 }
 
 function capturedOutput(data, endpoint) {
+  if (endpoint==='completion') return !!data.choices?.[0]?.text;
   if (endpoint === 'messages') return !!(data.delta?.text || data.delta?.thinking || data.delta?.partial_json ||
     data.content_block?.text || data.content_block?.type === 'tool_use');
   if (endpoint === 'generate') return !!data.candidates?.some(c => c.content?.parts?.some(p=>p.text || p.functionCall || p.inlineData));
@@ -130,7 +131,7 @@ function geminiDelta(s, data) {
 export async function streamReply(req, channel, upstream, downstream, ticket, signal, state) {
   const provider = channel.provider;
   const convert = req.endpoint === 'chat' && provider !== 'openai';
-  const chat = req.endpoint === 'chat';
+  const chat = req.endpoint === 'chat' || req.endpoint==='completion';
   const template = { id:'chatcmpl-' + ticket.requestId, object:'chat.completion.chunk', created:Math.floor(ticket.ts / 1000), model:req.alias };
   const s = { tools:new Map(), reason:null, started:false };
   let terminal = false, sawChoice = false;
@@ -197,5 +198,5 @@ export function streamFailure(endpoint, code, requestId) {
   const error = { message:'上游流式响应未完成', type:'upstream_error', code, request_id:requestId };
   if (endpoint === 'messages') return eventText('error',{type:'error', error});
   if (endpoint === 'responses') return eventText('error',{type:'error', ...error});
-  return eventText('',{error}) + (endpoint === 'chat' ? eventText('', '[DONE]') : '');
+  return eventText('',{error}) + (['chat','completion'].includes(endpoint) ? eventText('', '[DONE]') : '');
 }

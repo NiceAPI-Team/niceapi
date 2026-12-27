@@ -4,61 +4,13 @@ import {amount} from './ui.js';
 let active, pending;
 const quotes=new WeakMap();
 const checks=new WeakMap();
-const paths={chat:'/v1/chat/completions',responses:'/v1/responses',embedding:'/v1/embeddings',image:'/v1/images/generations',speech:'/v1/audio/speech',rerank:'/v1/rerank',messages:'/v1/messages',generate:'/v1beta/models/'};
-function sample(name,kind) {
-  const model=name;
-  const messages=[{role:'user',content:'你好，介绍一下自己。'}];
-  switch(kind) {
-    case 'messages':return {model,messages,max_tokens:128};
-    case 'generate':return {contents:[{role:'user',parts:[{text:messages[0].content}]}]};
-    case 'responses':return {model,input:messages[0].content};
-    case 'speech':return {model,input:'Hello',voice:'alloy'};
-    case 'embedding':return {model,input:'NiceAPI'};
-    case 'rerank':return {model,query:'API gateway',documents:['NiceAPI','Coffee']};
-    case 'image':return {model,prompt:'A blue ceramic teapot on a table',n:1};
-    default:return {model,messages,max_tokens:128};
-  }
-}
-function codeFor(name,kind,lang) {
-  const path=paths[kind]+(kind==='generate'?name+':generateContent':'');
-  const url=location.origin+path;
-  const body=sample(name,kind);
-  const text=JSON.stringify(body,null,2);
-  if(lang==='python')return `import os
-import requests
-
-response = requests.post(
-    "${url}",
-    headers={"Authorization": "Bearer " + os.environ["NICEAPI_KEY"]},
-    json=${text.replaceAll('\n','\n    ')},
-    timeout=90,
-)
-response.raise_for_status()
-${kind==='speech'?'with open("audio.mp3", "wb") as file:\n    file.write(response.content)':'print(response.json())'}`;
-  if(lang==='node')return `const response = await fetch("${url}", {
-  method: "POST",
-  headers: {
-    "Content-Type": "application/json",
-    Authorization: "Bearer " + process.env.NICEAPI_KEY
-  },
-  body: JSON.stringify(${text.replaceAll('\n','\n  ')})
-});
-if (!response.ok) throw new Error(await response.text());
-${kind==='speech'?'const audio = await response.arrayBuffer();':'console.log(await response.json());'}`;
-  if(lang==='powershell')return `$headers = @{ Authorization = "Bearer $env:NICEAPI_KEY" }
-$body = @'
-${text}
-'@
-Invoke-RestMethod -Method Post -Uri "${url}" -Headers $headers -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes($body))${kind==='speech'?' -OutFile audio.mp3':''}`;
-  return `curl "${url}" \\
-  -H "Authorization: Bearer $NICEAPI_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '${text}'${kind==='speech'?' -o audio.mp3':''}`;
-}
+import {codeFor,protocols} from './examples.js';
+import {lab,labBusy,labChange,labActions,runLab,stopLab} from './lab.js';
+const threads=new WeakMap();
 export function snippet(name) {
   const m=modelByName(name)||store.data.models.find(x=>x.enabled);
   if(!m) throw new Error('请先配置可用模型。');
-  const opts=m.kind==='chat'?{chat:'Chat Completions',messages:'Anthropic Messages',generate:'Gemini 原生',responses:'Responses'}:{[m.kind]:paths[m.kind]};
+  const opts=protocols(m);
   store.example={name:m.name,kind:m.kind,lang:'curl'};
   dialog('接入示例',h`<div class="dialog-body">
     <div class="split"><b>${m.name}</b>${select('code-kind',opts,m.kind,'调用协议')}</div>
@@ -72,12 +24,17 @@ function renderCode() {
     <pre class="code-block snippet" id="snippet">${codeFor(name,kind,lang)}</pre>`);
 }
 function play() {
-  const models=store.data.models.filter(m=>m.enabled && m.kind==='chat');
-  const name=models.find(m=>m.name===store.playModel)?.name||models[0]?.name;
-  if(!name) return h`${heading('体验台')}<div class="panel">${empty('terminal','还没有可用的对话模型','体验台使用 Chat Completions 接口。',isAdmin()?button('new-model','创建模型','plus','primary'):button('go','模型广场','layers','','catalog'))}</div>`;
-  const options=optionMap(models,'name');
+  stopLab();
+  const available=store.data.models.filter(m=>m.enabled);
+  if(!available.length)return h`${heading('体验台')}<div class="panel">${empty('terminal','还没有可用的模型','配置一条上游线路就可以开始调试。',isAdmin()?button('new-model','创建模型','plus','primary'):button('go','模型广场','layers','','catalog'))}</div>`;
+  const models=available.filter(m=>m.kind==='chat');
+  const mode=store.playMode=models.length?store.playMode||'chat':'lab';
   const initial=store.playToken||'';store.playToken='';
-  return h`${heading('体验台','通过网关实际调用，比较首字时间、速度与本次费用。',button('play-code','接入代码','code'))}
+  const top=heading('体验台',mode==='lab'?'测试原生协议、文件上传和非流式接口，核对响应和收据。':'通过网关实际调用，比较首字时间、速度与本次费用。',h`${models.length?tabs('play-mode',{chat:'对话对比',lab:'接口调试'},mode):''}${button('play-code','接入代码','code')}`);
+  if(mode==='lab')return h`${top}${lab(available,initial)}`;
+  const name=models.find(m=>m.name===store.playModel)?.name||models[0].name;
+  const options=optionMap(models,'name');
+  return h`${top}
     <div class="play-layout"><form data-form="prompt" class="panel play-config">
       <div class="split"><h2>请求参数</h2>${square('reset-play','refresh','清空输入与结果')}</div>
       ${field('对话模型',select('model',options,name))}
@@ -90,6 +47,8 @@ function play() {
       <div id="key-info" hidden></div>
       <div class="cols">${field('输出上限',numeric('max',Math.min(512,modelByName(name).maxOutput),1,1000000))}
         ${field('温度',input('temperature','','服务商默认','number',false,h`min="0" max="2" step="0.1"`))}</div>
+      ${toggle('carry','多轮对话',false,'每个模型单独携带最近 6 轮，计入输入费用。切换密钥或离开本页即清除。')}
+      <div class="actions" id="thread-summary" hidden></div>
       <details><summary>费用保护、系统指令与会话</summary>
         ${field('单次费用上限 · USD',amount('requestBudget'),'预留超过上限将拒绝本次请求。对比时每个模型分别受限。')}
         ${toggle('pinPrice','锁定预检过的价表',true,'价表变化后需重新预检。未预检的模型使用当前售价。')}
@@ -108,18 +67,33 @@ function blank() {
 function getHeaders(f) {
   const key=f.elements.token.value.trim();
   if(!/^nk_[\w-]{30,90}$/.test(key))throw new Error('请提供有效的 NiceAPI 密钥。');
-  const session=f.elements.session.value.trim();
+  const session=f.elements.session?.value.trim()||'';
   const limit=f.elements.requestBudget.value.trim();
   return {'Content-Type':'application/json',Authorization:'Bearer '+key,...(session?{'X-NiceAPI-Session':session}:{}),...(limit?{'X-NiceAPI-Max-USD':limit}:{})};
 }
-function requests(d) {
+function clearThread(f) {
+  threads.delete(f);
+  $('#thread-summary',f).hidden=true;
+}
+function summary(f) {
+  const el=$('#thread-summary',f);
+  const map=threads.get(f);
+  el.hidden=!map?.size;
+  show(el,h`<small>${[...(map||[])].map(([name,pairs])=>name+' · '+pairs.length+' 轮').join(' / ')}</small> ${button('thread-show','查看上下文','','text')} ${button('thread-forget','清空','','text')}`);
+}
+function threadView(f){
+  const rows=threads.get(f)||[];
+  dialog('本页对话上下文',h`<div class="dialog-body">${note('发送时仅附带同名模型的最近 6 轮成功对话。推理过程不会加入上下文。')}
+    ${[...rows].map(([name,items])=>h`<section class="info-block"><h3>${name}</h3>${items.map(([q,a])=>h`<div class="history-pair"><small>你</small><pre>${q.content}</pre><small>${name}</small><pre>${a.content}</pre></div>`)}</section>`)}</div><footer>${button('close','关闭')}</footer>`,'wide');
+}
+function requests(d,f) {
   if (d.model===d.second) throw new Error('对比模型请选另一个名称。');
   if (!d.prompt.trim()) throw new Error('请输入消息。');
   const messages=[];
   if (d.system.trim()) messages.push({role:'system',content:d.system});
   messages.push({role:'user',content:d.prompt});
   return [d.model,d.second].filter(Boolean).map(model=>({
-    model,messages,stream:true,stream_options:{include_usage:true},max_tokens:+d.max,
+    model,messages:[...messages.slice(0,-1),...(d.carry?threads.get(f)?.get(model)?.flat()||[]:[]),messages.at(-1)],stream:true,stream_options:{include_usage:true},max_tokens:+d.max,
     ...(d.temperature===''?{}:{temperature:+d.temperature})
   }));
 }
@@ -131,7 +105,7 @@ async function parseResponse(r) {
 async function estimate(_,btn) {
   const f=btn.form;if(!f.reportValidity())return;
   const headers=getHeaders(f);
-  const bodies=requests(dataOf(f));
+  const bodies=requests(dataOf(f),f);
   const check=Symbol();
   checks.set(f,check);
   const rows=await Promise.all(bodies.map(request=>fetch('/v1/estimate',{method:'POST',headers,body:JSON.stringify({request})}).then(parseResponse)));
@@ -160,10 +134,13 @@ async function demoKey(_,btn) {
   const f=btn.form;
   const out=await api('keys',{project:'default',name:'体验台 · '+new Date().toLocaleTimeString('zh-CN',{hour12:false}),budget:'2',period:'day',expires:Date.now()+3600000});
   if(!f.isConnected)return;
+  if(f.dataset.form==='prompt')clearThread(f);
+  $('#key-info').hidden=true;
   f.elements.token.value=out.token;
   toast('已填入 1 小时有效的演示密钥');
 }
-async function one(body,headers,panel,signal) {
+async function one(body,headers,panel,signal,f,carry) {
+  let reply='';
   const started=performance.now();
   let first,usage,id,done=false;
   const out=$('pre',panel),state=$('.run-state',panel);
@@ -174,6 +151,7 @@ async function one(body,headers,panel,signal) {
     const event=JSON.parse(raw);
     if(event.error)throw new Error(event.error.message||event.error.code);
     const delta=event.choices?.[0]?.delta;
+    if(typeof delta?.content==='string')reply+=delta.content;
     const text=delta?.content||delta?.reasoning_content||'';
     if(text){
       first??=performance.now()-started;
@@ -198,6 +176,14 @@ async function one(body,headers,panel,signal) {
     }
     if(buffer)frame(buffer);
     if(!done)throw new Error('响应意外结束');
+    if(carry&&reply&&f.isConnected) {
+      const map=threads.get(f)||new Map();
+      const history=map.get(body.model)||[];
+      history.push([body.messages.at(-1),{role:'assistant',content:reply}]);
+      map.set(body.model,history.slice(-6));
+      if(map.size>12)map.delete(map.keys().next().value);
+      threads.set(f,map);summary(f);
+    }
     show(state,pill('已完成','good',true));
   } catch(e) {
     const stop=e.name==='AbortError';
@@ -218,7 +204,7 @@ async function one(body,headers,panel,signal) {
 }
 async function prompt(f,d) {
   const headers=getHeaders(f);
-  const tasks=requests(d);
+  const tasks=requests(d,f);
   if(active)throw new Error('上一次请求尚未结束。');
   checks.delete(f);
   active=new AbortController();
@@ -235,7 +221,7 @@ async function prompt(f,d) {
     const panels=$$('.response',target);
     await Promise.all(tasks.map((body,i)=>{
       const version=d.pinPrice&&quotes.get(f)?.get(body.model);
-      return one(body,version?{...headers,'X-NiceAPI-Price-Version':String(version)}:headers,panels[i],active.signal);
+      return one(body,version?{...headers,'X-NiceAPI-Price-Version':String(version)}:headers,panels[i],active.signal,f,!!d.carry);
     }));
   } finally {
     halt.hidden=true;send.hidden=false;active=null;
@@ -244,22 +230,38 @@ async function prompt(f,d) {
 }
 export const views={play};
 export const actions={
-  snippet,'play-code':()=>snippet($('[name=model]',$('[data-form=prompt]')).value),
+  ...labActions,
+  snippet,'play-code':()=>snippet($('.play-config [name=model]').value),
+  'thread-show':(_,btn)=>threadView(btn.form),
+  'thread-forget':(_,btn)=>clearThread(btn.form),
+  'play-mode':v=>{
+    if(labBusy()||active)throw new Error('请先停止正在进行的请求。');
+    if(v===store.playMode)return;
+    const f=$('.play-config');
+    store.playToken=f.elements.token.value;
+    store.playModel=f.elements.model.value;
+    store.playMode=v;
+    return store.render(false);
+  },
+  'lab-quote':(_,btn)=>{const f=btn.form;return runLab(f,dataOf(f),getHeaders(f),true);},
   language:v=>{store.example.lang=v;renderCode();},'copy-snippet':()=>copy($('#snippet').textContent),
   'demo-key':demoKey,'check-key':checkKey,estimate,halt:()=>active?.abort(),
-  'reset-play':()=>{const f=$('[data-form=prompt]');checks.delete(f);quotes.delete(f);f.reset();f.elements.token.value='';$('#key-info').hidden=true;show($('#play-results'),blank());}
+  'reset-play':()=>{const f=$('[data-form=prompt]');checks.delete(f);quotes.delete(f);clearThread(f);f.reset();f.elements.token.value='';$('#key-info').hidden=true;show($('#play-results'),blank());}
 };
-export const forms={prompt};
+export const forms={prompt,lab:(f,d)=>runLab(f,d,getHeaders(f))};
 export function change(el) {
+  labChange(el);
+  if(el.form?.dataset.form==='prompt'&&el.name==='carry'&&!el.checked)clearThread(el.form);
   if(el.name==='code-kind'){store.example.kind=el.value;renderCode();}
 }
 export function mounted(route) {
   if(route!=='play')return;
   const f=$('[data-form=prompt]');
   if(!f)return;
+  f.elements.token.oninput=()=>{clearThread(f);$('#key-info').hidden=true;};
   f.elements.prompt.onkeydown=e=>{
     if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();f.requestSubmit();}
   };
 }
-export function leave(route){if(route==='play'){active?.abort();store.playToken='';}}
-export function clear(){active?.abort();store.playToken='';store.example=null;}
+export function leave(route){if(route==='play'){active?.abort();stopLab();store.playMode=null;store.playModel=null;store.playToken='';}}
+export function clear(){active?.abort();stopLab();store.playMode=null;store.playModel=null;store.playToken='';store.example=null;}

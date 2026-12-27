@@ -1,6 +1,7 @@
 import { $, h, store, show, role, isAdmin, icon, pill, badge, button, square, heading, section, empty, table, select, optionMap, ranges, status, num, pct, short, usd, decimal, time, ms, api, params, field, amount, numeric, input, note, dataOf, close, dialog, form, foot, confirmAction, rateNames, def, searchBox, submit, reason, policy } from './ui.js';
 
-const endpointLabels={chat:'Chat',messages:'Messages',generate:'Gemini',responses:'Responses',embedding:'向量',speech:'语音',image:'图像',rerank:'重排'};
+const endpointLabels={chat:'Chat',messages:'Messages',generate:'Gemini',responses:'Responses',embedding:'向量',speech:'语音',image:'图像',rerank:'重排',
+  completion:'文本补全',moderation:'内容审核',imageEdit:'图像编辑',transcription:'语音转写',translation:'语音翻译',countResponses:'Responses 计数',countMessages:'Messages 计数',countGenerate:'Gemini 计数'};
 const logStates=Object.fromEntries(['ok','failed','partial','pending','review','cancelled','confirmed','released'].map(k=>[k,status[k]]));
 const title={missing_usage:'上游缺少完整用量',upstream_timeout:'上游超时',upstream_429:'上游限流',upstream_503:'服务不可用',client_cancelled:'客户端主动取消',stream_error:'流式会话中断',truncated_stream:'流式响应未完整结束',restart_unknown:'进程重启后结果未知',upstream_io:'上游连接中断',error_envelope:'上游返回错误对象',bad_response:'上游响应不匹配',connection_failed:'无法连接上游'};
 export function unitPrice(rate,k) {

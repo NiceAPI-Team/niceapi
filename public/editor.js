@@ -95,7 +95,8 @@ function editorValue(f,d) {
     name:prev?.name||d.name,version:prev?.version,kind:prev?.kind||d.kind,policy:d.policy,
     enabled:checkOf(f,'enabled'),maxOutput:+d.maxOutput,attempts:+d.attempts,
     rate:getRate(d,'sell'),
-    tuning:{maxLatency:+d.maxLatency,minSpeed:+d.minSpeed,maxError:+d.maxError,minSamples:+d.minSamples,window:+d.window,explore:+d.explore,fallback:d.fallback},
+    tuning:{maxLatency:+d.maxLatency,minSpeed:+d.minSpeed,maxError:+d.maxError,minSamples:+d.minSamples,window:+d.window,explore:+d.explore,fallback:d.fallback,
+      allowCount:['chat','responses'].includes(prev?.kind||d.kind)&&checkOf(f,'allowCount')},
     lanes:$$('[data-lane]',f).map(el=>{
       const p=el.dataset.lane;
       return {channel:d[p+'channel'],upstream:d[p+'upstream'],priority:+d[p+'priority'],weight:+d[p+'weight'],cost:getRate(d,p+'cost'),
@@ -117,7 +118,8 @@ function openModel(name,id,upstream='',template) {
     ${field('模型类型',old?input('kindTitle',kinds[old.kind],'','text',false,'readonly'):select('kind',kinds,m.kind||'chat'))}
     ${field('单次最大输出 · Token',numeric('maxOutput',m.maxOutput||4096,1,1000000))}
     ${toggle('enabled','允许调用',m.enabled??true,'暂停后不会接收新请求。')}
-    </div><section class="info-block">${rateEditor('sell',m.rate)}</section>
+    </div><section class="info-block">${rateEditor('sell',m.rate)}
+    <div id="count-config" ${['chat','responses'].includes(m.kind||'chat')?'':'hidden'}>${toggle('allowCount','开放厂商 Token 计数',m.tuning?.allowCount??false,'仅对支持此接口的上游生效。计数会发送输入给厂商，计入限流，对调用方免费。请先确认上游费用。')}</div></section>
     <section class="info-block"><h3>智能调度</h3>${strategy(m)}</section>
     <div class="split"><h3>上游线路</h3>${button('add-lane','添加线路','plus','small')}</div>
     <small>优先级越高越先选。同档按策略分配，权重 0 暂停。已开始输出的请求不会切换服务商。</small>
@@ -212,7 +214,8 @@ export function change(el) {
     $('#policy-description').textContent=descriptions[el.value];
     $('#auto-options').hidden=!autoPolicies.includes(el.value);
   }
-  if(el.name==='kind'&&['speech','rerank','image'].includes(el.value)) {
+  if(el.name==='kind'&&$('#count-config'))$('#count-config').hidden=!['chat','responses'].includes(el.value);
+  if(el.name==='kind'&&['speech','rerank','image','imageEdit','transcription','translation','moderation'].includes(el.value)) {
     const mode=f.elements.sellmode;
     if(mode.value==='tokens'){mode.value='request';change(mode);}
   }

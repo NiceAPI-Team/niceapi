@@ -7,7 +7,8 @@ import { Router } from './router.js';
 import { client } from './transport.js';
 import { authorise, spent } from './ledger.js';
 import { visibleModels, expandLanes, getModel } from './catalog.js';
-import { endpoints, prepare } from './protocol.js';
+import { endpoints, prepare, rated } from './protocol.js';
+import { uploads, upload } from './uploads.js';
 import { requestPlan, priceCheck } from './capabilities.js';
 import { relay, sendJSON } from './relay.js';
 import { manage } from './manage.js';
@@ -40,11 +41,12 @@ function getUsage(db,key) {
 }
 function estimate(ctx,key,data,headers) {
   const body=record(data.request);
-  const endpoint=choice(data.endpoint||'chat',[...endpoints.values(),'generate'],'接口');
+  const endpoint=choice(data.endpoint||'chat',[...endpoints.values(),'generate','countGenerate'],'接口');
   const name=modelName(data.model||body.model);
-  const model=getModel(ctx.db,name);
-  check(model?.enabled && permitted(key,name),'该模型不可用或未授权','model_not_found',404);
-  const req=prepare(model,endpoint,body);
+  const config=getModel(ctx.db,name);
+  check(config?.enabled && permitted(key,name),'该模型不可用或未授权','model_not_found',404);
+  const req=prepare(config,endpoint,body);
+  const model=rated(config,req);
   const condition=priceCheck(headers,model,req,true);
   const {candidates,required}=requestPlan(ctx.router,model,expandLanes(ctx.db,model),req,{preview:true});
   const limit=ceiling(model.rate,req.input,req.output);
@@ -65,8 +67,11 @@ function estimate(ctx,key,data,headers) {
     ...condition,required,budget_ok:!funds.paused&&(available==null||limit<=available),route_available:candidates.length>0,input_estimate:req.input,max_output:req.output,
     subscription_reserve:usd(funds.s?.active?Math.min(funds.s.available,limit):0),wallet_reserve:usd(funds.wallet?Math.max(0,limit-(funds.s?.available??0)):0)};
 }
-async function body(req,max) {
-  check(/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || ''),'请使用 application/json','invalid_content_type',415);
+async function body(ctx,req,max,endpoint) {
+  const type=req.headers['content-type'] || '';
+  const form=uploads.has(endpoint);
+  if (form) check(/^multipart\/form-data\s*;/i.test(type),'请使用 multipart/form-data','invalid_content_type',415);
+  else check(/^application\/json(?:\s*;|$)/i.test(type),'请使用 application/json','invalid_content_type',415);
   check(!req.headers['content-encoding'] || req.headers['content-encoding']==='identity','不支持压缩请求','invalid_encoding',415);
   const cap = n=>check(n<=max,'请求体超过大小限制','payload_too_large',413);
   cap(Number(req.headers['content-length'] || 0));
@@ -75,8 +80,12 @@ async function body(req,max) {
   for await (const chunk of req.iterator({destroyOnReturn:false})) {
     total+=chunk.length;
     cap(total);
+    check(ctx.incoming+chunk.length<=ctx.incomingLimit,'同时上传的数据过多，请稍后重试','body_capacity',503);
+    ctx.incoming+=chunk.length;
+    req.niceBytes=total;
     chunks.push(chunk);
   }
+  if (form) return upload(endpoint,Buffer.concat(chunks,total),type);
   let result;
   try { result = parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,total))); }
   catch { throw new Fault(400,'invalid_json','请输入有效的 UTF-8 JSON'); }
@@ -94,11 +103,11 @@ function errorResponse(res,e,path) {
       e = new Fault(500,'internal_error','处理失败，请提供请求编号联系管理员');
     }
   }
-  if (e.status===413) res.setHeader('connection','close');
+  if (e.status===413 || e.code==='body_capacity') res.setHeader('connection','close');
   const error = { message:e.message, type:e.status===401?'authentication_error':e.status===429?'rate_limit_error':e.status<500?'invalid_request_error':'api_error',
     code:e.code,request_id:rid,original:e.original };
   if (e.required!=null) Object.assign(error,{currency:'USD',limit:usd(e.limit),available:usd(e.available),required:usd(e.required)});
-  if (path==='/v1/messages') return sendJSON(res,e.status,{type:'error',error,request_id:rid});
+  if (path?.startsWith('/v1/messages')) return sendJSON(res,e.status,{type:'error',error,request_id:rid});
   if (path?.startsWith('/v1beta/')) return sendJSON(res,e.status,{error:{...error,reason:e.code,code:e.status,status:e.status===401?'UNAUTHENTICATED':e.status===429?'RESOURCE_EXHAUSTED':e.status>=500?'UNAVAILABLE':'INVALID_ARGUMENT'}});
   return sendJSON(res,e.status,{error});
 }
@@ -116,7 +125,7 @@ function headers(ctx,req,res) {
   res.setHeader('cache-control','no-store');
   res.setHeader('cross-origin-resource-policy','same-origin');
   res.setHeader('permissions-policy','camera=(),microphone=(),geolocation=()');
-  res.setHeader('content-security-policy',"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('content-security-policy',"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; media-src blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   const host = req.headers.host;
   check(typeof host==='string' && host.length<=260 && !/[\s/?#\\@]/.test(host),'主机名无效','bad_host',400);
   const expected = ctx.origin || 'http://'+host;
@@ -143,7 +152,7 @@ async function serve(ctx,req,res) {
     check(req.method!=='HEAD','请使用 GET 或 POST','method_not_allowed',405);
     const write=req.method==='POST';
     if (write) check(req.headers['x-niceapi']==='1','缺少 X-NiceAPI 请求头','bad_origin',403);
-    const data = write ? await body(req,2*1024*1024) : null;
+    const data = write ? await body(ctx,req,2*1024*1024) : null;
     const result = await manage(ctx,req,res,url,data);
     if (!res.writableEnded) sendJSON(res,200,result ?? {ok:true});
     return;
@@ -152,25 +161,35 @@ async function serve(ctx,req,res) {
     const token = keyFrom(req);
     const key = authorise(ctx.db,token);
     if (path==='/v1/estimate' && req.method==='POST') {
-      const data=await body(req,ctx.maxBody);
+      const data=await body(ctx,req,ctx.maxBody);
       return sendJSON(res,200,estimate(ctx,authorise(ctx.db,token),data,req.headers));
     }
     if (req.method==='GET') {
       if (path==='/v1/usage') return sendJSON(res,200,getUsage(ctx.db,key));
-      if (path==='/v1/models' || path==='/v1beta/models') {
+      if (path==='/v1/models' || path==='/v1beta/models' || path.startsWith('/v1/models/') || path.startsWith('/v1beta/models/')) {
         const available=visibleModels(ctx.db,key);
-        if (path==='/v1beta/models') {
-          const candidates=available.filter(m=>expandLanes(ctx.db,m).some(l=>l.target?.enabled && l.weight && l.target.provider==='gemini'));
-          return sendJSON(res,200,{models:candidates.map(m=>({ name:'models/'+m.name,displayName:m.name,outputTokenLimit:m.maxOutput,supportedGenerationMethods:['generateContent','streamGenerateContent'] }))});
+        const render=(models,beta=false)=>{
+          if(path.endsWith('/models') && path.split('/').length===3) return sendJSON(res,200,beta?{models}:{object:'list',data:models});
+          let name;
+          try { name=decodeURIComponent(path.split('/').slice(3).join('/')); } catch { throw new Fault(400,'invalid_model','模型名编码无效'); }
+          const item=models.find(m=>beta?m.name==='models/'+name:m.id===name);
+          check(item,'该模型不可用或未授权','model_not_found',404);
+          return sendJSON(res,200,item);
+        };
+        if (path.startsWith('/v1beta/')) {
+          const candidates=available.filter(m=>m.kind==='chat'&&expandLanes(ctx.db,m).some(l=>l.target?.enabled && l.weight && l.target.provider==='gemini'));
+          return render(candidates.map(m=>({name:'models/'+m.name,displayName:m.name,outputTokenLimit:m.maxOutput,
+            supportedGenerationMethods:['generateContent','streamGenerateContent',...(m.tuning?.allowCount?['countTokens']:[])]})),true);
         }
-        const data=available.map(m=>({id:m.name,object:'model',created:Math.floor(m.created/1000),owned_by:'niceapi',kind:m.kind,max_output_tokens:m.maxOutput,pricing:{currency:'USD',unit:'1M tokens or request',version:m.priceId,...m.rate}}));
-        return sendJSON(res,200,{object:'list',data});
+        return render(available.map(m=>({id:m.name,object:'model',created:Math.floor(m.created/1000),owned_by:'niceapi',kind:m.kind,max_output_tokens:m.maxOutput,
+          native_count:!!m.tuning?.allowCount&&['chat','responses'].includes(m.kind),pricing:{currency:'USD',unit:'1M tokens or request',version:m.priceId,...m.rate}})));
       }
     }
-    const match=path.match(/^\/v1beta\/models\/(.+):(generateContent|streamGenerateContent)$/);
-    const endpoint=match?'generate':endpoints.get(path);
+    const match=path.match(/^\/v1beta\/models\/(.+):(generateContent|streamGenerateContent|countTokens)$/);
+    const endpoint=match?(match[2]==='countTokens'?'countGenerate':'generate'):endpoints.get(path);
     check(req.method==='POST' && endpoint,'未找到中转接口','not_found',404);
-    const input={ endpoint,body:await body(req,ctx.maxBody) };
+    const data=await body(ctx,req,ctx.maxBody,endpoint);
+    const input=uploads.has(endpoint)?{endpoint,...data}:{endpoint,body:data};
     if (match) {
       try { input.alias=decodeURIComponent(match[1]); } catch { throw new Fault(400,'invalid_model','模型名编码无效'); }
       input.stream=match[2]==='streamGenerateContent';
@@ -191,7 +210,8 @@ export function createApp(opts={}) {
   const db=opts.db ?? new Store(opts);
   const ctx={db,allow,origin,secure:origin?.startsWith('https://') || false,
     setup:db.userCount()?null:setup,signins:new Map(),probes:new Set(),demo:!!opts.demo,metricsToken,
-    client:client(allow,opts.demo),router:new Router(),static:assets(),maxBody:opts.maxBody??8*1024*1024};
+    client:client(allow,opts.demo),router:new Router(),static:assets(),maxBody:opts.maxBody??8*1024*1024,
+    incoming:0,incomingLimit:opts.incomingLimit??128*1024*1024};
   db.recover();
   ctx.router.observed.restore(db);
   const pending=new Set();
@@ -199,7 +219,7 @@ export function createApp(opts={}) {
     const work=serve(ctx,req,res).catch(error=>{
       if (!req.complete && !req.destroyed) req.resume();
       errorResponse(res,error,req.url?.split('?')[0]);
-    }).finally(()=>pending.delete(work));
+    }).finally(()=>{ctx.incoming-=req.niceBytes||0;pending.delete(work);});
     pending.add(work);
   });
   server.keepAliveTimeout = 5000;

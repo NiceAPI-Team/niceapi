@@ -273,8 +273,56 @@ async function team({page,app,ready,capture}) {
   } finally {await other.close();}
   console.log('Prepayment, voucher, one-use invitation and read-only console OK');
 }
+async function studio({page,ready,capture,provider}){
+  const {act,nav,field,submit,modal,title}=controls(page);
+  await ready();await nav('play');
+  const f=page.locator('[data-form=prompt]');
+  await act('demo-key',f);
+  await page.waitForFunction(()=>!!document.querySelector('[data-form=prompt] [name=token]')?.value);
+  await field('model',f).selectOption('nova-mini');
+  await field('carry',f).check({force:true});
+  const calls=[];
+  page.on('request',req=>{if(req.url().endsWith('/v1/chat/completions'))calls.push(req.postDataJSON().messages);});
+  await submit(f);
+  await page.locator('#thread-summary').getByText(/1 轮/).waitFor();
+  await field('prompt',f).fill('第二轮');await submit(f);
+  await page.locator('#thread-summary').getByText(/2 轮/).waitFor();
+  assert.deepEqual(calls.map(a=>a.length),[1,3]);
+  await act('thread-show');await title('本页对话上下文');
+  await modal.getByText('第二轮').waitFor();await act('close',modal);
+  await act('thread-forget',f);assert.ok(await page.locator('#thread-summary').isHidden());
+  await page.locator('[data-action=play-mode][data-value=lab]').click();
+  const g=page.locator('[data-form=lab]');
+  await field('model',g).selectOption('sample/transcription');
+  await field('asset',g).setInputFiles({name:'private-sample.wav',mimeType:'audio/wav',buffer:Buffer.from('fixture')});
+  const before=provider.count;
+  await act('lab-quote',g);await page.getByText('预检结果').waitFor();
+  assert.equal(provider.count,before);
+  await submit(g);
+  await page.locator('#lab-output').getByText(/演示转写/).waitFor();
+  assert.equal(provider.count,before+1);
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await capture('lab',1440,980,true);
+  await capture('lab-mobile',390,840,true);
+  await page.setViewportSize({width:1340,height:900});
+  await act('play-code');await title('接入示例');
+  for(const lang of ['curl','powershell','node','python']){
+    await modal.locator('[data-action=language][data-value='+lang+']').click();
+    assert.match(await modal.locator('#snippet').textContent(),/voice.wav/);
+    assert.doesNotMatch(await modal.locator('#snippet').textContent(),/nk_|private-sample/);
+  }
+  await act('close',modal);
+  await field('model',g).selectOption('sample/respond');
+  await field('endpoint',g).selectOption('countResponses');await submit(g);
+  await page.locator('#lab-output').getByText(/input_tokens/).waitFor();
+  await field('model',g).selectOption('sample/moderation');await submit(g);
+  await page.locator('#lab-output').getByText(/flagged/).waitFor();
+  await nav('home');await nav('play');
+  assert.equal(await field('token',f).inputValue(),'');
+  console.log('Local context, multipart preflight and send, mobile, SDKs and native counters OK');
+}
 async function run() {
-  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}]]) {
+  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}]]) {
     if(process.argv[2]&&process.argv[2]!==fn.name)continue;
     await browserTest(async c=>{
       try {await fn(c);}

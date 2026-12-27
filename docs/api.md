@@ -40,6 +40,7 @@ if (preview.route_available && preview.budget_ok) {
 | --- | --- | --- |
 | `GET /v1/models` | 全部 | 当前授权模型、类型、输出上限、价表版本和费率 |
 | `GET /v1beta/models` | Gemini | 只列出绑定了启用的 Gemini 线路的别名 |
+| `GET /v1/models/{alias}` 或 `GET /v1beta/models/{alias}` | 授权范围内 | 单个模型详情。无权查看与不存在均返回 404 |
 | `GET /v1/usage` | 本机 | 当前密钥的周期、支出、预留、剩余预算和模型子预算，金额是美元十进制字符串 |
 | `POST /v1/estimate` | 本机 | 传入 `{ "endpoint": "chat", "request": { ... } }`。可用线路与预算仅为当前快照，无扣费或占用，也不会验证供应商账号 |
 | `POST /v1/chat/completions` | OpenAI 兼容、Anthropic、Gemini | 文本、流式 SSE、部分图像输入、函数工具调用。一次只生成一个回答 |
@@ -50,8 +51,32 @@ if (preview.route_available && preview.budget_ok) {
 | `POST /v1/rerank` | OpenAI 兼容路径 | `query` 与 `documents`，要求上游返回 `results` |
 | `POST /v1/images/generations` | OpenAI 兼容 | 单次生成，按次或免费 |
 | `POST /v1/audio/speech` | OpenAI 兼容 | 返回二进制音频，按次或免费，不超过 32 MiB |
+| `POST /v1/completions` | OpenAI 兼容 | [旧版文本补全](https://developers.openai.com/api/reference/resources/completions/methods/create)，支持 SSE，`best_of` 和 `n` 只接受 1 |
+| `POST /v1/moderations` | OpenAI 兼容 | [内容审核](https://developers.openai.com/api/reference/resources/moderations/methods/create)，要求显式指定对外模型，按次或免费 |
+| `POST /v1/images/edits` | OpenAI 兼容 | [图片编辑](https://developers.openai.com/api/reference/resources/images/methods/edit)，`image` 或多份 `image[]`，可选 PNG 蒙版，单张输出 |
+| `POST /v1/audio/transcriptions` | OpenAI 兼容 | [音频转写](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create)，使用 `file` 文件字段 |
+| `POST /v1/audio/translations` | OpenAI 兼容 | [音频翻译](https://developers.openai.com/api/reference/resources/audio/subresources/translations/methods/create)，使用 `file` 文件字段 |
+| `POST /v1/messages/count_tokens` | Anthropic | [Messages 输入计数](https://platform.claude.com/docs/en/api/messages/count_tokens) |
+| `POST /v1/responses/input_tokens` | OpenAI 兼容 | [Responses 输入计数](https://developers.openai.com/api/reference/resources/responses/subresources/input_tokens/methods/count) |
+| `POST /v1beta/models/{alias}:countTokens` | Gemini | [Gemini 输入计数](https://ai.google.dev/api/tokens)，支持 `contents` 或 `generateContentRequest` |
 
 推荐统一使用 `Authorization: Bearer nk_…`。也可使用上表的密钥请求头。密钥禁止写入 URL。原生协议保留其内部消息结构，外层模型名映射为指定的上游标识。不要把「兼容 Chat」理解为支持每个第三方扩展，特别是实时双工、内置工具、跨会话资源句柄和厂商私有字段。请先用测试项目验证所需功能。
+
+### 多模态与预检
+
+图片编辑、语音转写、翻译使用 `multipart/form-data`，暂不接受流式上传响应。每种接口需使用相应类型的独立模型。上传只在内存解析。网关只转发白名单字段，重建文件名、类型和表单边界。不会清理文件内部的 EXIF、标签等元数据，请在上传前自行检查。每个表单默认不超过 8 MiB，单进程同时在处理的原始请求体总额最多 128 MiB，实际内存还包括解析、转发和响应缓冲。图片接受 PNG、JPEG 或 WebP，最多 16 个输入文件和一份可选蒙版。音频按文件扩展名接受 FLAC、MP3、MP4、MPEG、MPGA、M4A、OGG、WAV、WebM，具体编码由供应商校验。字幕和纯文本统一用 `text/plain` 返回。
+
+```sh
+curl http://127.0.0.1:4198/v1/audio/transcriptions \
+  -H "Authorization: Bearer $NICEAPI_KEY" \
+  --form-string 'model=my-transcriber' \
+  --form-string 'response_format=json' \
+  -F 'file=@voice.wav'
+```
+
+`/v1/estimate` 不连接上游。`endpoint` 可填 `chat`、`responses`、`messages`、`generate`、`completion`、`embedding`、`rerank`、`moderation`、`speech`、`image`、`imageEdit`、`transcription`、`translation`、`countMessages`、`countResponses` 或 `countGenerate`。上传类预检仅需 JSON 表单参数，不检查文件和上游实际解码。Gemini 可用顶层 `model` 指定别名。
+
+三种厂商计数会把请求实际发往上游，需管理员为对话或 Responses 模型勾选「开放厂商 Token 计数」。该选项默认关闭。计数仍校验授权、限流和并发，按单独的免费记录记账，计数结果不会重复累加到推理用量中。请先确认上游价格和支持情况。独立计数时的采购成本记为未知。体验台多轮对话只在当前表单内暂存，每个模型最近 6 轮，最多 12 个模型。切换密钥、清空、刷新、切换体验模式或离开页面会清空上下文。重新发送的上下文会计入下一次费用。
 
 ### 费用保护和请求能力
 

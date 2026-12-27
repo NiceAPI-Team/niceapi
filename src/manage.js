@@ -20,9 +20,9 @@ import { projectKey, permitted, invitations, invite, revokeInvite, vouchers, iss
 function state(ctx,user) {
   const { db } = ctx;
   const root = user.role === 'admin';
-  const available = root ? models(db) : visibleModels(db,projectKey(db,user)).map(({name,kind,rate,maxOutput,priceId})=>({name,kind,rate,maxOutput,priceId,enabled:true}));
+  const available = root ? models(db) : visibleModels(db,projectKey(db,user)).map(({name,kind,rate,maxOutput,priceId,tuning})=>({name,kind,rate,maxOutput,priceId,enabled:true,nativeCount:tuning.allowCount}));
   return {
-    clock:now(), date:dateKey(now(),db.zone), zone:db.zone, demo:ctx.demo,
+    clock:now(), date:dateKey(now(),db.zone), zone:db.zone, demo:ctx.demo,maxBody:ctx.maxBody,
     projects:projects(db,user), keys:listKeys(db,user), models:available,
     hasRequests:!!(root?db.get('SELECT id FROM requests LIMIT 1'):db.get('SELECT id FROM requests WHERE project=? LIMIT 1',user.project)),
     ...(root ? { channels:listChannels(ctx), users:users(db,user), draftCount:db.get('SELECT count(*) n FROM model_drafts').n, demoOrigin:ctx.demo?[...ctx.allow][0]:undefined } : {})
