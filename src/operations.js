@@ -57,6 +57,9 @@ export function inspect(ctx,user) {
     if(k.expires && k.expires>ts && k.expires-ts<3*day) add('warn','expiring',k.name+' 将在三天内到期','到期后调用会被拒绝。如仍在使用，请调整有效期。','edit-key',k.id);
     if(k.budget!=null && k.spent+k.held>=.85*k.budget) add('warn','key_limit',k.name+' 接近或已达预算上限','检查使用明细和预留。','key-logs',k.id);
   }
+  for(const r of db.all("SELECT id,reason,issue FROM price_releases WHERE status='conflict' AND acknowledged=0 ORDER BY created DESC"))
+    add('warn','price_conflict','计划调价未生效 · '+r.reason,r.issue,'price-release',r.id);
+  if(ctx.calendar?.failed)add('bad','price_calendar','定时调价暂时无法完成','为避免误扣费，暂时拒绝新推理请求。请检查 SQLite 是否可写及磁盘空间。','price-history');
   const order={bad:0,warn:1,neutral:2};
   alerts.sort((a,b)=>order[a.level]-order[b.level]);
   return {alerts,lines,ts,list,review,single};

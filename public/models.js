@@ -37,7 +37,7 @@ function modelList(admin) {
   }),'model-table')}</div>`;
 }
 function modelPage(admin) {
-  const controls=admin?h`${button('bulk-price','批量调价','sliders','','',!store.data.models.length)}${button('new-model','创建模型','plus','primary')}`:button('compare','费用对比','chart','','',!store.data.models.length);
+  const controls=admin?h`${button('bulk-price','定价台','sliders','','',!store.data.models.length)}${button('new-model','创建模型','plus','primary')}`:button('compare','费用对比','chart','','',!store.data.models.length);
   return h`${heading(admin?'模型与定价':'模型广场',admin?'一个对外模型使用一份生效价表。上游线路可独立按延迟、速度或成本调度。':'使用对外模型名调用。支持精确到缓存读写和长上下文的费用试算。',controls)}
     <div class="toolbar">${searchBox('model-search',admin?'搜索模型、渠道或上游标识':'搜索模型',store.query)}${select('model-kind',{'':'所有类型',...kinds},store.kind,'模型类型')}
     <div class="end">${admin?button('simulate','路由模拟','network','text','',!store.data.models.length):button('go','接入指南','book','text','settings')}</div></div>

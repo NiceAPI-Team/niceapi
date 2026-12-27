@@ -451,8 +451,57 @@ async function alerts({page,app,ready,capture}){
   await act('simulate',modal);await title('路由模拟');await modal.locator('.route-line').first().waitFor();
   console.log('Incident ownership, mute, history, resume and grouped suggestions OK');
 }
+async function pricing({page,app,ready,capture}){
+  const {act,title,modal,closed,field,nav,submit}=controls(page);
+  const {db}=app.ctx;
+  await ready();await nav('models');await act('bulk-price');await title('定价台');
+  await modal.locator('[aria-label="勾选 nova-chat"]').check();
+  await modal.locator('[aria-label="勾选 nova-mini"]').check();
+  await field('adjust-rule').selectOption('margin');
+  await field('percent').fill('25');
+  await act('sheet-apply',modal);
+  const input=modal.locator('[aria-label="nova-chat 普通输入"]');
+  assert.equal(await input.inputValue(),'1.733334');
+  await capture('price-board',1440,990,false);
+  await act('sheet-undo',modal);
+  assert.equal(await input.inputValue(),'1.25');
+  await act('sheet-apply',modal);
+  await field('sheet-search').fill('lumen');
+  assert.equal(await input.count(),0);
+  assert.match(await modal.locator('#sheet-selected').innerText(),/含筛选外 2 个/);
+  await field('reason').fill('更新采购成本后核对售价');
+  await submit();await title('核对定价变更');
+  await modal.getByText(/2 个模型 ·/).waitFor();
+  await capture('price-impact',1366,920,false);
+  await submit();await title('定价批次详情');
+  assert.equal(db.get("SELECT version FROM models WHERE name='nova-chat'").version,3);
+  await act('release-reverse',modal);await title('核对整批撤回');
+  if(await field('confirmed').count())await field('confirmed').check();
+  await submit();await title('定价批次详情');
+  assert.equal(db.get("SELECT version FROM models WHERE name='nova-chat'").version,4);
+  await act('close',modal);await closed();
+  await act('bulk-price');await title('定价台');
+  await input.fill('2.6');
+  await field('reason').fill('计划发布示例');
+  await field('when').selectOption('later');
+  await field('scheduled').fill(new Date(Date.now()+3*86400000).toISOString().slice(0,16));
+  await capture('price-mobile',390,844,false);
+  assert.ok(await modal.evaluate(el=>el.scrollWidth-el.clientWidth<=2),'mobile price dialog overflow');
+  assert.ok(await modal.locator('.sheet-cell').evaluateAll(cells=>cells.every(el=>el.clientHeight<=el.parentElement.clientHeight+1)),'price-cell clipping');
+  await submit();await title('核对定价变更');
+  if(await field('confirmed').count())await field('confirmed').check();
+  await submit();await title('定价批次详情');
+  await act('release-cancel',modal);await title('取消排期');
+  await submit();await title('定价批次详情');
+  await modal.getByText('已取消',{exact:true}).waitFor();
+  assert.equal(db.get("SELECT version FROM models WHERE name='nova-chat'").version,4);
+  await act('release-list',modal);await title('定价发布记录');
+  await field('release-filter').selectOption('cancelled');
+  await modal.getByText('共 1 批',{exact:false}).waitFor();
+  console.log('Pricing sheet, fixed margin, filtered preview, group rollback, scheduling and mobile cancellation OK');
+}
 async function run() {
-  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}],[policies,{demo:true}],[media,{demo:true}],[accounts,{demo:true}],[alerts,{demo:true}]]) {
+  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}],[policies,{demo:true}],[media,{demo:true}],[accounts,{demo:true}],[alerts,{demo:true}],[pricing,{demo:true}]]) {
     if(process.argv[2]&&process.argv[2]!==fn.name)continue;
     await browserTest(async c=>{
       try {await fn(c);}

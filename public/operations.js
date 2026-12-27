@@ -3,6 +3,7 @@ import {reference} from './reference.js';
 import { findings } from './incidents.js';
 
 const activity={
+  'pricing.applied':'整批调价','pricing.scheduled':'计划调价','pricing.conflict':'调价冲突','pricing.cancel':'取消调价','pricing.ack':'知悉调价冲突',
   'alert.ack':'认领告警','alert.mute':'暂时静默','alert.resume':'重新提醒',
   'pool.add':'扩充上游账号','channel.monitor':'更新目录检查','key.retire':'调整密钥过渡期',
   'wallet.credit':'发放余额','wallet.debit':'扣回余额','wallet.voucher':'兑换入账','voucher.issue':'生成兑换码','voucher.revoke':'撤销兑换码',

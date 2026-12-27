@@ -37,6 +37,10 @@
 - [复测停用密钥 #8515](https://github.com/QuantumNous/new-api/issues/8515) 和 [多密钥异步任务 #7789](https://github.com/QuantumNous/new-api/issues/7789) 提醒我们将凭据的生命周期与完整线路绑定。目前一个渠道对应一份加密凭据，相同端点的不同凭据可拆成独立渠道，分别计算健康度。
 - [过期请求覆盖编辑界面 #5174](https://github.com/QuantumNous/new-api/issues/5174) 和 [兑换码多选 #6481](https://github.com/QuantumNous/new-api/issues/6481) 用于复查控制台。重点关注切换编辑对象后迟到的数据、批量操作的对象范围和能否恢复。
 
+## 集中管理价格
+
+[价格配置优化 #4423](https://github.com/QuantumNous/new-api/issues/4423)、[缓存单价同步 #2679](https://github.com/QuantumNous/new-api/issues/2679)、[峰谷时段 #5849](https://github.com/QuantumNous/new-api/issues/5849)和[误触全局重置 #5979](https://github.com/QuantumNous/new-api/issues/5979)推动了[定价台](pricing.md)的设计。验收包括隐藏筛选行仍显示在发布确认中、跨采购档位的单价检查、整批撤回不覆盖后来修改的路由、到期时遇到版本冲突整批停止。当前支持一次性定时发布，尚未提供重复的峰谷日历规则。
+
 ## 异步任务与媒体
 
 结合[独立的任务预检需求 #7961](https://github.com/QuantumNous/new-api/issues/7961)、[图片视频按参数定价 #3449](https://github.com/QuantumNous/new-api/issues/3449)、[多凭据轮询 #7789](https://github.com/QuantumNous/new-api/issues/7789)和[退款与请求编号 #4609](https://github.com/QuantumNous/new-api/issues/4609)，NiceAPI 将任务查询、价格快照和结果权限绑定到同一订单。实际验收覆盖同账号连续查询、服务重启后只查询不重发、应用用户不能互查、上游账号更换后转核对，以及执行中改价不影响旧订单。实际协议范围见[视频任务说明](tasks.md)。

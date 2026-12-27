@@ -78,6 +78,7 @@ export async function manage(ctx,req,res,url,data) {
     if (path==='imports') return drafts(db);
     if (path==='health') return health(ctx);
     if (path==='alerts') return ctx.alerts.history(q);
+    if (group==='pricing'&&!action)return ctx.calendar.read(item,q);
     if (group==='alerts'&&item&&!action) return ctx.alerts.detail(item);
     if(path==='inventory')return inventory(db,q.get('channel'));
     if (path==='invitations') return invitations(db);
@@ -118,6 +119,7 @@ export async function manage(ctx,req,res,url,data) {
     if (path==='redeem') return redeem(db,user,data);
     admin(user);
     if (path==='alerts/change')return ctx.alerts.change(user.name,data);
+    if (group==='pricing'&&item&&!action)return ctx.calendar.write(item,user.name,data);
     if (path==='adjust') return adjust(db,user.name,data);
     if (group==='plans' && !action) return savePlan(db,user.name,data,item);
     if (path==='subscriptions/preview') return assign(db,user.name,data,true);

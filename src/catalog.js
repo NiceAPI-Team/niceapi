@@ -123,8 +123,8 @@ export function validateModel(db, data, previous) {
 }
 function replay(db,old,model,limit) {
   if (!old) return null;
-  const rows=db.all("SELECT usage,rate FROM requests WHERE model=? AND started>=? AND receipt IS NOT NULL AND endpoint NOT IN ('countMessages','countResponses','countGenerate') AND status NOT IN ('released','review') ORDER BY started DESC LIMIT ?",old.name,now()-7*86400000,limit+1);
-  const result={matched:0,skipped:0,more:rows.length>limit,before:0,after:0};
+  const rows=db.all("SELECT usage,rate,cost FROM requests WHERE model=? AND started>=? AND receipt IS NOT NULL AND endpoint NOT IN ('countMessages','countResponses','countGenerate') AND status NOT IN ('released','review') ORDER BY started DESC LIMIT ?",old.name,now()-7*86400000,limit+1);
+  const result={matched:0,skipped:0,more:rows.length>limit,before:0,after:0,knownCost:0,knownSale:0,withCosts:0};
   for (const row of rows.slice(0,limit)) {
     if (!row.usage && (old.rate.mode==='tokens'||model.rate.mode==='tokens')) {result.skipped++;continue;}
     const usage=row.usage?parse(row.usage):{};
@@ -133,6 +133,10 @@ function replay(db,old,model,limit) {
     const a=invoice(selection(old.rate,spec,quantity),usage).amount,b=invoice(selection(model.rate,spec,quantity),usage).amount;
     check(Number.isSafeInteger(result.before+a) && Number.isSafeInteger(result.after+b),'估算金额过大，请减小单价');
     result.before+=a;result.after+=b;result.matched++;
+    if(row.cost!=null){
+      check(Number.isSafeInteger(result.knownCost+row.cost),'历史采购金额过大，请缩小回放范围');
+      result.knownCost+=row.cost;result.knownSale+=b;result.withCosts++;
+    }
   }
   return result;
 }

@@ -222,7 +222,7 @@ export const actions={
   'add-lane':addLane,'remove-lane':removeLane,
   'add-variant':(p,el)=>{invalidate(el.form);addSpec(p,el);},
   'remove-variant':(_,el)=>{invalidate(el.form);el.closest('[data-variant]').remove();},
-  'bulk-price':editBatch,
+  'bulk-json':editBatch,
   'clone-model':v=>{const m=modelByName(v);openModel('',null,'',{...m,name:m.name+'-copy',enabled:false});}
 };
 export const forms={

@@ -20,6 +20,7 @@ import { relay, sendJSON } from './relay.js';
 import { manage } from './manage.js';
 import { metrics, inspect } from './operations.js';
 import { AlertCenter } from './alerts.js';
+import { PriceCalendar } from './pricing.js';
 import { destination } from './notify.js';
 import { permitted } from './teams.js';
 import { receipts } from './receipts.js';
@@ -158,6 +159,8 @@ async function serve(ctx,req,res) {
   check(req.url.startsWith('/') && !req.url.startsWith('//') && !req.url.includes('\\'),'请求地址无效');
   const url = new URL(req.url,'http://localhost');
   const path = url.pathname;
+  if(ctx.calendar.next!=null&&ctx.calendar.next<=now()&&!ctx.calendar.failed)ctx.calendar.ensure();
+  if(ctx.calendar.failed&&req.method==='POST'&&(/^(?:\/v1\/|\/v1beta\/|\/api\/v3\/)/.test(path)))throw new Fault(503,'price_calendar_failed','调价计划暂时不可用，请稍后重试');
   if (path==='/healthz') return sendJSON(res,200,{ok:ctx.db.get('SELECT 1 ok').ok===1});
   if (path==='/metrics' && ctx.metricsToken && req.method==='GET') {
     check(same(req.headers.authorization,'Bearer '+ctx.metricsToken),'需要指标读取令牌','invalid_api_key',401);
@@ -252,6 +255,7 @@ export function createApp(opts={}) {
   ctx.jobs=new JobWorker(ctx,opts);
   ctx.checks=new InventoryChecks(ctx);
   ctx.alerts=new AlertCenter(ctx,inspect,dest);
+  ctx.calendar=new PriceCalendar(db);
   ctx.router.observed.restore(db);
   const pending=new Set();
   const server = http.createServer({requestTimeout:60000,headersTimeout:15000,maxHeaderSize:16*1024},(req,res)=>{
@@ -274,12 +278,14 @@ export function createApp(opts={}) {
           server.removeListener('error',reject);
           ctx.jobs.schedule();
           ctx.checks.schedule();
+          ctx.calendar.start();
           ctx.alerts.start();
           resolve(origin||'http://'+(host.includes(':')?'['+host+']':host)+':'+server.address().port);
         });
       });
     },
     async close() {
+      ctx.calendar.close();
       await Promise.all([ctx.jobs.close(),ctx.checks.close(),ctx.alerts.close()]);
       if (server.listening) await new Promise(resolve=>server.close(resolve));
       await Promise.allSettled(pending);
