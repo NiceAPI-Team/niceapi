@@ -4,7 +4,7 @@
 
 ## 选择发行文件
 
-访问 [NiceAPI Releases](https://github.com/NiceApi-Team/niceapi/releases)，选择与系统和 CPU 匹配的版本。文件名遵循 `NiceAPI-v版本号-操作系统-架构`。下表中的 `*` 表示版本号。
+访问 [NiceAPI Releases](https://github.com/NiceAPI-Team/niceapi/releases)，选择与系统和 CPU 匹配的版本。文件名遵循 `NiceAPI-v版本号-操作系统-架构`。下表中的 `*` 表示版本号。
 
 | 系统 | 常见设备 | 文件名 |
 | --- | --- | --- |

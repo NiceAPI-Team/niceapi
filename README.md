@@ -2,7 +2,7 @@
 <h1 align="center">NiceAPI</h1>
 <p align="center"><strong>一个模型名，按需切换多条线路。</strong><br>为开发者和团队打造的轻量自托管 AI 网关</p>
 <p align="center">
-  <a href="https://github.com/NiceApi-Team/niceapi/releases/tag/v0.1.0-alpha.1"><strong>下载 v0.1.0-alpha.1</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.1.0-alpha.1"><strong>下载 v0.1.0-alpha.1</strong></a> &nbsp;·&nbsp;
   <a href="#快速体验">本机演示</a> &nbsp;·&nbsp;
   <a href="#接入自己的模型">接入模型</a> &nbsp;·&nbsp;
   <a href="docs/api.md">接口手册</a> &nbsp;·&nbsp;
@@ -25,7 +25,7 @@
 
 ## 快速体验
 
-**免安装包**附带 Node.js 运行时。先在 [Releases](https://github.com/NiceApi-Team/niceapi/releases/tag/v0.1.0-alpha.1) 选择对应平台，按[校验说明](docs/releases.md)核对 `SHA256SUMS`，再完整解压。
+**免安装包**附带 Node.js 运行时。先在 [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.1.0-alpha.1) 选择对应平台，按[校验说明](docs/releases.md)核对 `SHA256SUMS`，再完整解压。
 
 | 平台 | 选哪个包 | 本机演示 | 使用自己的数据 |
 | --- | --- | --- | --- |
@@ -36,7 +36,7 @@
 **从源码体验**需要 Node.js 24.14 或更新的 24.x，运行以下命令即可。
 
 ```sh
-git clone https://github.com/NiceApi-Team/niceapi.git
+git clone https://github.com/NiceAPI-Team/niceapi.git
 cd niceapi
 node scripts/demo.js
 ```
@@ -146,7 +146,7 @@ docker compose logs gateway
 
 ## 测试反馈
 
-- 查看[版本变更](CHANGELOG.md)和[已知反馈](https://github.com/NiceApi-Team/niceapi/issues)。报告问题时请注明版本、平台、接口和最小复现步骤，使用合成数据，参见[反馈指南](CONTRIBUTING.md)。
+- 查看[版本变更](CHANGELOG.md)和[已知反馈](https://github.com/NiceAPI-Team/niceapi/issues)。报告问题时请注明版本、平台、接口和最小复现步骤，使用合成数据，参见[反馈指南](CONTRIBUTING.md)。
 - 涉及凭据、越权或用户数据的情况，请使用[私密报告渠道](SECURITY.md)。请勿在公开 Issue 上传真实请求、账单、密钥、备份或完整日志。
 
 ## 开发与验证
@@ -168,6 +168,6 @@ node scripts/backup.js verify
 
 `test/contract.test.js` 对下载到的每个 OpenAPI 操作实际发起本机 HTTP 调用。若独立测试环境能加载 `@apidevtools/swagger-parser@12` 和 `ajv@8`，设置 `NICEAPI_VALIDATE_OAS=1` 可额外验证规范与请求响应样本。
 
-核心代码位于 [src](https://github.com/NiceApi-Team/niceapi/tree/main/src)，控制台位于 [public](https://github.com/NiceApi-Team/niceapi/tree/main/public)，[品牌文件](brand/README.md)包含标志、矢量版本和使用说明。验证器设置页面按需加载本地的 [MIT 二维码组件](THIRD_PARTY_NOTICES.md)。
+核心代码位于 [src](https://github.com/NiceAPI-Team/niceapi/tree/main/src)，控制台位于 [public](https://github.com/NiceAPI-Team/niceapi/tree/main/public)，[品牌文件](brand/README.md)包含标志、矢量版本和使用说明。验证器设置页面按需加载本地的 [MIT 二维码组件](THIRD_PARTY_NOTICES.md)。
 
 </details>

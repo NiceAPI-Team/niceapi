@@ -4,7 +4,7 @@
 
 ## 提交反馈
 
-先在[已有问题](https://github.com/NiceApi-Team/niceapi/issues)中搜索，再选择[故障或建议模板](https://github.com/NiceApi-Team/niceapi/issues/new/choose)。如果涉及账号、凭据或访问隔离，请走[私密报告](SECURITY.md)。
+先在[已有问题](https://github.com/NiceAPI-Team/niceapi/issues)中搜索，再选择[故障或建议模板](https://github.com/NiceAPI-Team/niceapi/issues/new/choose)。如果涉及账号、凭据或访问隔离，请走[私密报告](SECURITY.md)。
 
 | 问题 | 便于定位的信息 |
 | --- | --- |
@@ -35,4 +35,4 @@ npm run smoke
 
 ## English
 
-[Report a bug or request a feature](https://github.com/NiceApi-Team/niceapi/issues/new/choose) with your version, OS, installation method and a small synthetic example. For routing or pricing, describe both the expected choice or calculation and the observed outcome. Remove credentials, internal names, addresses, real prompts and logs. Use [private reporting](SECURITY.md) for security concerns.
+[Report a bug or request a feature](https://github.com/NiceAPI-Team/niceapi/issues/new/choose) with your version, OS, installation method and a small synthetic example. For routing or pricing, describe both the expected choice or calculation and the observed outcome. Remove credentials, internal names, addresses, real prompts and logs. Use [private reporting](SECURITY.md) for security concerns.

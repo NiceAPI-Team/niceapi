@@ -41,7 +41,7 @@ test('Alpha documentation links both languages to the actual release tag and pla
     const body = read(name);
     assert.ok(body.includes('v' + version), name);
     if (name.startsWith('README')) {
-      assert.ok(body.includes('https://github.com/NiceApi-Team/niceapi/releases/tag/v' + version));
+      assert.ok(body.includes('https://github.com/NiceAPI-Team/niceapi/releases/tag/v' + version));
       assert.ok(body.includes('SHA256SUMS'));
       assert.ok(body.includes('NiceAPI-Demo.cmd'));
       assert.ok(body.includes('./niceapi demo'));

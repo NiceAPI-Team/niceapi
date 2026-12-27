@@ -2,7 +2,7 @@
 <h1 align="center">NiceAPI</h1>
 <p align="center"><strong>Keep one model name as your providers change.</strong><br>A lightweight, self-hosted AI gateway for developers and teams</p>
 <p align="center">
-  <a href="https://github.com/NiceApi-Team/niceapi/releases/tag/v0.1.0-alpha.1"><strong>Download v0.1.0-alpha.1</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.1.0-alpha.1"><strong>Download v0.1.0-alpha.1</strong></a> &nbsp;·&nbsp;
   <a href="#try-it-locally">Demo</a> &nbsp;·&nbsp;
   <a href="#connect-a-provider">First request</a> &nbsp;·&nbsp;
   <a href="docs/api.md">API reference (中文)</a> &nbsp;·&nbsp;
@@ -22,7 +22,7 @@ Route OpenAI, Anthropic and Gemini requests through a single gateway. Simulate a
 
 ## Try it locally
 
-Download the matching [release archive](https://github.com/NiceApi-Team/niceapi/releases/tag/v0.1.0-alpha.1) and `SHA256SUMS`. Verify the SHA-256 of the archive using `Get-FileHash`, `sha256sum` or `shasum -a 256`. Extract the full archive. Each portable package includes Node.js 24.19.0 and its license. The archives are unsigned.
+Download the matching [release archive](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.1.0-alpha.1) and `SHA256SUMS`. Verify the SHA-256 of the archive using `Get-FileHash`, `sha256sum` or `shasum -a 256`. Extract the full archive. Each portable package includes Node.js 24.19.0 and its license. The archives are unsigned.
 
 | System | Architecture | Demo | Persistent instance |
 | --- | --- | --- | --- |
@@ -33,7 +33,7 @@ Download the matching [release archive](https://github.com/NiceApi-Team/niceapi/
 To run from source, use Node.js 24.x starting at 24.14.
 
 ```sh
-git clone https://github.com/NiceApi-Team/niceapi.git
+git clone https://github.com/NiceAPI-Team/niceapi.git
 cd niceapi
 node scripts/demo.js
 ```

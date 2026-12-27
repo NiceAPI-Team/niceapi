@@ -3,13 +3,13 @@
   "version": "0.1.0-alpha.1",
   "private": true,
   "description": "Self-hosted AI gateway for OpenAI, Anthropic and Gemini with adaptive routing, usage analytics and team budgets.",
-  "homepage": "https://github.com/NiceApi-Team/niceapi#readme",
+  "homepage": "https://github.com/NiceAPI-Team/niceapi#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/NiceApi-Team/niceapi.git"
+    "url": "git+https://github.com/NiceAPI-Team/niceapi.git"
   },
   "bugs": {
-    "url": "https://github.com/NiceApi-Team/niceapi/issues"
+    "url": "https://github.com/NiceAPI-Team/niceapi/issues"
   },
   "keywords": ["ai-gateway", "llm-gateway", "openai-compatible", "anthropic", "gemini", "model-routing", "self-hosted"],
   "type": "module",
