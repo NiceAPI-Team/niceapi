@@ -8,5 +8,6 @@ import * as play from './play.js';
 import * as wallet from './wallet.js';
 import * as security from './security.js';
 import * as subscriptions from './subscriptions.js';
+import * as migration from './migration.js';
 
-export const modules=[logs,access,channels,editor,models,operations,play,wallet,security,subscriptions];
+export const modules=[logs,access,channels,editor,models,operations,play,wallet,security,subscriptions,migration];

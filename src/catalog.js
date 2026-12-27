@@ -35,6 +35,7 @@ export function saveChannel(ctx, actor, data, cid) {
     check(!ctx.demo || !raw, '演示环境请勿填写任何真实密钥');
     secret = db.vault.seal(raw, channel);
   } else {
+    check(!old || old.secret,'迁入渠道请先填写凭据，或明确选择无需认证','credential_required');
     check(secret && old.url === url && old.provider === provider, '新建或更改上游时请重新填写密钥，或明确选择无需认证');
   }
   return db.tx(() => {
@@ -50,7 +51,9 @@ export function saveChannel(ctx, actor, data, cid) {
   });
 }
 function linkedModels(db, cid) {
-  return db.all('SELECT name,lanes FROM models WHERE archived=0').filter(row => parse(row.lanes).some(l => l.channel === cid)).map(m => m.name);
+  const active=db.all('SELECT name,lanes FROM models WHERE archived=0').filter(row=>parse(row.lanes).some(l=>l.channel===cid));
+  const drafts=db.all('SELECT name,spec FROM model_drafts').filter(row=>parse(row.spec).lanes.some(l=>l.channel===cid));
+  return [...active,...drafts].map(m=>m.name);
 }
 export function archiveChannel(db, actor, cid, data) {
   const old = exists(db.get('SELECT * FROM channels WHERE id=? AND archived=0', cid));
@@ -144,6 +147,7 @@ export function batch(db, actor, input, preview = false) {
         else db.run('INSERT INTO models(name,kind,policy,attempts,maxOutput,lanes,enabled,version,created) VALUES(?,?,?,?,?,?,?,1,?)',
           name, kind, policy, attempts, maxOutput, json(lanes), +enabled, now());
         db.run('UPDATE models SET tuning=? WHERE name=?',json(model.tuning),name);
+        if (!old) db.run('DELETE FROM model_drafts WHERE name=?',name);
         if (priceChanged) db.run('INSERT INTO prices(model,rate,at,actor,reason) VALUES(?,?,?,?,?)', name, json(rate), now(), actor, reason);
         db.run('INSERT INTO model_versions VALUES(?,?,?,?,?,?)',name,(old?.version??0)+1,json(model),now(),actor,reason);
         db.log(actor, old ? 'model.update' : 'model.create', name, { priceChanged, reason, policy, enabled, lanes: lanes.length, version: (old?.version ?? 0) + 1 });
@@ -169,8 +173,8 @@ export function archiveModel(db, actor, data) {
   });
 }
 export function listChannels(ctx) {
-  return ctx.db.all('SELECT id,name,provider,url,enabled,timeout,parallel,version,created,limits FROM channels WHERE archived=0 ORDER BY created').map(c => ({
-    ...c, enabled: !!c.enabled, limits:parse(c.limits), health: ctx.router.health(c.id)
+  return ctx.db.all("SELECT id,name,provider,url,enabled,timeout,parallel,version,created,limits,secret='' AS missing FROM channels WHERE archived=0 ORDER BY created").map(c => ({
+    ...c, enabled: !!c.enabled, missing:!!c.missing,limits:parse(c.limits), health: ctx.router.health(c.id)
   }));
 }
 export function expandLanes(db, model) {

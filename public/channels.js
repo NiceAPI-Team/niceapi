@@ -30,19 +30,20 @@ function channelList() {
   return h`<div class="cards">${rows.map((c,i)=>{
     const s=c.health,link=linked(c.id);
     return h`<article class="panel channel-card">
-      <div class="split"><span class="with-icon">${logoText(c.name,i)}<h3>${c.name}</h3></span>${c.enabled?badge(s.state):pill('已停用')}</div>
+      <div class="split"><span class="with-icon">${logoText(c.name,i)}<h3>${c.name}</h3></span>${c.missing?pill('待配置凭据','warn'):c.enabled?badge(s.state):pill('已停用')}</div>
       <div><small>${providers[c.provider]}</small><code class="sub url" title="${c.url}">${c.url}</code></div>
       <div class="mini-stats"><div><small>关联模型</small><b>${link.length}</b></div><div><small>近期响应</small><b>${ms(s.latency)}</b></div><div><small>在途 / 上限</small><b>${s.inFlight} / ${c.parallel}</b></div></div>
       <div><div class="split"><small>${s.rpm} / ${c.limits.rpm||'不限'} RPM</small><small>${num(s.tpm)} / ${c.limits.tpm?num(c.limits.tpm):'不限'} TPM</small></div>
         ${s.until>Date.now()?note('冷却至 '+time(s.until,'clock')+'，之后放行一次试探请求。','warn'):''}
       </div>
-      <div class="split"><div class="actions">${button('discover','检测与发现','pulse','small',c.id)}${button('edit-channel','编辑','','small',c.id)}</div>
+      <div class="split"><div class="actions">${button('discover','检测与发现','pulse','small',c.id,c.missing)}${button('edit-channel',c.missing?'配置凭据':'编辑','',c.missing?'small primary':'small',c.id)}</div>
       ${square('channel-menu','more','渠道操作',c.id)}</div>
     </article>`;
   })}</div>`;
 }
 function channels() {
-  return h`${heading('上游渠道','连接服务商和本地模型，独立管理凭据、请求限额与健康状态。',button('new-channel','添加渠道','plus','primary'))}
+  return h`${heading('上游渠道','连接服务商和本地模型，独立管理凭据、请求限额与健康状态。',h`${!store.me.demo?button('migrate-new-api','从 New API 迁入','forward'):''}${button('new-channel','添加渠道','plus','primary')}`)}
+    ${store.data.draftCount?note(h`有 ${store.data.draftCount} 个模型待核对。 ${button('draft-list','查看迁入草稿','stack','text')}`):''}
     <div class="toolbar">${searchBox('channel-search','搜索名称、地址或协议',store.query)}
     <div class="end">${button('go','查看运行健康','pulse','text','health')}</div></div>
     <div id="channel-list">${channelList()}</div>
@@ -54,12 +55,13 @@ function editChannel(id) {
   const options=presets(),first=Object.keys(options)[0];
   const current=Object.keys(options).find(p=>options[p][1]===c?.url)||(c?'':first);
   const formBody=h`${demo?note('本机演示仅允许使用内置模拟上游，支持模拟限流、断流和用量缺失。','warn'):''}
+    ${c?.missing?note('从旧站迁入的渠道没有携带密钥。请先核对域名，再配置新凭据和是否参与调度。','warn'):''}
     ${field('服务预设',select('preset',{...(c?{'':'使用现有配置'}:{}),...Object.fromEntries(Object.keys(options).map(p=>[p,p]))},current))}
     <div class="cols">${field('渠道名称',input('name',c?.name||'','例如 华东主线路','text',true,h`maxlength="80"`))}
       ${field('上游协议',select('provider',providers,c?.provider||options[first][0]))}</div>
     ${field('服务地址 · Base URL',input('url',c?.url??options[first][1],'https://example.com/v1','url',true,demo?'readonly':''),'填写接口根路径，已含版本号时无需重复追加。')}
     <div id="local-warning" hidden>${note('使用本地地址前，请在服务端 NICEAPI_ALLOW_ORIGINS 明确放行该来源。','warn')}</div>
-    ${demo?'':h`<div id="credential-field">${field('上游 API Key',input('apiKey','',c?'留空保留原密钥':'输入服务商提供的密钥','password',false,h`autocomplete="new-password"`),c?'更改地址或协议后必须重新输入密钥。':'密钥加密保存，无法通过控制台查看。')}</div>
+    ${demo?'':h`<div id="credential-field">${field('上游 API Key',input('apiKey','',c&&!c.missing?'留空保留原密钥':'输入服务商提供的密钥','password',false,h`autocomplete="new-password"`),c?'更改地址或协议后必须重新输入密钥。':'密钥加密保存，无法通过控制台查看。')}</div>
     ${toggle('noKey','该服务无需认证',false,c?'开启将清除已保存的认证信息。':'适用于已受保护的本地服务。')}`}
     <div class="cols">
       ${field('请求超时 · 秒',numeric('timeout',c?.timeout??90,2,600))}

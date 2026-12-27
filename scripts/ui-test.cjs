@@ -189,6 +189,38 @@ async function security({page,ready,origin,app}) {
   await act('account');await act('security',modal);await modal.getByText('未启用').first().waitFor();
   console.log('Two-factor enrollment, QR, recovery, rotation and disabling OK');
 }
+async function migration({page,app,provider,ready,capture}) {
+  const {act,field,submit,modal,closed,title,nav}=controls(page);
+  const setup=page.locator('[data-form=setup]');
+  await field('token',setup).fill(app.ctx.setup);
+  await field('name',setup).fill('Owner');await field('password',setup).fill('test-only-fixture-password');
+  await submit(setup);await ready();
+  await nav('channels');await act('migrate-new-api');
+  let sent=0;
+  page.on('request',req=>{if(req.url().includes('/api/imports/preview'))sent++;});
+  const upload=(name,data)=>field('plan').setInputFiles({name,mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
+  await upload('old.json',{channels:[{key:'fixture-only-blocked'}]});
+  await submit();await modal.locator('.form-error:visible').waitFor();
+  assert.equal(sent,0);
+  await upload('draft.niceapi.json',{format:'niceapi-draft-1',group:'default',warnings:[],models:[
+    {name:'my-test',kind:'chat',rate:{mode:'request',each:'0.01'},lanes:[{ref:'3',weight:10,priority:1,upstream:'test'}]}],
+    channels:[{ref:'3',name:'Source',provider:'openai',wasEnabled:true,url:provider.url+'/v1'}]});
+  await field('prefix').fill('old-');
+  await submit();await modal.getByText('确认迁入草稿').waitFor();
+  await capture('migration-preview',1360,920,false);
+  await submit();await title('已保存迁入配置');
+  await act('close',modal);await closed();
+  await act('edit-channel');await field('noKey').check();await field('enabled').check();await submit();await closed();
+  await act('draft-list');await title('迁入草稿');await act('draft-edit',modal);await title('创建模型');
+  assert.equal(await field('name').inputValue(),'old-my-test');
+  assert.equal(await field('selleach').inputValue(),'0.01');
+  assert.equal(await field('enabled').isChecked(),false);
+  await field('enabled').check();await submit();await modal.getByText('确认发布').waitFor();await submit();await closed();
+  assert.equal(app.ctx.db.get('SELECT count(*) n FROM model_drafts').n,0);
+  assert.equal(app.ctx.db.get('SELECT enabled FROM models').enabled,1);
+  assert.equal(provider.count,0);
+  console.log('Migration wizard: rejected raw export locally, staged and reviewed model without a vendor call OK');
+}
 async function team({page,app,ready,capture}) {
   const {act,nav,field,modal,closed,title,submit}=controls(page);
   await ready();await nav('projects');
@@ -242,7 +274,7 @@ async function team({page,app,ready,capture}) {
   console.log('Prepayment, voucher, one-use invitation and read-only console OK');
 }
 async function run() {
-  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}]]) {
+  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}]]) {
     if(process.argv[2]&&process.argv[2]!==fn.name)continue;
     await browserTest(async c=>{
       try {await fn(c);}

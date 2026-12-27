@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { teamsSchema } from './teams.js';
 import { securitySchema } from './security.js';
 import { subscriptionSchema } from './subscriptions.js';
+import { importSchema } from './imports.js';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -135,6 +136,7 @@ export class Store {
         this.db.exec(securitySchema);
         if (v<5) this.db.exec('DROP TRIGGER IF EXISTS prepaid_move');
         this.db.exec(subscriptionSchema);
+        this.db.exec(importSchema);
         this.db.exec('PRAGMA user_version=5');
       });
     } catch (error) { this.close(); throw error; }

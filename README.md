@@ -26,6 +26,8 @@ node scripts/demo.js
 
 ## 正式运行
 
+已有 New API 站点可以先阅读[只读迁移指南](docs/migration.md)。可从 SQLite 备份或 JSON 整理渠道、模型映射和待核对的价格建议。迁入的渠道默认停用，模型保留为草稿。
+
 ```sh
 node src/main.js
 ```

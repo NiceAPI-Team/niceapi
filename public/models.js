@@ -37,6 +37,7 @@ function modelPage(admin) {
   return h`${heading(admin?'模型与定价':'模型广场',admin?'一个对外模型使用一份生效价表。上游线路可独立按延迟、速度或成本调度。':'使用对外模型名调用。支持精确到缓存读写和长上下文的费用试算。',controls)}
     <div class="toolbar">${searchBox('model-search',admin?'搜索模型、渠道或上游标识':'搜索模型',store.query)}${select('model-kind',{'':'所有类型',...kinds},store.kind,'模型类型')}
     <div class="end">${admin?button('simulate','路由模拟','network','text','',!store.data.models.length):button('go','接入指南','book','text','settings')}</div></div>
+    ${admin&&store.data.draftCount?note(h`有 ${store.data.draftCount} 个迁入草稿待核对。 ${button('draft-list','查看迁入草稿','stack','text')}`):''}
     <div id="model-list">${modelList(admin)}</div>`;
 }
 function menu(name) {

@@ -11,6 +11,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {check,integer,rand} from '../src/lib.js';
 import {measure,measureGateway} from './bench.js';
 import {fixture} from './provider.js';
+import {convert} from './migrate.js';
 
 const digest='94da99863312d49a828355bb1ce5406e95f30cf1040210efb974d77346abd9a0';
 function rss(proc) {
@@ -92,6 +93,14 @@ async function main() {
         if(i%2===0)row.niceapi=await measureGateway(f.url,config);
         ref=start(file,dir,bind);
         const token=await setup(url,f,ref);
+        if (process.argv.includes('--verify-import')) {
+          const draft=convert(join(dir,'reference.db'));
+          const model=draft.models.find(m=>m.name==='gpt-4o-mini');
+          check(!JSON.stringify(draft).includes(token.slice(-16)) && draft.channels.length===1 && draft.channels[0].url===f.url+'/v1',
+            'reference import mismatch');
+          check(model?.lanes.length===1 && model.lanes[0].upstream==='gpt-4o-mini' && model.lanes[0].weight===100,'reference route mismatch');
+          console.error('Verified read-only migration of the official reference schema');
+        }
         const initialMiB=rss(ref);
         const begin=f.count;
         row.reference=await measure({...config,url,token});

@@ -8,6 +8,7 @@ const activity={
   'user.create':'添加成员','user.update':'调整权限','user.password':'修改密码','setup':'完成初始化','review.confirm':'确认用量','review.release':'释放预留','request.refund':'费用退回',
   'security.confirm':'启用两步验证','security.disable':'关闭两步验证','security.regenerate':'重置恢复码','security.recovery':'使用恢复码','security.logout':'退出登录设备',
   'plan.create':'创建套餐模板','plan.update':'更新套餐模板','subscription.assign':'发放套餐','subscription.stop':'调整套餐排期',
+  'import.stage':'迁入渠道和草稿','import.discard':'丢弃迁入草稿',
   'report.export':'导出报表',recover:'恢复在途请求'
 };
 const resolveSubject=r=>{

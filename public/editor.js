@@ -112,7 +112,8 @@ function openModel(name,id,upstream='',template) {
   store.editModel=old;
   store.laneSeq=m.lanes.length;
   store.preview=null;
-  const content=h`<div class="cols">${field('对外模型名',input('name',m.name,'例如 product-chat','text',true,old?'readonly':''),'接入方仅需记住这个名称。')}
+  const content=h`${m.importing?note('请核对模型类型、额度换算、缓存与输出倍率。旧站的内置规则无法完整推断。当前默认暂停调用，核对后可手动启用。','warn'):''}
+    <div class="cols">${field('对外模型名',input('name',m.name,'例如 product-chat','text',true,old||m.importing?'readonly':''),'接入方仅需记住这个名称。')}
     ${field('模型类型',old?input('kindTitle',kinds[old.kind],'','text',false,'readonly'):select('kind',kinds,m.kind||'chat'))}
     ${field('单次最大输出 · Token',numeric('maxOutput',m.maxOutput||4096,1,1000000))}
     ${toggle('enabled','允许调用',m.enabled??true,'暂停后不会接收新请求。')}

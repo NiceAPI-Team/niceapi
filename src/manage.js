@@ -2,6 +2,7 @@ import { check, choice, integer, str, modelName, same, parse, list, now, Fault, 
 import { session, who, signIn, logout, users, account, updateSecurity } from './session.js';
 import { securityInfo, revokeDevice } from './security.js';
 import { plans, savePlan, timeline, assign, endSchedule } from './subscriptions.js';
+import { drafts, stage, discard } from './imports.js';
 import { admin, projects, saveProject, listKeys, saveKey, changeSecret } from './access.js';
 import {
   exists, current, saveChannel, archiveChannel, listChannels, models, getModel,
@@ -24,7 +25,7 @@ function state(ctx,user) {
     clock:now(), date:dateKey(now(),db.zone), zone:db.zone, demo:ctx.demo,
     projects:projects(db,user), keys:listKeys(db,user), models:available,
     hasRequests:!!(root?db.get('SELECT id FROM requests LIMIT 1'):db.get('SELECT id FROM requests WHERE project=? LIMIT 1',user.project)),
-    ...(root ? { channels:listChannels(ctx), users:users(db,user), demoOrigin:ctx.demo?[...ctx.allow][0]:undefined } : {})
+    ...(root ? { channels:listChannels(ctx), users:users(db,user), draftCount:db.get('SELECT count(*) n FROM model_drafts').n, demoOrigin:ctx.demo?[...ctx.allow][0]:undefined } : {})
   };
 }
 function simulate(ctx,data) {
@@ -80,6 +81,7 @@ export async function manage(ctx,req,res,url,data) {
     admin(user);
     if (path==='audit') return audit(db,q);
     if (path==='plans') return plans(db);
+    if (path==='imports') return drafts(db);
     if (path==='health') return health(ctx,user);
     if (path==='invitations') return invitations(db);
     if (path==='vouchers') return vouchers(db);
@@ -120,6 +122,8 @@ export async function manage(ctx,req,res,url,data) {
     if (path==='subscriptions/preview') return assign(db,user.name,data,true);
     if (path==='subscriptions/assign') return assign(db,user.name,data);
     if (path==='subscriptions/stop') return endSchedule(db,user.name,data);
+    if (path==='imports/preview'||path==='imports/stage') return stage(ctx,user.name,data,item==='preview');
+    if (path==='imports/discard') return discard(db,user.name,data);
     if (path==='invitations') return invite(db,user.name,data);
     if (group==='invitations'&&item&&action==='revoke')return revokeInvite(db,user.name,item);
     if (path==='vouchers') return issueCodes(db,user.name,data);
@@ -134,6 +138,7 @@ export async function manage(ctx,req,res,url,data) {
       if (item && action==='archive') { archiveChannel(db,user.name,item,data);return {ok:true}; }
       if (item && action==='discover') {
         const channel = exists(db.get('SELECT * FROM channels WHERE id=? AND archived=0',item),'渠道');
+        check(channel.secret,'迁入渠道需要先核对认证方式','credential_required');
         current(channel,data);
         check(!ctx.probes.has(item) && ctx.probes.size<8,'已有测试进行中，请稍后重试','busy',429);
         ctx.probes.add(item);
