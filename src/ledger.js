@@ -4,7 +4,7 @@ import { counts, totalIn, invoice, ceiling, budget, usd } from './money.js';
 // Admission, holds and settlement are synchronous transactions. No network I/O
 // is performed between checking a budget and making a reservation.
 export function spent(db, where, params, since = 0) {
-  const row = db.get('SELECT COALESCE(SUM(charged),0) spent,COALESCE(SUM(hold),0) held FROM requests WHERE ' + where + ' AND started>=?', ...params, since);
+  const row = db.get('SELECT COALESCE(SUM(charged),0) spent,COALESCE(SUM(hold),0) held FROM usage_daily WHERE ' + where + ' AND accountDay>=?', ...params, since);
   return { spent: row.spent, held: row.held };
 }
 function checkCap(db, limit, clause, args, since, amount, name) {
@@ -37,8 +37,8 @@ export function admit(db, { key, model, endpoint, stream, input, output, idem, r
     checkCap(db, key.budget, 'key=?', [key.id], start, amount, '密钥');
     const cap = Object.hasOwn(key.modelCaps, model.name) ? key.modelCaps[model.name] : null;
     checkCap(db, cap, 'key=? AND model=?', [key.id, model.name], start, amount, '模型');
-    db.run("INSERT INTO requests(id,started,key,project,model,endpoint,stream,status,hold,reserved,price,rate,dedup) VALUES(?,?,?,?,?,?,?,'pending',?,?,?,?,?)",
-      requestId, ts, key.id, key.project, model.name, endpoint, +stream, amount, amount, model.priceId, json(model.rate), dedup);
+    db.run("INSERT INTO requests(id,started,key,project,model,endpoint,stream,status,hold,reserved,price,rate,dedup,accountDay) VALUES(?,?,?,?,?,?,?,'pending',?,?,?,?,?,?)",
+      requestId, ts, key.id, key.project, model.name, endpoint, +stream, amount, amount, model.priceId, json(model.rate), dedup,periodStart(ts,db.zone,'day'));
     db.run('UPDATE keys SET lastUsed=? WHERE id=?', ts, key.id);
     return { requestId, ts, amount, rate: model.rate };
   });

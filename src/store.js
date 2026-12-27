@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { check, secretKey, vault, json, parse, id, now, dateKey } from './lib.js';
+import { check, secretKey, vault, json, parse, id, now, dateKey, periodStart } from './lib.js';
 
 const schema = `
 CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS requests (
   charged INTEGER NOT NULL DEFAULT 0, cost INTEGER, price INTEGER NOT NULL REFERENCES prices(id),
   rate TEXT NOT NULL, wholesale TEXT, usage TEXT, receipt TEXT, trail TEXT NOT NULL DEFAULT '[]',
   input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0, cached INTEGER NOT NULL DEFAULT 0,
-  ttft INTEGER, elapsed INTEGER, dedup TEXT, note TEXT, UNIQUE(key,dedup)
+  ttft INTEGER, elapsed INTEGER, dedup TEXT, note TEXT, accountDay INTEGER NOT NULL, UNIQUE(key,dedup)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS request_time ON requests(started DESC);
 CREATE INDEX IF NOT EXISTS request_project ON requests(project,started DESC);
@@ -62,6 +62,14 @@ CREATE INDEX IF NOT EXISTS request_key_model ON requests(key,model,started DESC)
 CREATE INDEX IF NOT EXISTS request_status ON requests(status,started DESC);
 CREATE INDEX IF NOT EXISTS request_model ON requests(model,started DESC);
 CREATE INDEX IF NOT EXISTS request_channel ON requests(channel,started DESC);
+CREATE INDEX IF NOT EXISTS request_pending ON requests(key) WHERE status='pending';
+CREATE TABLE IF NOT EXISTS usage_daily (
+  project TEXT NOT NULL,key TEXT NOT NULL,model TEXT NOT NULL,accountDay INTEGER NOT NULL,
+  charged INTEGER NOT NULL CHECK(charged>=0),hold INTEGER NOT NULL CHECK(hold>=0),
+  PRIMARY KEY (key,accountDay,model)
+) STRICT;
+CREATE INDEX IF NOT EXISTS daily_project ON usage_daily(project,accountDay);
+CREATE INDEX IF NOT EXISTS daily_model ON usage_daily(key,model,accountDay);
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL,
   detail TEXT NOT NULL
@@ -69,16 +77,31 @@ CREATE TABLE IF NOT EXISTS audit (
 CREATE INDEX IF NOT EXISTS audit_time ON audit(at DESC);
 `;
 
+// These triggers run inside the originating SQLite write transaction. A
+// reservation, settlement or refund can never be committed without its rollup.
+const rollups = [
+  "CREATE TRIGGER IF NOT EXISTS daily_insert AFTER INSERT ON requests BEGIN "+
+    "INSERT INTO usage_daily VALUES(NEW.project,NEW.key,NEW.model,NEW.accountDay,NEW.charged,NEW.hold) "+
+    "ON CONFLICT(key,accountDay,model) DO UPDATE SET charged=charged+NEW.charged,hold=hold+NEW.hold; END;",
+  "CREATE TRIGGER IF NOT EXISTS daily_update AFTER UPDATE OF charged, hold ON requests BEGIN "+
+    "UPDATE usage_daily SET charged=charged+(NEW.charged-OLD.charged),hold=hold+(NEW.hold-OLD.hold) "+
+    "WHERE key=OLD.key AND model=OLD.model AND accountDay=OLD.accountDay; "+
+    "SELECT CASE WHEN changes()!=1 THEN RAISE(ABORT,'missing usage rollup') END; END;",
+  "CREATE TRIGGER IF NOT EXISTS request_identity BEFORE UPDATE OF started,project,key,model,accountDay ON requests BEGIN "+
+    "SELECT RAISE(ABORT,'immutable usage dimensions'); END;"
+].join('\n');
 export class Store {
   constructor({ dir = '.data', master, memory = false, zone = 'Asia/Shanghai' } = {}) {
     if (!memory) mkdirSync(dir, { recursive: true, mode: 0o700 });
     this.vault = vault(memory ? randomBytes(32) : secretKey(dir, master));
     this.db = new DatabaseSync(memory ? ':memory:' : join(dir, 'niceapi.sqlite'));
     this.statements = new Map();
+    this.queue = [];
+    this.depth = 0;
     try {
       this.db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;');
       const v = this.get('PRAGMA user_version').user_version;
-      check(v <= 3, '数据版本高于当前程序，请使用匹配版本');
+      check(v <= 4, '数据版本高于当前程序，请使用匹配版本');
       this.tx(() => {
         this.db.exec(schema);
         if (v===1 && !this.all('PRAGMA table_info(requests)').some(c=>c.name==='outcome')) {
@@ -87,7 +110,6 @@ export class Store {
         if (v>0 && v<3) {
           this.db.exec("ALTER TABLE channels ADD COLUMN limits TEXT NOT NULL DEFAULT '{}'; ALTER TABLE models ADD COLUMN tuning TEXT NOT NULL DEFAULT '{}'");
         }
-        this.db.exec('PRAGMA user_version=3');
         const probe = this.setting('check');
         if (probe) {
           try { check(this.vault.open(probe, 'installation') === 'niceapi', '主密钥不匹配'); }
@@ -99,6 +121,14 @@ export class Store {
         }
         this.zone = this.setting('zone');
         dateKey(now(), this.zone);
+        if (v>0 && v<4) {
+          this.db.function('billing_day',ts=>periodStart(ts,this.zone,'day'));
+          this.db.exec("ALTER TABLE requests ADD COLUMN accountDay INTEGER NOT NULL DEFAULT 0; "+
+            "UPDATE requests SET accountDay=billing_day(started); INSERT INTO usage_daily "+
+            "SELECT project,key,model,accountDay,sum(charged),sum(hold) FROM requests GROUP BY key,accountDay,model");
+        }
+        this.db.exec(rollups);
+        this.db.exec('PRAGMA user_version=4');
       });
     } catch (error) { this.close(); throw error; }
   }
@@ -113,13 +143,47 @@ export class Store {
   all(sql, ...args) { return this.stmt(sql).all(...args); }
   run(sql, ...args) { return this.stmt(sql).run(...args); }
   tx(fn) {
-    this.db.exec('BEGIN IMMEDIATE');
+    const nested=this.db.isTransaction;
+    const name='w'+this.depth;
+    this.db.exec(nested?'SAVEPOINT '+name:'BEGIN IMMEDIATE');
+    this.depth++;
     try {
       const out = fn();
       if (out?.then) throw new TypeError('Async operation inside SQLite transaction');
-      this.db.exec('COMMIT');
+      this.db.exec(nested?'RELEASE '+name:'COMMIT');
       return out;
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec(nested?'ROLLBACK TO '+name+'; RELEASE '+name:'ROLLBACK');
+      throw error;
+    } finally {this.depth--;}
+  }
+  // One disk sync per event-loop group, even with synchronous=FULL. Savepoints
+  // isolate individual validation failures. Resolve only after the outer COMMIT.
+  write(fn) {
+    return new Promise((resolve,reject)=>{
+      if (!this.queue.length) setImmediate(()=>this.flush());
+      this.queue.push({fn,resolve,reject});
+    });
+  }
+  flush() {
+    const queue=this.queue.splice(0,64);
+    if (this.queue.length) setImmediate(()=>this.flush());
+    if (!queue.length) return;
+    try {
+      this.tx(()=>{
+        for (const work of queue) {
+          try {work.result=this.tx(work.fn);}
+          catch (error) {
+            if (!this.db.isTransaction) throw error;
+            work.error=error;
+          }
+        }
+      });
+    } catch (error) {
+      for (const work of queue) work.reject(error);
+      return;
+    }
+    for (const work of queue) work.error ? work.reject(work.error) : work.resolve(work.result);
   }
   log(actor, action, subject, detail = {}) {
     this.run('INSERT INTO audit(at,actor,action,subject,detail) VALUES(?,?,?,?,?)', now(), actor, action, subject, json(detail));

@@ -169,7 +169,7 @@ async function serve(ctx,req,res) {
       try { input.alias=decodeURIComponent(match[1]); } catch { throw new Fault(400,'invalid_model','模型名编码无效'); }
       input.stream=match[2]==='streamGenerateContent';
     }
-    return relay(ctx,req,res,input,authorise(ctx.db,token));
+    return relay(ctx,req,res,input,token);
   }
   const asset = ctx.static.get(path==='/'?'/index.html':path);
   check(asset && req.method!=='POST','页面不存在','not_found',404);
@@ -188,11 +188,13 @@ export function createApp(opts={}) {
     client:client(allow,opts.demo),router:new Router(),static:assets(),maxBody:opts.maxBody??8*1024*1024};
   db.recover();
   ctx.router.observed.restore(db);
+  const pending=new Set();
   const server = http.createServer({requestTimeout:60000,headersTimeout:15000,maxHeaderSize:16*1024},(req,res)=>{
-    serve(ctx,req,res).catch(error=>{
+    const work=serve(ctx,req,res).catch(error=>{
       if (!req.complete && !req.destroyed) req.resume();
       errorResponse(res,error,req.url?.split('?')[0]);
-    });
+    }).finally(()=>pending.delete(work));
+    pending.add(work);
   });
   server.keepAliveTimeout = 5000;
   server.maxHeadersCount = 80;
@@ -211,6 +213,7 @@ export function createApp(opts={}) {
     },
     async close() {
       if (server.listening) await new Promise(resolve=>server.close(resolve));
+      await Promise.allSettled(pending);
       ctx.client.close();
       if (!opts.db) db.close();
     }

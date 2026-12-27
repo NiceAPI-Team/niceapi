@@ -110,6 +110,7 @@ export async function matchesPassword(password, stored) {
 
 // Date filters and budgets share the same, explicitly selected calendar.
 const calendar = new Map();
+const boundaries = new Map();
 export function dateKey(time, zone) {
   let fmt = calendar.get(zone);
   if (!fmt) {
@@ -130,6 +131,8 @@ export function periodStart(time, zone, mode = 'month') {
 export function dateStart(date, zone) {
   const utc = Date.parse(date + 'T00:00:00Z');
   check(Number.isFinite(utc) && new Date(utc).toISOString().slice(0, 10) === date, '日期无效');
+  const key = zone+'|'+date;
+  if (boundaries.has(key)) return boundaries.get(key);
   // Binary search also handles daylight-saving transitions at local midnight.
   let lo = utc - day * 2, hi = utc + day * 2;
   while (lo < hi) {
@@ -137,5 +140,7 @@ export function dateStart(date, zone) {
     if (dateKey(mid, zone) < date) lo = mid + 1;
     else hi = mid;
   }
+  if (boundaries.size>=512) boundaries.delete(boundaries.keys().next().value);
+  boundaries.set(key,lo);
   return lo;
 }

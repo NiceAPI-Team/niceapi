@@ -1,6 +1,6 @@
 import { check, Fault, now, modelName, json, str, id } from './lib.js';
 import { getModel, expandLanes } from './catalog.js';
-import { admit, complete } from './ledger.js';
+import { admit, complete, authorise } from './ledger.js';
 import { incoming, outgoing, prepare, supported } from './protocol.js';
 import { upstreamJSON } from './transport.js';
 import { streamReply, streamFailure } from './stream.js';
@@ -40,8 +40,10 @@ function errorForStatus(code) {
   return new Fault(upstreamStatus(code), 'upstream_' + code, '上游未完成请求，HTTP ' + code);
 }
 
-export async function relay(ctx, request, res, input, key) {
+function reserve(ctx, request, res, input, token) {
   const { db, router } = ctx;
+  check(!res.destroyed,'客户端已断开','client_cancelled',499);
+  const key=authorise(db,token);
   const { endpoint, body } = input;
   const alias = modelName(input.alias ?? body.model);
   const model = getModel(db, alias);
@@ -56,6 +58,13 @@ export async function relay(ctx, request, res, input, key) {
   const rid = res.getHeader('x-request-id') || id('req');
   res.setHeader('x-request-id', rid);
   const ticket = admit(db, { key, model, endpoint, stream:req.stream, input:req.input, output:req.output, requestId:rid, idem:request.headers['idempotency-key'] });
+  return {req,model,choices,lanes,ticket,rid};
+}
+
+export async function relay(ctx, request, res, input, token) {
+  const { db, router } = ctx;
+  const {endpoint}=input;
+  const {req,model,choices,lanes,ticket,rid}=await db.write(()=>reserve(ctx,request,res,input,token));
   const ctrl = new AbortController();
   const close = () => { if (!res.writableFinished) ctrl.abort(); };
   res.once('close', close);
@@ -142,7 +151,7 @@ export async function relay(ctx, request, res, input, key) {
     }
   } finally {
     res.off('close', close);
-    const result = complete(db,ticket,final);
+    const result = await db.write(()=>complete(db,ticket,final));
     if (!res.headersSent && !res.destroyed) {
       res.setHeader('x-niceapi-charge-nano-usd', String(result.charged));
       res.setHeader('x-niceapi-status', result.status);

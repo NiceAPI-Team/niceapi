@@ -1,7 +1,7 @@
 import { saveChannel, batch, models } from '../src/catalog.js';
 import { saveKey, saveProject } from '../src/access.js';
 import { invoice, totalIn, counts } from '../src/money.js';
-import { json, now, day, id, rand, check } from '../src/lib.js';
+import { json, now, day, id, rand, check, periodStart } from '../src/lib.js';
 
 const actor={name:'Lin',role:'admin'};
 const token=(input,output,read=input)=>({mode:'tokens',input:String(input),output:String(output),read:String(read)});
@@ -36,7 +36,7 @@ export function seed(ctx,origin) {
   const t=now()-12000;
   const rows=9600;
   const targets=[0,0,0,1,0,2,3,1,4,2];
-  const stmt='INSERT INTO requests(id,started,ended,key,project,model,provider,channel,endpoint,stream,upstream,returned,status,outcome,http,error,hold,reserved,charged,cost,price,rate,wholesale,usage,receipt,trail,input,output,cached,ttft,elapsed) VALUES('+Array(31).fill('?').join(',')+')';
+  const stmt='INSERT INTO requests(id,started,ended,key,project,model,provider,channel,endpoint,stream,upstream,returned,status,outcome,http,error,hold,reserved,charged,cost,price,rate,wholesale,usage,receipt,trail,input,output,cached,ttft,elapsed,accountDay) VALUES('+Array(32).fill('?').join(',')+')';
   db.tx(()=>{
     for(let i=0;i<rows;i++) {
       const age=i<35?i*36000:i<5750?random()*7*day:7*day+random()*22*day;
@@ -62,7 +62,7 @@ export function seed(ctx,origin) {
       db.run(stmt,id('req'),started,started+elapsed,key.id,key.project,m.name,live.provider,live.id,m.kind,+sse,path.upstream,path.upstream,
         miss?'review':fail?'failed':'ok',fail?'failed':'ok',trace.http,miss?'missing_usage':fail?'upstream_503':null,miss?reserved:0,reserved,
         unknown?0:bill.amount,unknown?null:cost,m.priceId,json(m.rate),json(path.cost),unknown?null:json(total),
-        unknown?null:json({...bill,reserved,uncovered:0}),json([trace]),unknown?0:totalIn(total),unknown?0:total.output,unknown?0:total.read,fail||!sse?null:ttft,elapsed);
+        unknown?null:json({...bill,reserved,uncovered:0}),json([trace]),unknown?0:totalIn(total),unknown?0:total.output,unknown?0:total.read,fail||!sse?null:ttft,elapsed,periodStart(started,db.zone,'day'));
     }
     db.run('UPDATE keys SET lastUsed=(SELECT max(started) FROM requests r WHERE r.key=keys.id)');
     db.run('UPDATE prices SET at=?-id*1000',t-30*day);

@@ -1,0 +1,104 @@
+import {DatabaseSync, backup} from 'node:sqlite';
+import {resolve,join,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createReadStream,existsSync,readFileSync,writeFileSync,mkdirSync,chmodSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {check,rand,secretKey,vault,parse} from '../src/lib.js';
+import {Store} from '../src/store.js';
+
+async function digest(path) {
+  const hash=createHash('sha256');
+  for await (const block of createReadStream(path))hash.update(block);
+  return hash.digest('hex');
+}
+function open(path) {
+  check(existsSync(path),'找不到数据库文件');
+  const db=new DatabaseSync(path,{readOnly:true});
+  db.exec('PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=5000; PRAGMA query_only=ON');
+  return db;
+}
+export function verify(db) {
+  db.exec('BEGIN');
+  try {
+    check(db.prepare('PRAGMA integrity_check').get()?.integrity_check==='ok','SQLite 完整性检查失败');
+    check(!db.prepare('PRAGMA foreign_key_check').get(),'存在关联异常');
+    const version=db.prepare('PRAGMA user_version').get().user_version;
+    check(version>=1,'无效的 NiceAPI 数据文件');
+    check(db.prepare("SELECT value FROM config WHERE key='check'").get(),'缺少密钥校验信息');
+    if (version>=4) {
+      const mismatch=db.prepare(
+        'SELECT count(*) n FROM (SELECT project,key,model,accountDay,sum(charged) c,sum(hold) h FROM ('+
+        'SELECT project,key,model,accountDay,charged,hold FROM requests UNION ALL '+
+        'SELECT project,key,model,accountDay,-charged,-hold FROM usage_daily) '+
+        'GROUP BY project,key,model,accountDay HAVING c!=0 OR h!=0)').get().n;
+      check(!mismatch,'逐笔记录与汇总表不一致');
+    }
+    const state=db.prepare("SELECT count(*) requests,coalesce(sum(charged),0) charged,coalesce(sum(hold),0) held,coalesce(sum(status='pending'),0) pending FROM requests").get();
+    return {version,...state};
+  } finally {db.exec('ROLLBACK');}
+}
+export async function snapshot(dir,out) {
+  const src=join(resolve(dir),'niceapi.sqlite');
+  const source=open(src);
+  const dest=resolve(out||'backups',new Date().toISOString().replaceAll(':','-')+'-'+rand(4));
+  const file=join(dest,'niceapi.sqlite');
+  try {
+    mkdirSync(dirname(dest),{recursive:true,mode:0o700});
+    mkdirSync(dest,{mode:0o700});
+    await backup(source,file,{rate:200});
+  } finally {source.close();}
+  chmodSync(file,0o600);
+  const clone=open(file);
+  let stats;
+  try {stats=verify(clone);} finally {clone.close();}
+  const meta={format:'niceapi-sqlite-1',at:new Date().toISOString(),sha256:await digest(file),...stats};
+  writeFileSync(join(dest,'manifest.json'),JSON.stringify(meta,null,2)+'\n',{mode:0o600,flag:'wx'});
+  return {dest,meta};
+}
+export async function inspect(dir) {
+  const file=join(resolve(dir),'niceapi.sqlite');
+  const metaPath=join(resolve(dir),'manifest.json');
+  if(existsSync(metaPath)) {
+    const meta=JSON.parse(readFileSync(metaPath,'utf8'));
+    check(meta.format==='niceapi-sqlite-1' && await digest(file)===meta.sha256,'备份摘要不匹配');
+  }
+  const source=open(file);
+  try {return verify(source);} finally {source.close();}
+}
+export async function restore(dir,out,keyFile,master=process.env.NICEAPI_MASTER_KEY) {
+  check(!!dir && !!out && dir!==out,'请指定备份目录和新的目标目录');
+  check(existsSync(join(dir,'manifest.json')),'缺少备份清单');
+  check(!existsSync(out),'为防止覆盖现有数据，请使用不存在的目标目录');
+  const info=await inspect(dir);
+  const key=master?secretKey('',master):keyFile?readFileSync(keyFile):null;
+  check(key?.length===32,'请通过第三个参数传入原 master.key 文件，或设置原 NICEAPI_MASTER_KEY');
+  const source=open(join(dir,'niceapi.sqlite'));
+  try {
+    const probe=parse(source.prepare("SELECT value FROM config WHERE key='check'").get().value);
+    let valid=false;
+    try{valid=vault(key).open(probe,'installation')==='niceapi';}catch{}
+    check(valid,'主密钥与备份不匹配，未创建恢复目录');
+    mkdirSync(out,{mode:0o700});
+    if(!master) writeFileSync(join(out,'master.key'),key,{mode:0o600,flag:'wx'});
+    await backup(source,join(out,'niceapi.sqlite'));
+  } finally {source.close();}
+  const db=new Store({dir:out,master:master||undefined});
+  try {
+    db.recover();
+    db.run('DELETE FROM sessions');
+    db.log('system','backup.restore','database',{version:info.version,records:info.requests});
+    return verify(db.db);
+  } finally {db.close();}
+}
+async function main() {
+  process.umask(0o077);
+  const [command='create',...args]=process.argv.slice(2);
+  const source=process.env.NICEAPI_DATA||'.data';
+  if(command==='create') {
+    const {dest,meta}=await snapshot(source,args[0]);
+    console.log('备份已核验  '+dest+'\n'+meta.requests+' 条请求，'+meta.pending+' 条在途。请单独保管主密钥。');
+  } else if(command==='verify') console.log(await inspect(args[0]||source));
+  else if(command==='restore') console.log('已恢复并核验',await restore(args[0],args[1],args[2]));
+  else throw new Error('用法  node scripts/backup.js create [备份父目录] | verify [目录] | restore <备份> <新目录> [原主密钥文件]');
+}
+if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) main().catch(error=>{console.error(error.message);process.exitCode=1;});
