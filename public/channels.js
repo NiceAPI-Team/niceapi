@@ -26,13 +26,17 @@ function presets() {
 }
 const linked=id=>store.data.models.filter(m=>m.lanes.some(l=>l.channel===id));
 function channelList() {
-  const rows=store.data.channels.filter(c=>(c.name+' '+c.url+' '+providers[c.provider]).toLowerCase().includes(store.query.toLowerCase().trim()));
-  if(!rows.length)return h`<div class="panel">${empty('network',store.query?'未找到对应渠道':'连接第一个上游','选择一个常用预设，或输入你自己的兼容服务地址。',button('new-channel','添加渠道','plus','primary'))}</div>`;
+  const visible=c=>store.channelGroup==='pools'?!!c.pool:store.channelGroup==='watch'?!!c.inventory?.minutes:
+    store.channelGroup==='changes'?!!(c.inventory?.added||c.inventory?.removed||c.inventory?.error):store.channelGroup==='paused'?!c.enabled:true;
+  const rows=store.data.channels.filter(c=>visible(c)&&(c.name+' '+c.url+' '+providers[c.provider]).toLowerCase().includes(store.query.toLowerCase().trim()));
+  if(!rows.length)return h`<div class="panel">${store.data.channels.length?empty('search','没有符合筛选的渠道','试试其他名称或检查状态。',button('all-channels','清除筛选')):empty('network','连接第一个上游','选择一个常用预设，或输入你自己的兼容服务地址。',button('new-channel','添加渠道','plus','primary'))}</div>`;
   return h`<div class="cards">${rows.map((c,i)=>{
-    const s=c.health,link=linked(c.id);
+    const s=c.health,link=linked(c.id),r=c.inventory;
+    const signal=r?.error?'检查失败':r?.added||r?.removed?'变更 +'+r.added+' / −'+r.removed:r?.minutes?'定时检查':'';
     return h`<article class="panel channel-card">
       <div class="split"><span class="with-icon">${logoText(c.name,i)}<h3>${c.name}</h3></span>${c.missing?pill('待配置凭据','warn'):c.enabled?badge(s.state):pill('已停用')}</div>
       <div><small>${providers[c.provider]}</small><code class="sub url" title="${c.url}">${c.url}</code></div>
+      ${c.pool||signal?h`<div class="actions">${c.pool?button('pool-members','账号组','network','text small',c.pool):''}${signal?button('inventory',signal,r.error?'alert':'pulse','text small',c.id):''}</div>`:''}
       <div class="mini-stats"><div><small>关联模型</small><b>${link.length}</b></div><div><small>近期响应</small><b>${ms(s.latency)}</b></div><div><small>在途 / 上限</small><b>${s.inFlight} / ${c.parallel}</b></div></div>
       <div><div class="split"><small>${s.rpm} / ${c.limits.rpm||'不限'} RPM</small><small>${num(s.tpm)} / ${c.limits.tpm?num(c.limits.tpm):'不限'} TPM</small></div>
         ${s.until>Date.now()?note('冷却至 '+time(s.until,'clock')+'，之后放行一次试探请求。','warn'):''}
@@ -46,9 +50,10 @@ function channels() {
   return h`${heading('上游渠道','连接服务商和本地模型，独立管理凭据、请求限额与健康状态。',h`${!store.me.demo?button('migrate-new-api','从 New API 迁入','forward'):''}${button('new-channel','添加渠道','plus','primary')}`)}
     ${store.data.draftCount?note(h`有 ${store.data.draftCount} 个模型待核对。 ${button('draft-list','查看迁入草稿','stack','text')}`):''}
     <div class="toolbar">${searchBox('channel-search','搜索名称、地址或协议',store.query)}
-    <div class="end">${button('go','查看运行健康','pulse','text','health')}</div></div>
+    ${select('channel-group',{'':'全部渠道',pools:'账号组成员',watch:'定时检查中',changes:'目录变更或异常',paused:'暂停调度'},store.channelGroup||'')}
+    <div class="end">${button('batch-check','批量检查','pulse','small','',!store.data.channels.some(c=>!c.missing))}${button('go','运行健康','pulse','text','health')}</div></div>
     <div id="channel-list">${channelList()}</div>
-    ${note('同一家服务商的不同密钥可独立建为渠道。调用时会分别统计负载、限流和故障。')}`;
+    ${note('打开渠道右下角的更多操作，可以批量添加同一服务的账号，或定时检查模型目录。')}`;
 }
 function editChannel(id) {
   const c=channelById(id),demo=store.me.demo;
@@ -91,6 +96,9 @@ function channelMenu(id) {
     <dl>${def('关联模型',models.map(m=>m.name).join('、')||'暂无')}${def('上次响应',time(c.health.last||null,'long'))}
       ${def('近期连续失败',c.health.failures)}${def('配置版本','#'+c.version)}</dl>
     ${button('channel-new-model','为此渠道添加模型','plus','',id)}
+    ${button('expand-pool','批量添加账号','plus','',id)}
+    ${c.pool?button('pool-members','同组账号','network','',c.pool):''}
+    ${button('inventory','目录检查与变更','pulse','',id,c.missing)}
     ${button('channel-logs','相关请求','receipt','',id)}
     ${button('toggle-channel',c.enabled?'暂停调度':'恢复调度',c.enabled?'pause':'play','',id)}
     ${button('archive-channel','归档渠道并清除凭据','trash','red',id,!!models.length)}
@@ -142,6 +150,7 @@ async function discover(id) {
 }
 export const views={channels};
 export const actions={
+  'all-channels':()=>{store.channelGroup=store.query='';return store.render(false);},
   'new-channel':()=>editChannel(),'edit-channel':editChannel,'channel-menu':channelMenu,'toggle-channel':toggleChannel,'archive-channel':archiveChannel,
   'channel-logs':id=>store.logs({channel:id,project:'',range:'all'}),discover,
   'channel-only':(_,btn)=>{const f=btn.closest('form');f.dataset.only='1';f.requestSubmit();delete f.dataset.only;},
@@ -150,6 +159,7 @@ export const actions={
 };
 export const forms={channel:saveChannel};
 export function change(el) {
+  if(el.name==='channel-group'){store.channelGroup=el.value;show($('#channel-list'),channelList());return;}
   const f=el.closest('[data-form=channel]');
   if(!f)return;
   const items=f.elements;
@@ -172,4 +182,5 @@ export function onInput(el) {
 }
 export {onInput as input};
 export function closed(){store.detect=null;}
-export function clear(){store.discovery=null;store.editChannel=null;store.detect=null;}
+export function leave(route){if(route==='channels')store.channelGroup='';}
+export function clear(){store.discovery=null;store.editChannel=null;store.detect=null;store.channelGroup='';}

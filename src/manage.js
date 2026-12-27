@@ -11,7 +11,8 @@ import {
 import { counts, invoice, sampleModel } from './money.js';
 import { supported } from './protocol.js';
 import { capabilityList } from './capabilities.js';
-import { discover } from './transport.js';
+import { inventory,statuses } from './inventory.js';
+import { provision } from './pools.js';
 import { overview, report, detail, csv } from './reports.js';
 import { reconcile, refund } from './ledger.js';
 import { health } from './operations.js';
@@ -20,12 +21,13 @@ import { projectKey, permitted, invitations, invite, revokeInvite, vouchers, iss
 function state(ctx,user) {
   const { db } = ctx;
   const root = user.role === 'admin';
+  const catalogStatus=root?statuses(db):null;
   const available = root ? models(db) : visibleModels(db,projectKey(db,user)).map(({name,kind,rate,maxOutput,priceId,tuning})=>({name,kind,rate,maxOutput,priceId,enabled:true,nativeCount:tuning.allowCount}));
   return {
     clock:now(), date:dateKey(now(),db.zone), zone:db.zone, demo:ctx.demo,maxBody:ctx.maxBody,
     projects:projects(db,user), keys:listKeys(db,user), models:available,
     hasRequests:!!(root?db.get('SELECT id FROM requests LIMIT 1'):db.get('SELECT id FROM requests WHERE project=? LIMIT 1',user.project)),
-    ...(root ? { channels:listChannels(ctx), users:users(db,user), draftCount:db.get('SELECT count(*) n FROM model_drafts').n, demoOrigin:ctx.demo?[...ctx.allow][0]:undefined } : {})
+    ...(root ? { channels:listChannels(ctx).map(c=>({...c,inventory:catalogStatus.get(c.id)})), users:users(db,user), draftCount:db.get('SELECT count(*) n FROM model_drafts').n, demoOrigin:ctx.demo?[...ctx.allow][0]:undefined } : {})
   };
 }
 function simulate(ctx,data) {
@@ -83,6 +85,7 @@ export async function manage(ctx,req,res,url,data) {
     if (path==='plans') return plans(db);
     if (path==='imports') return drafts(db);
     if (path==='health') return health(ctx,user);
+    if(path==='inventory')return inventory(db,q.get('channel'));
     if (path==='invitations') return invitations(db);
     if (path==='vouchers') return vouchers(db);
     if (path==='models/versions') {
@@ -136,6 +139,9 @@ export async function manage(ctx,req,res,url,data) {
       check(item !== user.id,'自己的密码请通过个人设置修改');
       return account(ctx,res,s,data,item);
     }
+    if(path==='pools/preview'||path==='pools/provision')return provision(ctx,user.name,data,item==='preview');
+    if(path==='inventory/check')return ctx.checks.batch(user.name,data);
+    if(path==='inventory/configure')return ctx.checks.configure(user.name,data);
     if (group==='channels') {
       if (!action) return saveChannel(ctx,user.name,data,item);
       if (item && action==='archive') { archiveChannel(db,user.name,item,data);return {ok:true}; }
@@ -143,13 +149,7 @@ export async function manage(ctx,req,res,url,data) {
         const channel = exists(db.get('SELECT * FROM channels WHERE id=? AND archived=0',item),'渠道');
         check(channel.secret,'迁入渠道需要先核对认证方式','credential_required');
         current(channel,data);
-        check(!ctx.probes.has(item) && ctx.probes.size<8,'已有测试进行中，请稍后重试','busy',429);
-        ctx.probes.add(item);
-        try {
-          const result = await discover(ctx,channel);
-          db.log(user.name,'channel.discover',item,{count:result.models.length,latency:result.latency});
-          return result;
-        } finally { ctx.probes.delete(item); }
+        return ctx.checks.check(channel,user.name);
       }
     }
     if (path==='models/simulate') return simulate(ctx,data);

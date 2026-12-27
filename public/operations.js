@@ -1,6 +1,7 @@
 import {$,$$,h,store,show,isAdmin,role,icon,pill,badge,button,square,heading,section,empty,table,select,optionMap,byId,field,input,note,dialog,form,foot,confirmAction,def,api,params,usd,time,ago,num,pct,ms,searchBox,policy,reason,toast,submit} from './ui.js';
 
 const activity={
+  'pool.add':'扩充上游账号','channel.monitor':'更新目录检查','key.retire':'调整密钥过渡期',
   'wallet.credit':'发放余额','wallet.debit':'扣回余额','wallet.voucher':'兑换入账','voucher.issue':'生成兑换码','voucher.revoke':'撤销兑换码',
   'invite.create':'邀请加入','invite.accept':'接受邀请','invite.revoke':'撤销邀请','backup.restore':'恢复备份',
   'model.create':'创建模型','model.archive':'归档模型','model.update':'更新模型','channel.create':'连接渠道','channel.update':'调整渠道','channel.discover':'检测渠道','channel.archive':'归档渠道',
@@ -40,7 +41,7 @@ function auditDetail(id) {
     </div><footer>${r.subject.startsWith('req_')?button('receipt','打开原始收据','receipt','',r.subject):''}${button('audit-object','查看此对象全部事件','audit','primary',r.subject)}</footer>`);
 }
 const stat=(label,n,symbol)=>h`<div class="panel op-stat"><small>${icon(symbol,17)}${label}</small><strong>${n}</strong></div>`;
-const actionLabel={'review-list':'去核对','simulate':'模拟路由','edit-channel':'配置渠道','edit-model':'编辑模型','project-logs':'查看用量','edit-key':'编辑密钥','channel-logs':'查看异常','key-logs':'查看用量'};
+const actionLabel={'inventory':'查看目录','review-list':'去核对','simulate':'模拟路由','edit-channel':'配置渠道','edit-model':'编辑模型','project-logs':'查看用量','edit-key':'编辑密钥','channel-logs':'查看异常','key-logs':'查看用量'};
 function findings(d) {
   if (!d.count) return h`<div class="panel-body">${note('暂未发现需要处理的问题。样本不足时仍需要主动验证上游。','good','check')}</div>`;
   return h`<div class="signal-list">${d.signals.map(s=>h`<div class="signal-row ${s.level}"><div class="stat-icon">${icon(s.level==='neutral'?'info':'alert',16)}</div>

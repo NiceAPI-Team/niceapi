@@ -106,7 +106,10 @@ export async function discover(ctx, channel) {
       throw new Fault(502, 'discovery_failed', '上游模型列表返回 HTTP ' + res.statusCode + '，也可手动配置模型');
     }
     const data = await upstreamJSON(res);
-    const names = (data?.data ?? data?.models ?? []).map(m => (m.id || m.name || '').replace(/^models\//, '')).filter(n => n && n.length < 151);
+    const items=data?.data??data?.models;
+    check(!data?.error&&Array.isArray(items),'上游未返回有效模型列表','invalid_model_list',502);
+    const names=items.map(m=>m?.id||m?.name).filter(n=>typeof n==='string').map(n=>n.replace(/^models\//,'')).filter(n=>n&&n.length<151);
+    check(!items.length||names.length,'上游返回的模型标识无效','invalid_model_list',502);
     return { latency: Date.now() - tic, models: [...new Set(names)].sort().slice(0, 2000) };
   } catch (e) {
     if (e instanceof Fault) throw e;

@@ -8,6 +8,30 @@ function set(s,protection){
   const version=s.db.get("SELECT version FROM projects WHERE id='default'").version;
   saveProject(s.db,admin,{name:'restricted',version,protection},'default');
 }
+test('第一条线路在途时收紧项目规则，不把按旧规则准备的内容切换到下一账号',async t=>{
+  const s=await lab(t,{fixture:{override:call=>{
+    if(call.scenario==='fail')set(s,{contact:'mask'});
+  }}});
+  s.model([s.channel('fail'),s.channel('ok')]);
+  const r=await s.call({...chat,messages:[{role:'user',content:'owner@example.com'}]});
+  assert.equal(r.status,409);
+  assert.equal((await r.json()).error.code,'configuration_changed');
+  assert.equal(s.fake.count,1);
+  const row=s.read(r);
+  assert.equal(row.error,'configuration_changed');
+  assert.equal(JSON.parse(row.trail).length,1);
+  assert.equal(row.charged+row.hold,0);
+});
+test('上游明确拒绝后复查访问密钥，已撤销就不再向其他渠道发送',async t=>{
+  const s=await lab(t,{fixture:{override:call=>{
+    if(call.scenario==='fail')s.db.run('UPDATE keys SET enabled=0');
+  }}});
+  s.model([s.channel('fail'),s.channel('ok')]);
+  const r=await s.call();
+  assert.equal(r.status,401);
+  assert.equal(s.fake.count,1);
+  assert.equal(s.read(r).hold,0);
+});
 test('受限项目只看到可用别名，跨厂商自动切换和预检遵守渠道范围',async t=>{
   const s=await lab(t);
   const a=s.channel('fail'),b=s.channel('ok'),g=s.channel('gemini','gemini');

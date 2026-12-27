@@ -9,5 +9,6 @@ import * as wallet from './wallet.js';
 import * as security from './security.js';
 import * as subscriptions from './subscriptions.js';
 import * as migration from './migration.js';
+import * as pools from './pools.js';
 
-export const modules=[logs,access,channels,editor,models,operations,play,wallet,security,subscriptions,migration];
+export const modules=[logs,access,channels,editor,models,operations,play,wallet,security,subscriptions,migration,pools];

@@ -2,6 +2,7 @@ import { now, day, parse } from './lib.js';
 import { models, expandLanes, listChannels } from './catalog.js';
 import { projects, listKeys } from './access.js';
 import { sampleModel } from './money.js';
+import { statuses } from './inventory.js';
 
 function inspection(db) {
   return db.all("SELECT coalesce(error,'unknown') error,model,count(*) n FROM requests WHERE started>=? AND outcome IN ('failed','partial') GROUP BY error,model ORDER BY n DESC LIMIT 8",now()-day);
@@ -11,12 +12,16 @@ export function health(ctx,user) {
   const ts=now(), alerts=[];
   const lines=[];
   const list=listChannels(ctx);
+  const inventory=statuses(db);
   const summary=db.get("SELECT count(*) requests,coalesce(sum(outcome='ok'),0) successes,coalesce(sum(outcome='cancelled'),0) cancelled,coalesce(sum(outcome IN ('failed','partial')),0) failed,coalesce(sum(status='pending'),0) pending,coalesce(sum(json_array_length(trail)>1),0) switched,coalesce(sum(json_array_length(trail)>1 AND outcome='ok'),0) rescued FROM requests WHERE started>=?",ts-day);
   const review=db.get("SELECT count(*) n, min(started) oldest, coalesce(sum(hold),0) amount FROM requests WHERE status='review'");
   const add=(level,code,title,hint,action,value='')=>alerts.push({level,code,title,hint,action,value});
   if (review.n) add('warn','review',review.n+' 笔用量待核对','上游没有给出可靠用量，或请求可能已被接受。请核对后释放或确认。','review-list');
   for (const c of list) {
     if (!c.enabled) continue;
+    const snapshot=inventory.get(c.id);
+    if(snapshot?.failures>=2)add('warn','inventory_failure',c.name+' 连续 '+snapshot.failures+' 次无法读取目录','检查账号权限、服务地址或接口兼容性。目录故障不会直接暂停推理。','inventory',c.id);
+    if(snapshot?.added||snapshot?.removed)add('neutral','inventory_change',c.name+' 的模型目录有变化','新增 '+snapshot.added+' 项，缺少 '+snapshot.removed+' 项。确认前不会自动改动路由或价格。','inventory',c.id);
     if (c.health.state==='cooling') add('bad','cooling',c.name+' 暂停接单','正在等待冷却结束。检查上游的认证状态、额度与并发限制。','channel-logs',c.id);
     if (c.health.inFlight>=c.parallel) add('warn','busy',c.name+' 已满载','可以增加备用渠道，或检查是否存在长时间未完成的请求。','edit-channel',c.id);
   }

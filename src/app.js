@@ -12,6 +12,7 @@ import { uploads, upload } from './uploads.js';
 import { bindContext,forget } from './continuity.js';
 import { videoPaths } from './video.js';
 import { JobWorker,jobPage } from './jobs.js';
+import { InventoryChecks } from './inventory.js';
 import { clientAddress,compileNetworks,protect,allowedLanes } from './policy.js';
 import { requestPlan, priceCheck } from './capabilities.js';
 import { relay, sendJSON } from './relay.js';
@@ -238,6 +239,7 @@ export function createApp(opts={}) {
     incoming:0,incomingLimit:opts.incomingLimit??128*1024*1024};
   db.recover();
   ctx.jobs=new JobWorker(ctx,opts);
+  ctx.checks=new InventoryChecks(ctx);
   ctx.router.observed.restore(db);
   const pending=new Set();
   const server = http.createServer({requestTimeout:60000,headersTimeout:15000,maxHeaderSize:16*1024},(req,res)=>{
@@ -259,12 +261,13 @@ export function createApp(opts={}) {
         server.listen(port,host,()=>{
           server.removeListener('error',reject);
           ctx.jobs.schedule();
+          ctx.checks.schedule();
           resolve(origin||'http://'+(host.includes(':')?'['+host+']':host)+':'+server.address().port);
         });
       });
     },
     async close() {
-      await ctx.jobs.close();
+      await Promise.all([ctx.jobs.close(),ctx.checks.close()]);
       if (server.listening) await new Promise(resolve=>server.close(resolve));
       await Promise.allSettled(pending);
       ctx.client.close();

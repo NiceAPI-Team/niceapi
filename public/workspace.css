@@ -208,3 +208,9 @@ textarea.json-input{font:13px/1.55 var(--mono);tab-size:2;min-height:120px;white
 .task-price{border-radius:13px;padding:17px 20px;display:flex;justify-content:space-between;align-items:center;background:var(--blue-bg)}
 .task-price div{display:grid;gap:4px}.task-price strong{font-size:25px;font-weight:680;color:var(--blue)}
 .task-price div:last-child{text-align:right}
+.catalog-score{display:grid;grid-template-columns:1.35fr .85fr .85fr 1fr;gap:8px;border-radius:14px;background:var(--soft);padding:14px 16px}
+.catalog-score>div{display:grid;gap:4px}.catalog-score strong{font-size:19px;letter-spacing:-.03em}
+.inventory-history{display:flex;gap:4px}.inventory-history i{height:18px;border-radius:4px;background:var(--green);flex:1;max-width:22px}
+.inventory-history i.fail{background:var(--red)}.inventory-models{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.inventory-models .pill{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+@media(max-width:500px){.catalog-score{grid-template-columns:repeat(2,1fr)}}

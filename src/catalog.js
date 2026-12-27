@@ -35,7 +35,7 @@ export function saveChannel(ctx, actor, data, cid) {
     const raw = data.noKey === true ? '' : str(data.apiKey, '上游密钥', 8192);
     check(/^[\x21-\x7e]*$/.test(raw), '密钥必须为可打印 ASCII 字符');
     check(!ctx.demo || !raw, '演示环境请勿填写任何真实密钥');
-    secret = db.vault.seal(raw, channel);
+    if(!old?.secret||old.url!==url||old.provider!==provider||db.vault.open(old.secret,channel)!==raw)secret=db.vault.seal(raw,channel);
   } else {
     check(!old || old.secret,'迁入渠道请先填写凭据，或明确选择无需认证','credential_required');
     check(secret && old.url === url && old.provider === provider, '新建或更改上游时请重新填写密钥，或明确选择无需认证');
@@ -48,8 +48,11 @@ export function saveChannel(ctx, actor, data, cid) {
     if (old && (old.url!==url || old.secret!==secret || old.provider!==provider || !old.enabled && enabled)) {
       db.set('channel_epoch:'+channel,old.version+1);
       db.run('DELETE FROM response_links WHERE channel=?',channel);
+      db.run('DELETE FROM inventory WHERE channel=? AND minutes=0',channel);
+      db.run("UPDATE inventory SET revision=revision+1,checked=NULL,latency=NULL,error=NULL,failures=0,confirmed=NULL,latest=NULL,added=0,removed=0,history='[]',items=NULL,due=?+minutes*60000 WHERE channel=?",now(),channel);
       ctx.router.clear(channel);
     }
+    if(old)ctx.checks?.schedule();
     return { id: channel };
   });
 }
@@ -63,7 +66,10 @@ export function archiveChannel(db, actor, cid, data) {
   current(old, data);
   const linked = linkedModels(db, cid);
   check(!linked.length, '仍在以下模型的路由中，请先解除关联 · ' + linked.join(', '));
+  check(!db.all("SELECT value FROM config WHERE key LIKE 'policy:%'").some(r=>parse(r.value)?.channels?.includes(cid)),'该渠道仍在项目允许范围内，请在项目设置中解除关联');
   db.tx(() => {
+    db.run('DELETE FROM inventory WHERE channel=?',cid);
+    db.run('DELETE FROM response_links WHERE channel=?',cid);
     db.run("UPDATE channels SET enabled=0,archived=1,secret='',name=name||' / '||id,version=version+1 WHERE id=?", cid);
     db.log(actor, 'channel.archive', cid, { name: old.name });
   });
@@ -198,7 +204,7 @@ export function archiveModel(db, actor, data) {
   });
 }
 export function listChannels(ctx) {
-  return ctx.db.all("SELECT id,name,provider,url,enabled,timeout,parallel,version,created,limits,secret='' AS missing FROM channels WHERE archived=0 ORDER BY created").map(c => ({
+  return ctx.db.all("SELECT id,name,provider,url,enabled,timeout,parallel,version,created,limits,secret='' AS missing,(SELECT root FROM pool_members WHERE channel=id) pool FROM channels WHERE archived=0 ORDER BY created").map(c => ({
     ...c, enabled: !!c.enabled, missing:!!c.missing,limits:parse(c.limits), health: ctx.router.health(c.id)
   }));
 }

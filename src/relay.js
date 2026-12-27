@@ -76,14 +76,25 @@ function reserve(ctx, request, res, input, token) {
   res.setHeader('x-request-id', rid);
   res.setHeader('x-niceapi-price-version',String(model.priceId));
   const ticket = admit(db, { key, model, endpoint, stream:req.stream, input:req.input, output:req.output, requestId:rid, idem:request.headers['idempotency-key'] });
-  return {req,model,choices,lanes,ticket,rid};
+  return {req,model,choices,lanes,ticket,rid,key};
+}
+
+// A rejected first attempt can span an access revocation or a change to the
+// privacy policy. Never forward the already prepared payload under new rules.
+function recheck(db,request,token,key,model,lane) {
+  const live=authorise(db,token,request.nicePeer);
+  const config=getModel(db,model.name);
+  check(live.id===key.id&&live.project===key.project&&config?.enabled&&permitted(live,model.name)&&allowedLanes(live,[lane]).length,
+    '请求期间访问范围已变更，已停止切换线路','access_changed',403);
+  check(config.version===model.version&&json(live.rules.protection)===json(key.rules.protection),
+    '调用期间配置已更新，请使用新配置重新发起请求','configuration_changed',409);
 }
 
 export async function relay(ctx, request, res, input, token) {
   const { db, router } = ctx;
   const {endpoint}=input;
   const video=endpoint==='video';
-  const {req,model,choices,lanes,ticket,rid}=await db.write(()=>reserve(ctx,request,res,input,token));
+  const {req,model,choices,lanes,ticket,rid,key}=await db.write(()=>reserve(ctx,request,res,input,token));
   const ctrl = new AbortController();
   const close = () => { if (!res.writableFinished) ctrl.abort(); };
   res.once('close', close);
@@ -98,7 +109,15 @@ export async function relay(ctx, request, res, input, token) {
       const lane = lanes.find(l=>l.channel === option.channel);
       const channel = lane.target;
       // Recheck the config before sending a retry to a second provider.
-      if (trail.length && !db.get('SELECT 1 FROM channels WHERE id=? AND enabled=1 AND archived=0 AND version=?',channel.id,channel.version)) continue;
+      if (trail.length) {
+        try {recheck(db,request,token,key,model,lane);}
+        catch(error) {
+          lastError=error instanceof Fault?error:new Fault(503,'retry_unavailable','暂时无法核实访问权限，已中止切换');
+          final.error=lastError.code;final.code=lastError.status;
+          break;
+        }
+        if(!db.get('SELECT 1 FROM channels WHERE id=? AND enabled=1 AND archived=0 AND version=?',channel.id,channel.version))continue;
+      }
       const slot={tokens:req.input+req.output};
       if (!router.acquire(channel,slot)) continue;
       const started = now();

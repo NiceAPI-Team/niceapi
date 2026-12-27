@@ -379,8 +379,33 @@ async function media({page,ready,app,capture}){
   assert.equal(app.ctx.db.get("SELECT version FROM models WHERE name='sample/video'").version,2);
   console.log('Media quotes, encrypted task results, receipts, missing purchase price and variant publishing OK');
 }
+async function accounts({page,ready,app,capture}) {
+  const {modal,act,field,submit,closed,nav,title}=controls(page);
+  await ready();await nav('channels');
+  await act('channel-menu');await act('expand-pool',modal);
+  await title('批量添加上游账号');
+  await field('mode').selectOption('split');
+  await field('enabled').check();
+  await submit();await title('核对账号和分配');
+  await capture('accounts',1360,920,false);
+  await submit();await title('同组上游账号');
+  assert.equal(await modal.locator('tbody tr').count(),3);
+  await act('batch-check',modal);await title('批量检查模型目录');
+  await submit();await title('检查结果');
+  await act('inventory',modal);await title('目录检查与变更');
+  await act('inspect-now',modal);
+  await modal.locator('.inventory-history i').nth(1).waitFor();
+  await field('minutes').selectOption('60');
+  await capture('inventory',390,844,false);
+  await submit();await closed();
+  assert.equal(app.ctx.db.get('SELECT count(*) n FROM inventory WHERE minutes=60').n,1);
+  await page.locator('main:not([aria-busy=true]) [name=channel-group]').selectOption('watch');
+  await page.locator('.channel-card').first().waitFor();
+  assert.equal(await page.locator('.channel-card').count(),1);
+  console.log('Multi-account expansion, weight split, directory checks and filtering OK');
+}
 async function run() {
-  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}],[policies,{demo:true}],[media,{demo:true}]]) {
+  for(const [fn,options] of [[demo,{demo:true}],[fresh,{demo:false}],[team,{demo:true}],[security,{demo:false}],[migration,{demo:false}],[studio,{demo:true}],[policies,{demo:true}],[media,{demo:true}],[accounts,{demo:true}]]) {
     if(process.argv[2]&&process.argv[2]!==fn.name)continue;
     await browserTest(async c=>{
       try {await fn(c);}
