@@ -1,0 +1,429 @@
+.time-editor,
+.time-rule,
+.time-summary,
+.time-change,
+.time-templates,
+.time-periods,
+.rate-grid,
+.extra-prices[open] {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.time-editor,
+.time-summary {
+  color: var(--copy);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.time-title,
+.time-toggle,
+.price-presets,
+.time-periods > div,
+.time-line,
+.time-scale,
+.time-days,
+.time-option,
+.time-title,
+.time-compare b,
+.rate-head b {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.time-title,
+.time-toggle {
+  color: var(--ink);
+  font-size: 14px;
+}
+.time-toggle svg,
+.time-title svg {
+  color: var(--blue);
+}
+.time-title small,
+.time-toggle small,
+.time-editor small,
+.time-option small {
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 400;
+}
+.time-title small,
+.time-toggle .nice-switch {
+  margin-left: auto;
+}
+.time-title small {
+  text-align: right;
+}
+.time-templates {
+  gap: 7px;
+}
+.price-presets {
+  flex-wrap: wrap;
+}
+.price-presets strong {
+  font-weight: 500;
+  color: var(--quiet);
+  margin-right: 3px;
+}
+.time-templates .act-sm {
+  color: var(--blue-ink);
+  font-size: 12px;
+  min-height: 30px;
+}
+.time-templates a,
+.time-periods .route-link,
+.extra-prices .route-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--blue-ink);
+  justify-self: start;
+}
+.time-toggle:has(+ .time-option) {
+  border-top: 1px solid var(--stroke);
+  padding-top: 14px;
+}
+.rate-grid,
+.time-rule,
+.time-summary {
+  gap: 9px;
+  border-radius: 14px;
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  font-variant-numeric: tabular-nums;
+}
+.rate-grid {
+  --cols: minmax(105px, 1fr) minmax(0, 1.4fr);
+}
+.rate-grid.timed {
+  --cols: minmax(107px, 0.95fr) repeat(2, minmax(0, 1fr));
+}
+.rate-grid > div,
+.rate-grid .extra-prices > div,
+.time-compare > div {
+  display: grid;
+  grid-template-columns: var(--cols);
+  align-items: center;
+  gap: 12px;
+}
+.rate-grid span small {
+  display: block;
+  font-size: 11px;
+}
+.rate-grid .entry,
+.time-periods .entry,
+.time-option .entry {
+  height: 36px;
+  min-width: 0;
+  width: 100%;
+  padding-inline: 10px;
+  background: var(--page);
+  color: var(--ink);
+  font: 500 13.5px var(--mono);
+  border-radius: 9px;
+  border: 1px solid var(--stroke);
+}
+.rate-grid .entry:focus,
+.time-option .entry:focus {
+  background: var(--paper);
+  border-color: var(--blue);
+}
+.rate-grid .entry {
+  text-align: right;
+}
+.rate-head {
+  color: var(--quiet);
+  font-size: 12px;
+}
+.rate-head b,
+.time-compare b {
+  justify-content: flex-end;
+  font-size: 13px;
+  font-weight: 600;
+  gap: 5px;
+}
+.rate-grid.timed .rate-head b:first-of-type,
+.time-compare b:first-of-type {
+  color: var(--blue-ink);
+}
+.rate-grid.timed .rate-head b:last-of-type,
+.time-compare b:last-of-type {
+  color: var(--warm);
+}
+.rate-grid + small {
+  margin-top: -6px;
+}
+.extra-prices {
+  font-size: 12px;
+  color: var(--copy);
+  border-top: 1px solid var(--stroke);
+  padding-top: 10px;
+}
+.extra-prices summary,
+.time-change summary {
+  cursor: pointer;
+  color: var(--quiet);
+  list-style: revert;
+}
+.extra-prices summary:hover {
+  color: var(--blue-ink);
+}
+.extra-prices textarea.entry {
+  font: 12px/1.7 var(--mono);
+  height: auto;
+  resize: vertical;
+  padding: 8px;
+}
+.time-rule,
+.time-change {
+  background: linear-gradient(140deg, var(--blue-low), var(--paper) 50%);
+  border-color: var(--blue-br);
+  gap: 13px;
+}
+.time-visual {
+  padding: 2px 1px 0;
+}
+.time-line {
+  background: var(--blue);
+  height: 9px;
+  border-radius: 8px;
+  position: relative;
+  overflow: hidden;
+}
+.time-line i {
+  background: #ff994d;
+  height: 100%;
+  position: absolute;
+  transition:
+    width var(--tap),
+    left var(--tap);
+}
+.time-scale {
+  justify-content: space-between;
+  margin-top: 5px;
+  color: var(--quiet);
+  font: 11px/1.4 var(--mono);
+}
+.time-option {
+  gap: 12px;
+}
+.time-option b {
+  min-width: 74px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.time-option:has(.time-periods) {
+  align-items: flex-start;
+}
+.time-option:has(.time-periods) b {
+  padding-top: 7px;
+}
+.time-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  flex: 1;
+  gap: 5px;
+}
+.time-days button {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 0;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  transition:
+    color var(--tap),
+    background var(--tap);
+}
+.time-days button:hover {
+  border-color: var(--blue);
+}
+.time-days button[aria-pressed='true'] {
+  background: var(--blue-low);
+  color: var(--blue-ink);
+  border-color: var(--blue-br);
+  font-weight: 600;
+}
+.time-periods {
+  gap: 7px;
+  flex: 1;
+}
+.time-periods > div {
+  gap: 9px;
+}
+.time-periods .entry {
+  text-align: center;
+}
+.time-periods .route-link {
+  font-size: 12px;
+}
+.time-periods > div > span {
+  font-size: 12px;
+  color: var(--quiet);
+}
+.time-summary {
+  gap: 13px;
+}
+.time-summary p,
+.time-change {
+  line-height: 1.7;
+  font-size: 13px;
+}
+.time-summary .route-link {
+  justify-self: start;
+  margin-top: -5px;
+}
+.time-compare {
+  --cols: 1.5fr 1fr 1fr;
+}
+.time-compare > div {
+  border-top: 1px solid var(--stroke);
+  padding-block: 8px;
+  font-size: 13px;
+}
+.time-compare span:not(:first-child) {
+  text-align: right;
+  font-family: var(--mono);
+}
+.time-compare strong {
+  font-size: 12px;
+  color: var(--quiet);
+}
+.time-change {
+  border: 1px solid var(--blue-br);
+  border-radius: 10px;
+  padding: 12px;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.time-exceptions,
+.time-change p {
+  max-height: 140px;
+  overflow: auto;
+}
+@media (max-width: 590px) {
+  .rate-grid,
+  .time-rule,
+  .time-summary {
+    padding: 12px;
+  }
+  .rate-grid.timed {
+    --cols: minmax(90px, 0.97fr) repeat(2, minmax(0, 1fr));
+  }
+  .rate-grid > div,
+  .rate-grid .extra-prices > div,
+  .time-compare > div {
+    gap: 6px;
+  }
+  .time-editor .entry {
+    padding-inline: 6px;
+    font-size: 13px;
+  }
+  .time-days {
+    gap: 3px;
+  }
+  .time-option {
+    gap: 6px;
+  }
+  .time-option b {
+    min-width: 57px;
+  }
+  .time-toggle small {
+    font-size: 11px;
+  }
+  .time-title,
+  .time-toggle,
+  .price-presets {
+    gap: 6px;
+  }
+  .time-compare > div {
+    font-size: 12px;
+  }
+}
+@media (max-width: 380px) {
+  .time-option {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  .time-toggle small {
+    display: none;
+  }
+  .rate-grid.timed {
+    --cols: minmax(77px, 0.8fr) repeat(2, minmax(0, 1fr));
+  }
+}
+
+.price-presets > .selector {
+  flex: 1;
+  min-width: 0;
+}
+.price-presets .select-btn,
+.price-presets > .selector > button {
+  width: 100%;
+}
+.time-editor .extra-prices > small {
+  line-height: 1.6;
+}
+.extra-prices.fee-rules {
+  font-size: 13px;
+  padding-block: 14px;
+  border-bottom: 1px solid var(--stroke);
+}
+.fee-rules .entry {
+  height: 37px;
+}
+.extra-prices > div > span,
+.rate-grid > div > span {
+  overflow-wrap: anywhere;
+}
+.time-editor .time-option:has(input[type='number']) {
+  display: flex;
+}
+
+.rate-details {
+  display: grid;
+  gap: 10px;
+  padding: 13px 15px;
+  background: var(--page);
+  border-radius: 12px;
+  font-size: 13px;
+  color: var(--copy);
+}
+.rate-details details summary {
+  cursor: pointer;
+  list-style: revert;
+}
+.rate-details details p {
+  margin-top: 10px;
+}
+.rate-details p {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.rate-totals {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  background: var(--blue-low);
+  color: var(--blue-ink);
+  font-variant-numeric: tabular-nums;
+  border-radius: 12px;
+  padding: 14px;
+  font-size: 14px;
+}
+.rate-totals span {
+  width: 100%;
+  font-size: 12px;
+}
+.rate-totals strong + strong {
+  color: var(--warm);
+}

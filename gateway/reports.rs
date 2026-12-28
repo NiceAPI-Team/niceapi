@@ -195,7 +195,18 @@ fn receipt(r: &V, detail: bool) -> V {
         }
         billing["legacy_total_only"] = json!(bill["legacy"] == true);
         billing["rate"] = r["rate"].clone();
+        if !r["rate"]["priceWindow"].is_null() {
+            billing["price_window"] = r["rate"]["priceWindow"].clone();
+            billing["priced_at_ms"] = r["rate"]["pricedAt"].clone();
+            billing["time_zone"] = r["rate"]["timeZone"].clone();
+        }
         billing["long_context"] = bill["tier"].clone();
+        if bill["threshold"].is_number() {
+            billing["input_above"] = bill["threshold"].clone();
+        }
+        if bill["batchApplied"] == true {
+            billing["batch_bps"] = bill["factorBps"].clone();
+        }
         let mut lines = bill["lines"].as_array().cloned().unwrap_or_default();
         for line in &mut lines {
             line["amount"] = json!(money(line, "amount"))

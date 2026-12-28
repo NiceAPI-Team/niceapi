@@ -148,3 +148,27 @@ test('rewards, wallet, deposit race, voucher, plan purchase, stale balance', asy
     note: 'stale',
   })
 })
+
+test('wallet, budget and per-project spending capacity stay distinct', async (t) => {
+  const { root: a } = await fresh(t)
+  const project = async () => (await a.ok('state')).projects.find((p) => p.id === 'default')
+  await a.ok('projects/default', { name: 'workspace', version: 1, budget: '5', prepaid: true })
+  const voucher = await a.ok('vouchers', { amount: '5.10', project: 'default' })
+  await a.ok('redeem', { project: 'default', token: voucher.codes[0].token })
+  const p = await project()
+  assert.equal(p.wallet.available, 5100000000)
+  assert.equal(p.allowance.remaining, 5000000000)
+  assert.equal(p.allowance.constraint.scope, 'project')
+  assert.equal(p.allowance.constraint.period, 'month')
+  await a.ok('projects/default', {
+    name: 'workspace',
+    version: p.version,
+    budget: '8',
+    prepaid: false,
+    windows: { day: '4' },
+  })
+  const next = await project()
+  assert.equal(next.allowance.wallet, false)
+  assert.equal(next.allowance.remaining, 4000000000)
+  assert.equal(next.allowance.constraint.period, 'day')
+})

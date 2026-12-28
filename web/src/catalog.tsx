@@ -23,6 +23,7 @@ import {
 import { options, kinds, policies, type Lane, type Rate, type Tuning } from './data'
 import { Table, Choices } from './access'
 import { ModelTile } from './public'
+import { BaseStrip } from './connect'
 import { Publisher, RateValue, RateEditor, defaultRate, canTokens } from './prices'
 
 export function Catalog({ outside = false }: { outside?: boolean }) {
@@ -56,7 +57,7 @@ export function Catalog({ outside = false }: { outside?: boolean }) {
           sub={
             admin
               ? '每个公开名称可以连接多个上游。调整线路时，用户的调用地址和模型名保持不变。'
-              : '浏览项目可用的模型，了解价格、能力和使用方式。'
+              : '选择模型即可体验，或复制名称和调用地址接入你的应用。'
           }
           action={
             admin ? (
@@ -72,6 +73,7 @@ export function Catalog({ outside = false }: { outside?: boolean }) {
           }
         />
       )}
+      {!admin && <BaseStrip />}
       <div className="live-filters">
         <SearchBox placeholder="搜索模型或厂商" value={query} onChange={set} />
         <Select label="模型能力" value={k} options={{ '': '全部能力', ...choices }} onChange={kind} />
@@ -122,7 +124,7 @@ export function Catalog({ outside = false }: { outside?: boolean }) {
                         {m.type} · v{m.version}
                       </small>
                     </div>
-                    <CopyButton text={m.name} />
+                    <CopyButton text={m.name} desc={'复制模型名 ' + m.name} />
                   </div>
                 </td>
                 <td>
@@ -142,7 +144,7 @@ export function Catalog({ outside = false }: { outside?: boolean }) {
                   </button>
                 </td>
                 <td>
-                  <RateValue rate={m.rate} />
+                  <RateValue rate={m.applied} />
                 </td>
                 <td>
                   <div className="row justify-end gap-1">
@@ -162,7 +164,7 @@ export function Catalog({ outside = false }: { outside?: boolean }) {
           </Table>
         </Box>
       ) : (
-        <div className="live-grid">
+        <div className="live-grid model-gallery" data-count={list.length}>
           {list.map((m) => (
             <div className="model-cell" key={m.name}>
               <ModelTile m={m} />

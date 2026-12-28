@@ -7,6 +7,18 @@ use bytes::Bytes;
 use std::io::Read;
 
 #[cfg(embedded_ui)]
+include!(concat!(env!("OUT_DIR"), "/niceapi_modules.rs"));
+fn module(name: &str) -> bool {
+    name.strip_prefix("module-")
+        .and_then(|name| name.strip_suffix(".js"))
+        .is_some_and(|key| {
+            key.len() == 8
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        })
+}
+#[cfg(embedded_ui)]
 fn embedded(name: &str) -> Option<&'static [u8]> {
     Some(match name {
         "index.html" => include_bytes!("../web/dist/index.html.gz").as_slice(),
@@ -15,7 +27,7 @@ fn embedded(name: &str) -> Option<&'static [u8]> {
         "app.css" => include_bytes!("../web/dist/app.css.gz").as_slice(),
         "mark.svg" => include_bytes!("../web/dist/mark.svg.gz").as_slice(),
         "licenses.txt" => include_bytes!("../web/dist/licenses.txt.gz").as_slice(),
-        _ => return None,
+        _ => return embedded_module(name),
     })
 }
 #[cfg(not(embedded_ui))]
@@ -41,9 +53,15 @@ pub fn render(path: &str, h: &HeaderMap) -> Result<Response> {
         "/app.css" => ("app.css", "text/css; charset=utf-8"),
         "/mark.svg" | "/favicon.ico" => ("mark.svg", "image/svg+xml"),
         "/licenses.txt" => ("licenses.txt", "text/plain; charset=utf-8"),
+        _ if path.strip_prefix('/').is_some_and(module) => {
+            (&path[1..], "text/javascript; charset=utf-8")
+        }
         _ => return Err(Error::missing()),
     };
     let packed = asset(file).ok_or_else(|| {
+        if module(file) {
+            return Error::missing();
+        }
         Error::new(
             503,
             "ui_missing",
@@ -70,7 +88,9 @@ pub fn render(path: &str, h: &HeaderMap) -> Result<Response> {
         .header("vary", "Accept-Encoding")
         .header(
             "cache-control",
-            if file == "index.html" {
+            if module(file) {
+                "public, max-age=31536000, immutable"
+            } else if file == "index.html" {
                 "no-cache"
             } else {
                 "public, max-age=3600"

@@ -271,14 +271,23 @@ pub fn usage(l: &Lane, r: &Input, b: &V) -> Option<Usage> {
     if l.provider == "gemini" {
         Usage::read_from("gemini", &b["usageMetadata"])
     } else {
-        Usage::read_from(
+        let mut usage = Usage::read_from(
             if r.endpoint == "embedding" {
                 "embedding"
             } else {
                 &l.provider
             },
             &b["usage"],
-        )
+        )?;
+        if l.provider == "openai" {
+            usage.detail.web_search = b["output"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|v| v["type"] == "web_search_call" && v["status"] == "completed")
+                .count() as i64;
+        }
+        Some(usage)
     }
 }
 pub fn remote_id(v: &V) -> Option<String> {

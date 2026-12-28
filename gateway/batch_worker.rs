@@ -74,7 +74,9 @@ fn admit(db: &Store, app: &App, key: &str) -> Result<Option<(Arc<Plan>, V)>> {
         return Err(Error::conflict());
     }
     let admission = batches::admission(&row, identity, peer, Some(n(&b, "price")))?;
-    let Prepared::Forward(mut plan) = admission.prepare(db, &app.routes)? else {
+    let Prepared::Forward(mut plan) =
+        admission.prepare_at(db, &app.routes, n(&b, "created"), true)?
+    else {
         return Err(Error::internal());
     };
     Arc::get_mut(&mut plan).ok_or_else(Error::internal)?.batch = Some(key.to_owned());

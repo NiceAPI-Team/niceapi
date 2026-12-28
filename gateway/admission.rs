@@ -100,15 +100,15 @@ fn models(db: &Store, k: &Access, path: &str) -> Result<V> {
         let Some(items) = m["lanes"].as_array() else {
             continue;
         };
-        let mut enabled = false;
+        let mut enabled = 0;
         for lane in items {
             let channel = lane["channel"].as_str().unwrap_or_default();
             if lane["weight"] == 0 || !k.channel(channel) {
                 continue;
             }
-            if db.exists("SELECT 1 FROM channels WHERE id=? AND enabled AND archived=0 AND (?=0 OR provider='gemini')",params![channel,gemini])?{enabled=true;break}
+            if db.exists("SELECT 1 FROM channels WHERE id=? AND enabled AND archived=0 AND (?=0 OR provider='gemini')",params![channel,gemini])?{enabled+=1;}
         }
-        if !enabled {
+        if enabled == 0 {
             continue;
         }
         let val = if gemini {
@@ -124,13 +124,20 @@ fn models(db: &Store, k: &Access, path: &str) -> Result<V> {
         } else {
             let mut price = m["rate"].clone();
             price["currency"] = json!("USD");
-            price["unit"] = json!(if price["mode"] == "tokens" {
-                "1M tokens"
-            } else {
-                "request"
-            });
+            if price["mode"] != "variants" {
+                price["unit"] = json!(if price["mode"] == "tokens" {
+                    "1M tokens"
+                } else {
+                    "request"
+                });
+            }
             price["version"] = m["priceId"].clone();
-            json!({"id":name,"object":"model","owned_by":"niceapi","created":m["created"].as_i64().unwrap_or(0)/1000,"type":"model","display_name":name,"kind":m["kind"],"price_version":m["priceId"],"pricing":price,"max_output_tokens":m["maxOutput"],"max_output":m["maxOutput"],"routing_preferences":catalog::preferences(&m),"native_count":m["tuning"]["allowCount"]==true,"continuation_hours":m["tuning"]["continuationHours"].as_i64().unwrap_or_default(),"dimensions":m["tuning"]["vectorSize"]})
+            if price["schedule"].is_object() {
+                let current = crate::bands::at(&m["rate"], now())?;
+                price["current_window"] = current["priceWindow"].clone();
+                price["effective"] = current;
+            }
+            json!({"id":name,"object":"model","owned_by":"niceapi","created":m["created"].as_i64().unwrap_or(0)/1000,"type":"model","display_name":name,"kind":m["kind"],"price_version":m["priceId"],"pricing":price,"max_output_tokens":m["maxOutput"],"max_output":m["maxOutput"],"routing_preferences":if enabled>1 {catalog::preferences(&m)}else{vec![]},"native_count":m["tuning"]["allowCount"]==true,"continuation_hours":m["tuning"]["continuationHours"].as_i64().unwrap_or_default(),"dimensions":m["tuning"]["vectorSize"]})
         };
         if single.is_some() {
             return Ok(val);
@@ -168,6 +175,7 @@ pub struct Headers {
     pub idem: Option<String>,
     pub max: Option<i64>,
     pub version: Option<i64>,
+    pub window: Option<String>,
     pub preference: Option<String>,
     pub seed: Option<String>,
 }
@@ -187,6 +195,9 @@ impl Headers {
                     .ok_or_else(|| Error::invalid("价表版本须为正整数"))
             })
             .transpose()?;
+        let window = required("x-niceapi-price-window")?
+            .map(|v| crate::error::choice(v, &["peak", "off_peak"]).map(str::to_owned))
+            .transpose()?;
         let max = required("x-niceapi-max-usd")?
             .map(|s| money::amount(&json!(s)))
             .transpose()?;
@@ -199,6 +210,7 @@ impl Headers {
             idem,
             max,
             version,
+            window,
             preference,
             seed,
         })
@@ -269,6 +281,15 @@ pub struct Admission {
 }
 impl Admission {
     pub fn prepare(self, db: &Store, routes: &Routes) -> Result<Prepared> {
+        self.prepare_at(db, routes, now(), false)
+    }
+    pub fn prepare_at(
+        self,
+        db: &Store,
+        routes: &Routes,
+        price_time: i64,
+        batch: bool,
+    ) -> Result<Prepared> {
         let Self {
             who,
             remote,
@@ -287,7 +308,9 @@ impl Admission {
             &mut request.body,
         )?;
         let (spec, qty) = request.prepare(&mut model)?;
-        let mut lanes = routing::lanes(db, &model, Some(&key), &spec, qty)?;
+        model["rate"] = crate::tariff::select(&model["rate"], price_time, batch)?;
+        crate::tariff::bind_tools(&mut model["rate"], &request.body);
+        let mut lanes = routing::lanes_at(db, &model, Some(&key), &spec, qty, price_time)?;
         request.bind(db, &key, &model, &mut lanes)?;
         let required = request.required();
         let (exclusions, issue) = request.exclusions(&lanes, &required);
@@ -306,7 +329,28 @@ impl Admission {
             .to_owned();
         let seed = h.seed.unwrap_or_else(|| key.id.clone());
         let reserve = money::ceiling(&model["rate"], request.input, request.output)?;
-        let price_ok = h.version.is_none_or(|v| model["priceId"] == v);
+        let price_ok = h.version.is_none_or(|v| model["priceId"] == v)
+            && h.window
+                .as_deref()
+                .is_none_or(|w| model["rate"]["priceWindow"] == w);
+        let guidance = |reason: &str| match reason {
+            "输出超过线路上限" => "请降低最大输出 Token 数",
+            "上下文超过线路上限" => "上下文空间不足，请缩短消息、清空历史或降低输出上限",
+            "线路不支持所需能力" => "当前线路不支持请求中的工具或多模态能力",
+            "渠道并发已满" | "渠道 RPM 已满" | "渠道 TPM 已满" => {
+                "当前请求量已达上限，请稍后重试"
+            }
+            "故障冷却中" => "线路正在恢复，请稍后重试",
+            "未达到服务目标" => "当前线路未达到服务目标，请稍后重试",
+            "上游协议不兼容" | "请求无法完整转换" | "续接请求需要原生 Responses" => {
+                "当前接口与模型能力不兼容，请检查接口和参数"
+            }
+            _ => "暂无可用线路，请检查项目权限或联系管理员",
+        };
+        let reason = exclusions
+            .values()
+            .next()
+            .filter(|r| exclusions.values().all(|x| x == *r));
         let limit_ok = h.max.is_none_or(|n| reserve <= n);
         if estimate {
             let f = ledger::forecast(db, &key, &request.alias, now())?;
@@ -325,7 +369,22 @@ impl Admission {
                 exclusions: &exclusions,
                 ceiling: None,
             };
-            let available = !routes.preview(&query)?["selected"].is_null();
+            let preview = routes.preview(&query)?;
+            let available = !preview["selected"].is_null();
+            let route_reason = (!available).then(|| {
+                let mut reasons = preview["rows"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|v| v["weight"] != 0)
+                    .filter_map(|v| v["reason"].as_str());
+                let first = reasons.next().unwrap_or_default();
+                guidance(if reasons.all(|v| v == first) {
+                    first
+                } else {
+                    ""
+                })
+            });
             let covered = f.funds.cover(reserve);
             let mut conversions = vec![];
             for l in &lanes {
@@ -350,7 +409,12 @@ impl Admission {
                 "price_ok": price_ok,
                 "limit_ok": limit_ok,
                 "route_available": available,
-                "input_estimate": request.input,
+                "route_reason":route_reason,
+                "input_estimate": request.context_estimate(),
+                "reservation_input":request.input,
+                "price_window":model["rate"]["priceWindow"],
+                "batch_bps":if batch{model["rate"]["batch"]["bps"].clone()}else{V::Null},
+                "time_zone":model["rate"]["timeZone"],
                 "max_output": request.output,
                 "history_estimate": request.chain.history,
                 "first_content_limit_ms": (first_wait>0).then_some(first_wait),
@@ -389,7 +453,10 @@ impl Admission {
                 return Err(Error::new(
                     400,
                     "capability_unavailable",
-                    "没有支持本次输入、输出上限和能力要求的线路",
+                    reason.map_or(
+                        "没有支持本次输入、输出上限和能力要求的线路",
+                        |v| guidance(v),
+                    ),
                 ));
             }
             return Err(Error::new(503, "no_route", "没有支持本次请求的可用线路"));

@@ -7,7 +7,14 @@ import { fileURLToPath } from 'node:url'
 process.chdir(fileURLToPath(new URL('.', import.meta.url)))
 const read = (n) => fs.readFileSync(n, 'utf8')
 const deps = './node_modules'
-const toURI = (s, type = 'image/svg+xml') => 'data:' + type + ';base64,' + Buffer.from(s).toString('base64')
+const toURI = (s) =>
+  'data:image/svg+xml,' +
+  encodeURIComponent(s.trim())
+    .replaceAll('%20', ' ')
+    .replaceAll('%3D', '=')
+    .replaceAll('%2F', '/')
+    .replaceAll('%3A', ':')
+    .replaceAll('%2C', ',')
 const files = fs.readdirSync('src')
 const vi = 'brand/'
 const brand = {}
@@ -16,10 +23,8 @@ for (const name of [
   '01-Logo/reverse',
   '01-Logo/mark',
   '03-Transparent/ribbon',
-  '02-Art/contour',
   '02-Art/current',
   '03-Transparent/weave',
-  '03-Transparent/ink-trace',
   '03-Transparent/white-trace',
 ]) {
   const id = name.split('/')[1]
@@ -83,12 +88,16 @@ const styles = es.transformSync(css, {
   target: 'chrome120',
 }).code
 const js = await es.build({
-  entryPoints: ['src/main.tsx'],
+  absWorkingDir: process.cwd(),
+  entryPoints: { app: 'src/main.tsx' },
+  outdir: 'dist',
+  chunkNames: 'module-[hash]',
+  splitting: true,
   bundle: true,
   write: false,
   platform: 'browser',
   target: 'es2022',
-  format: 'iife',
+  format: 'esm',
   jsx: 'automatic',
   charset: 'utf8',
   legalComments: 'inline',
@@ -97,7 +106,7 @@ const js = await es.build({
   metafile: true,
   define: { 'process.env.NODE_ENV': '"production"', __ASSETS__: JSON.stringify(brand) },
 })
-const parts = Object.keys(Object.values(js.metafile.outputs)[0].inputs)
+const parts = Object.keys(js.metafile.inputs)
   .filter((n) => n.startsWith('node_modules/'))
   .map((n) =>
     n
@@ -137,14 +146,58 @@ const licenses =
   '\n\n' +
   read('../THIRD_PARTY_NOTICES.md')
 
-const jsText = js.outputFiles[0].contents
-const version = createHash('sha256').update(jsText).update(styles).digest('hex').slice(0, 14)
-const html = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><meta name="theme-color" content="#ffffff"><meta name="description" content="NiceAPI · 让每一次调用，都更好。一个接口连接多种 AI 模型。"><title>NiceAPI</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/app.css?v=${version}"><script defer src="/app.js?v=${version}"></script></head><body><div id="root"></div><noscript>请启用 JavaScript 使用 NiceAPI 控制台。</noscript></body></html>`
+const code = Object.fromEntries(
+  js.outputFiles.map((file) => [file.path.split(/[\\/]/).at(-1), file.contents]),
+)
+const modules = Object.keys(code)
+  .filter((k) => k !== 'app.js')
+  .sort()
+if (!code['app.js'] || !modules.every((k) => /^module-[A-Z0-9]{8}\.js$/.test(k)))
+  throw new Error('Unexpected output name')
+const initial = new Set()
+function follow(path) {
+  const name = path.split('/').at(-1)
+  if (initial.has(name)) return
+  initial.add(name)
+  for (const imp of js.metafile.outputs[path].imports) {
+    if (!imp.external && imp.kind !== 'dynamic-import') follow(imp.path)
+  }
+}
+follow('dist/app.js')
+if (process.env.NICEAPI_WEB_REPORT === '1') {
+  for (const name of initial) {
+    const file = js.metafile.outputs['dist/' + name]
+    const groups = {}
+    for (const [path, meta] of Object.entries(file.inputs)) {
+      const key = path.startsWith('src/')
+        ? path
+        : path
+            .split('/')
+            .slice(1, path.startsWith('node_modules/@') ? 3 : 2)
+            .join('/')
+      groups[key] = (groups[key] || 0) + meta.bytesInOutput
+    }
+    const top = Object.entries(groups)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 12)
+      .map(([n, b]) => n + ':' + Math.round(b / 1024))
+    console.log(name, Math.round(gzipSync(code[name], { level: 9 }).length / 1024) + 'kB gz', top.join(' '))
+  }
+}
+const preload = [...initial]
+  .filter((k) => k !== 'app.js')
+  .map((k) => `<link rel="modulepreload" href="/${k}">`)
+  .join('')
+const hash = createHash('sha256').update(styles)
+for (const k of Object.keys(code).sort()) hash.update(k).update(code[k])
+const version = hash.digest('hex').slice(0, 14)
+const html = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><meta name="theme-color" content="#ffffff"><meta name="description" content="NiceAPI · 让每一次调用，都更好。一个接口连接多种 AI 模型。"><title>NiceAPI</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/app.css?v=${version}">${preload}<script type="module" src="/app.js?v=${version}"></script></head><body><div id="root"></div><noscript>请启用 JavaScript 使用 NiceAPI 控制台。</noscript></body></html>`
 fs.mkdirSync('dist', { recursive: true })
-let total = 0
+let total = 0,
+  firstLoad = 0
 for (const [file, data] of Object.entries({
   'index.html': html,
-  'app.js': jsText,
+  ...code,
   'app.css': styles,
   'mark.svg': read(vi + '01-Logo/mark.svg'),
   'licenses.txt': licenses,
@@ -152,8 +205,19 @@ for (const [file, data] of Object.entries({
 })) {
   const packed = gzipSync(data, { level: 9 })
   if (file !== 'licenses.txt' && file !== 'qrcode.js') total += packed.length
+  if (initial.has(file)) firstLoad += packed.length
   fs.writeFileSync('dist/' + file + '.gz.tmp', packed)
   fs.renameSync('dist/' + file + '.gz.tmp', 'dist/' + file + '.gz')
 }
+fs.writeFileSync('dist/modules.txt', modules.join('\n') + '\n')
 fs.writeFileSync('dist/version', version)
+console.log(
+  'Initial JS',
+  firstLoad,
+  'bytes gzip in',
+  initial.size,
+  'files,',
+  modules.length + 1 - initial.size,
+  'deferred',
+)
 console.log('NiceAPI web', version, Math.round(total / 1024) + ' KiB gzip')

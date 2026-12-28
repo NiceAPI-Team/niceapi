@@ -20,7 +20,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useSite } from './brain'
-import { money, stamp, short, number, brand, statuses, type Desk, type Brief, type Log } from './data'
+import { credit, money, stamp, short, number, brand, statuses, type Desk, type Brief, type Log } from './data'
 import { B, Box, Empty, IconBtn, Label, Logo, LinkBtn, PageTitle, Seg, vars, Hint } from './ui'
 import { Ribbon } from './visual'
 const measures = { requests: '请求', tokens: 'Tokens', time: '首字耗时', cost: '费用' }
@@ -297,13 +297,12 @@ export function WalletCard() {
   const { role, current, readOnly, pop, workspace } = useSite(),
     team = role === 'team'
   const [hide, setHide] = useState(false)
-  const cash =
-    current?.wallet?.available ??
-    (current?.budget == null ? null : Math.max(0, current.budget - current.usage.spent - current.usage.held))
+  const cap = credit(current),
+    cash = cap.remaining
   return (
     <Ribbon onStar={() => pop('balance')}>
       <div className="wallet-caption">
-        {current?.wallet ? (team ? '团队余额' : '可用余额') : '剩余预算'}{' '}
+        {cap.paused ? '暂不可用' : team ? '团队可用额度' : '项目可用额度'}{' '}
         <IconBtn
           label={hide ? '显示余额' : '隐藏余额'}
           icon={hide ? EyeOff : Eye}
@@ -313,18 +312,18 @@ export function WalletCard() {
       </div>
       <button className="cash-total" onClick={() => pop('balance')}>
         {hide ? '••••••' : cash == null ? '未设上限' : money(cash, 2)}
-        <small>USD</small>
+        {(hide || cash != null) && <small>USD</small>}
       </button>
-      <p>{hide ? '本月消费已隐藏' : '本月已用 ' + money(current?.usage.spent)}</p>
+      <p>{hide ? '金额已隐藏' : cap.summary}</p>
       <div className="wallet-actions">
-        {current?.wallet && !readOnly && (
+        {current?.rules.prepaid && !cap.paused && !readOnly && (
           <button onClick={() => pop('fund')}>
             <Plus size={16} />
             充值
           </button>
         )}
         <button onClick={() => workspace('wallet')}>
-          {team ? '团队账单' : '钱包明细'} <ArrowUpRight size={15} />
+          {team ? '团队账单' : current?.rules.prepaid ? '钱包明细' : '预算明细'} <ArrowUpRight size={15} />
         </button>
       </div>
     </Ribbon>
@@ -332,7 +331,7 @@ export function WalletCard() {
 }
 function Pinned() {
   const { s, readOnly, pop, workspace } = useSite()
-  const ok = s.models.filter((m) => m.enabled),
+  const ok = s.models.filter((m) => m.enabled && m.available !== false),
     pinned = ok.filter((m) => s.profile.favorites.includes(m.id))
   const list = [...pinned, ...ok.filter((m) => !pinned.includes(m))].slice(0, 4)
   return (

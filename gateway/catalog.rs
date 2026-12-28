@@ -59,8 +59,50 @@ pub fn preferences(m: &V) -> Vec<&'static str> {
         .is_some_and(|a| a.iter().all(|l| l["weight"] == 0 || !l["cost"].is_null()));
     POLICIES[..if has_cost { 4 } else { 3 }].to_vec()
 }
-pub fn public_model(m: &V) -> V {
-    json!({"name":m["name"],"kind":m["kind"],"enabled":m["enabled"],"rate":m["rate"],"priceId":m["priceId"],"maxOutput":m["maxOutput"],"routingPreferences":preferences(m),"nativeCount":m["tuning"]["allowCount"]==true})
+pub fn live_channels(db: &Store) -> Result<HashSet<String>> {
+    Ok(db
+        .all(
+            "SELECT id FROM channels WHERE enabled AND archived=0 AND length(secret)>0",
+            [],
+        )?
+        .into_iter()
+        .filter_map(|v| v["id"].as_str().map(str::to_owned))
+        .collect())
+}
+/// A public summary must never contain upstream names, costs or channel IDs.
+pub fn public_model(m: &V, live: &HashSet<String>, allowed: &V) -> V {
+    let lanes = m["lanes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|l| {
+            let id = l["channel"].as_str().unwrap_or_default();
+            l["weight"] != 0 && live.contains(id) && crate::access::includes(allowed, id)
+        })
+        .collect::<Vec<_>>();
+    let context = lanes
+        .iter()
+        .map(|l| l["constraints"]["context"].as_i64().unwrap_or(0))
+        .collect::<Vec<_>>();
+    let max_context = context.iter().max().filter(|_| !context.contains(&0));
+    let prefs = if lanes.len() > 1 {
+        preferences(m)
+    } else {
+        vec![]
+    };
+    let output = m["maxOutput"].as_i64().unwrap_or(0);
+    let max_output = lanes
+        .iter()
+        .map(|l| {
+            l["constraints"]["output"]
+                .as_i64()
+                .filter(|v| *v > 0)
+                .unwrap_or(output)
+        })
+        .max()
+        .unwrap_or(output)
+        .min(output);
+    json!({"name":m["name"],"kind":m["kind"],"enabled":m["enabled"],"available":!lanes.is_empty(),"rate":m["rate"],"priceId":m["priceId"],"maxOutput":max_output,"contextLimit":max_context,"routingPreferences":prefs,"nativeCount":m["tuning"]["allowCount"]==true})
 }
 pub fn channels(db: &Store) -> Result<Vec<V>> {
     db.all("SELECT id,name,provider,url,enabled AS 'enabled:bool',timeout,parallel,version,created,limits AS 'limits:json',length(secret)>0 AS 'configured:bool' FROM channels WHERE archived=0 ORDER BY created DESC",[])
@@ -276,7 +318,13 @@ fn normalize(db: &Store, raw: &V, old: &V) -> Result<V> {
         let cost = if lane["cost"].is_null() {
             V::Null
         } else {
-            price(&lane["cost"])?
+            let price = price(&lane["cost"])?;
+            if !price["batch"].is_null() {
+                return Err(Error::invalid(
+                    "本地批次按普通请求转发，采购价不能套用销售批处理折扣",
+                ));
+            }
+            price
         };
         if weight > 0 && matches!(policy, "economy" | "cost") && cost.is_null() {
             return Err(Error::invalid("成本路由需要各条线路的采购价"));
@@ -315,7 +363,7 @@ fn normalize(db: &Store, raw: &V, old: &V) -> Result<V> {
     )
 }
 pub(crate) fn replay(db: &Store, name: &str, rate: &V, limit: i64) -> Result<V> {
-    let mut requests=db.all("SELECT charged,cost,usage AS 'usage:json',rate AS 'rate:json' FROM requests WHERE model=? AND started>=? AND status IN ('ok','partial') ORDER BY started DESC LIMIT ?",params![name,now()-7*86400000_i64,limit+1])?;
+    let mut requests=db.all("SELECT started,charged,cost,usage AS 'usage:json',rate AS 'rate:json' FROM requests WHERE model=? AND started>=? AND status IN ('ok','partial') ORDER BY started DESC LIMIT ?",params![name,now()-7*86400000_i64,limit+1])?;
     let more = requests.len() as i64 > limit;
     requests.truncate(limit as usize);
     let mut before = 0_i128;
@@ -338,7 +386,16 @@ pub(crate) fn replay(db: &Store, name: &str, rate: &V, limit: i64) -> Result<V> 
             } else {
                 Usage::parse(&r["usage"])?
             };
-            let amount = invoice(&p, u)?.amount as i128;
+            let at = r["rate"]["pricedAt"]
+                .as_i64()
+                .or_else(|| r["started"].as_i64())
+                .ok_or_else(Error::internal)?;
+            let simulated = crate::tariff::select(&p, at, r["rate"]["batchApplied"] == true)?;
+            let Ok(calculated) = invoice(&simulated, u) else {
+                skipped += 1;
+                continue;
+            };
+            let amount = calculated.amount as i128;
             before += r["charged"].as_i64().unwrap_or(0) as i128;
             after += amount;
             if let Some(cost) = r["cost"].as_i64() {
@@ -423,9 +480,27 @@ pub fn batch(db: &Store, actor: &str, d: &V, preview: bool) -> Result<V> {
         } else {
             1
         };
-        let after = invoice(&selection(&m["rate"], spec, qty)?, sample)?;
+        let price_time = now();
+        let rate = selection(&m["rate"], spec, qty)?;
+        let selected = crate::bands::at(&rate, price_time)?;
+        let after = invoice(&selected, sample)?;
+        let windows = if rate["schedule"].is_object() {
+            let mut base = rate.clone();
+            base.as_object_mut()
+                .ok_or_else(Error::internal)?
+                .remove("schedule");
+            let mut peak = rate["schedule"]["peak"].clone();
+            for k in ["fees", "batch"] {
+                if !rate[k].is_null() {
+                    peak[k] = rate[k].clone()
+                }
+            }
+            json!({"peak":invoice(&peak,sample)?.amount,"off_peak":invoice(&base,sample)?.amount,"current":selected["priceWindow"]})
+        } else {
+            V::Null
+        };
         let before = selection(&old["rate"], spec, qty)
-            .and_then(|p| invoice(&p, sample))
+            .and_then(|p| invoice(&crate::bands::at(&p, price_time)?, sample))
             .ok()
             .map(|q| q.amount);
         let mut warnings = vec![];
@@ -439,11 +514,20 @@ pub fn batch(db: &Store, actor: &str, d: &V, preview: bool) -> Result<V> {
             .filter(|l| l["weight"] != 0)
             .any(|l| {
                 selection(&l["cost"], spec, qty)
-                    .and_then(|p| invoice(&p, sample))
+                    .and_then(|p| invoice(&crate::bands::at(&p, price_time)?, sample))
                     .is_ok_and(|v| v.amount > after.amount)
             })
         {
             warnings.push("有线路的采购成本高于售价")
+        }
+        if m["lanes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|l| l["weight"] != 0 && !l["cost"].is_null() && l["cost"]["mode"] != "free")
+            .any(|l| crate::bands::calendar(&l["cost"]) != crate::bands::calendar(&m["rate"]))
+        {
+            warnings.push("采购与销售时段不同，请核对各时段的毛利")
         }
         if !preview {
             let ts = now();
@@ -470,7 +554,7 @@ pub fn batch(db: &Store, actor: &str, d: &V, preview: bool) -> Result<V> {
                 json!({"priceChanged":changed,"reason":reason,"version":version+1}),
             )?;
         }
-        changes.push(json!({"name":name,"version":version,"priceChanged":changed,"history":history,"warnings":warnings,"before":before,"after":after.amount,"delta":before.map(|n|after.amount-n),"lines":after.lines,"tier":after.tier}))
+        changes.push(json!({"name":name,"version":version,"priceChanged":changed,"history":history,"warnings":warnings,"before":before,"after":after.amount,"windows":windows,"delta":before.map(|n|after.amount-n),"lines":after.lines,"tier":after.tier}))
     }
     Ok(json!({"changes":changes,"preview":preview}))
 }

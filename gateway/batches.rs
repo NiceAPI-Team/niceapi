@@ -227,6 +227,7 @@ pub fn admission(
     };
     let headers = Headers {
         version,
+        window: None,
         idem: None,
         max: None,
         preference: None,
@@ -247,7 +248,7 @@ struct Submission {
     idem: Option<String>,
     preview: bool,
 }
-fn quote(app: &App, db: &Store, s: &Submission, file: &V, endpoint: &str) -> Result<V> {
+fn quote(app: &App, db: &Store, s: &Submission, file: &V, endpoint: &str, t: i64) -> Result<V> {
     let fid = string(file, "id")?;
     let total = db.scalar("SELECT count(*) FROM batch_chunks WHERE file=?", [fid])?;
     if !(1..=100).contains(&total) {
@@ -262,7 +263,7 @@ fn quote(app: &App, db: &Store, s: &Submission, file: &V, endpoint: &str) -> Res
         }
         let req = admission(&row, Identity::Key(s.digest.clone()), s.peer, None)?;
         let Prepared::Quote(v) = req
-            .prepare(db, &app.routes)
+            .prepare_at(db, &app.routes, t, true)
             .map_err(|e| indexed(i as usize, e))?
         else {
             return Err(Error::internal());
@@ -280,7 +281,7 @@ fn quote(app: &App, db: &Store, s: &Submission, file: &V, endpoint: &str) -> Res
     let available = &item["available"];
     let within = available.is_null() || reserve <= amount(available)?;
     Ok(
-        json!({"object":"batch.preview","input_file_id":fid,"endpoint":endpoint,"model":item["model"],"price_version":item["price_version"],"total":total,"route_ready":ready,"reserve_usd":usd(reserve),"available_usd":available,"constraint":item["constraint"],"budget_ok":ok&&within,"expires_at":n(file,"expires")/1000}),
+        json!({"object":"batch.preview","input_file_id":fid,"endpoint":endpoint,"model":item["model"],"price_version":item["price_version"],"price_window":item["price_window"],"batch_bps":item["batch_bps"],"total":total,"route_ready":ready,"reserve_usd":usd(reserve),"available_usd":available,"constraint":item["constraint"],"budget_ok":ok&&within,"expires_at":n(file,"expires")/1000}),
     )
 }
 fn submit(db: &Store, app: &App, k: &Access, s: Submission) -> Result<V> {
@@ -295,6 +296,7 @@ fn submit(db: &Store, app: &App, k: &Access, s: Submission) -> Result<V> {
                     | "metadata"
                     | "output_expires_after"
                     | "price_version"
+                    | "price_window"
                     | "max_total_usd"
             )
         })
@@ -330,15 +332,21 @@ fn submit(db: &Store, app: &App, k: &Access, s: Submission) -> Result<V> {
         )?;
     }
     let fid = text(d, "input_file_id", 128)?;
-    let fingerprint = sha(&json!([
+    let mut fields = json!([
         fid,
         endpoint,
         ttl,
         meta,
         d["price_version"],
         d["max_total_usd"]
-    ])
-    .to_string());
+    ]);
+    if !d["price_window"].is_null() {
+        fields
+            .as_array_mut()
+            .ok_or_else(Error::internal)?
+            .push(d["price_window"].clone())
+    }
+    let fingerprint = sha(&fields.to_string());
     if let Some(digest) = &s.idem
         && !s.preview
         && let Some(old) = db.find(
@@ -365,11 +373,14 @@ fn submit(db: &Store, app: &App, k: &Access, s: Submission) -> Result<V> {
     if db.exists("SELECT 1 FROM batches WHERE source=?", [fid])? {
         return Err(Error::new(409, "file_consumed", "该文件已经创建过批次"));
     }
-    let q = quote(app, db, &s, &file, endpoint)?;
+    let t = now();
+    let q = quote(app, db, &s, &file, endpoint, t)?;
     if s.preview {
         return Ok(q);
     }
-    if !d["price_version"].is_null() && d["price_version"] != q["price_version"] {
+    if (!d["price_version"].is_null() && d["price_version"] != q["price_version"])
+        || (!d["price_window"].is_null() && d["price_window"] != q["price_window"])
+    {
         return Err(Error::new(409, "price_changed", "价格已变更，请重新预览"));
     }
     let reserve = amount(&q["reserve_usd"])?;
@@ -395,7 +406,6 @@ fn submit(db: &Store, app: &App, k: &Access, s: Submission) -> Result<V> {
         ));
     }
     let bid = id("batch");
-    let t = now();
     let output = store::new_file(db, k, "output", &format!("results-{bid}.jsonl"), DAY + ttl)?;
     let errors = store::new_file(db, k, "error", &format!("errors-{bid}.jsonl"), DAY + ttl)?;
     let grant = db.vault.seal(

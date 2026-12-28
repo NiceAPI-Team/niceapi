@@ -16,6 +16,8 @@ type Entry = {
 type Uploaded = Entry & { niceapi: { model: string; count: number; endpoint: string; redactions: number } }
 type Quote = {
   model: string
+  price_window?: string
+  batch_bps?: number
   price_version: number
   total: number
   route_ready: number
@@ -178,6 +180,7 @@ function BatchDesk({ client, leave }: { client: Client; leave: () => void }) {
             endpoint: d.file.niceapi.endpoint,
             completion_window: '24h',
             price_version: q.price_version,
+            price_window: q.price_window,
             max_total_usd: q.reserve_usd,
           },
           d.intent,
@@ -266,7 +269,15 @@ function BatchDesk({ client, leave }: { client: Client; leave: () => void }) {
                 {q && (
                   <>
                     <Pair k="可用线路覆盖" v={q.route_ready + ' / ' + q.total} />
-                    <Pair k="锁定价表" v={'#' + q.price_version} />
+                    <Pair
+                      k="锁定价表"
+                      v={
+                        '#' +
+                        q.price_version +
+                        (q.price_window === 'peak' ? ' · 高峰' : q.price_window ? ' · 低峰' : '')
+                      }
+                    />
+                    {q.batch_bps && <Pair k="批处理价" v={'原价的 ' + q.batch_bps / 100 + '%'} />}
                     <div className="batch-money">
                       <span>整批预留上限 · USD</span>
                       <b>{'$' + q.reserve_usd}</b>

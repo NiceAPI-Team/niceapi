@@ -131,29 +131,40 @@ fn public_site(db: &Store) -> Result<V> {
     if site["published"] != true {
         return Ok(json!({"name":"","intro":"","notice":"","models":[]}));
     }
+    let live = catalog::live_channels(db)?;
     for name in strings(&site["models"], 36)? {
         if let Ok(m) = catalog::get(db, &name)
             && m["enabled"] == true
         {
-            let mut v = catalog::public_model(&m);
+            let mut v = catalog::public_model(&m, &live, &V::Null);
             v["price"] = m["rate"].clone();
             models.push(v)
         }
     }
-    Ok(json!({"name":site["name"],"notice":site["notice"],"intro":site["intro"],"models":models}))
+    Ok(
+        json!({"name":site["name"],"notice":site["notice"],"intro":site["intro"],"models":models,"clock":now()}),
+    )
 }
 fn state(db: &Store, app: &App, s: &Session) -> Result<V> {
     let root = s.is_admin();
     let rules = access::rules(db, s.project())?;
     let mut catalog = vec![];
+    let live = catalog::live_channels(db)?;
     for mut m in catalog::models(db)? {
         if root {
-            m["routingPreferences"] = json!(catalog::preferences(&m));
+            let summary = catalog::public_model(&m, &live, &V::Null);
+            for k in ["available", "contextLimit", "routingPreferences"] {
+                m[k] = summary[k].clone();
+            }
             catalog.push(m)
         } else if m["enabled"] == true
             && access::includes(&rules["models"], m["name"].as_str().unwrap())
         {
-            catalog.push(catalog::public_model(&m))
+            catalog.push(catalog::public_model(
+                &m,
+                &live,
+                &rules["protection"]["channels"],
+            ))
         }
     }
     let scope = if root { None } else { s.project.as_deref() };
@@ -335,7 +346,19 @@ fn write(db: &Store, app: &App, s: &Session, p: &str, d: &V) -> Result<V> {
                 d["quantity"].as_i64().unwrap_or(1),
             )?;
             let usage = Usage::parse(d.get("usage").unwrap_or(d))?;
-            return Ok(json!(money::invoice(&rate, usage)?));
+            let ts = if d["at"].is_null() {
+                now()
+            } else {
+                crate::error::number(d, "at", 0, 1, 253402300799999)?
+            };
+            let selected = crate::tariff::select(&rate, ts, flag(d, "batch", false)?)?;
+            let mut bill = json!(money::invoice(&selected, usage)?);
+            if selected["priceWindow"].is_string() {
+                bill["priceWindow"] = selected["priceWindow"].clone();
+                bill["timeZone"] = selected["timeZone"].clone();
+                bill["pricedAt"] = json!(ts);
+            }
+            return Ok(bill);
         }
         _ => {}
     }

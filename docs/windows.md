@@ -1,9 +1,9 @@
 # NiceAPI · Windows 免安装版
 
-在 [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.2.0-alpha.1) 下载与你的处理器匹配的压缩包，以及同一版的 `SHA256SUMS`。Intel 和 AMD 电脑通常选 x64，Windows on ARM 设备选 ARM64。此测试包尚未代码签名，运行前请核对来源和 SHA-256。
+在 [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.2.0-alpha.2) 下载与你的处理器匹配的压缩包，以及同一版的 `SHA256SUMS`。Intel 和 AMD 电脑通常选 x64，Windows on ARM 设备选 ARM64。此测试包尚未代码签名，运行前请核对来源和 SHA-256。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\NiceAPI-v0.2.0-alpha.1-windows-x64.zip
+Get-FileHash -Algorithm SHA256 .\NiceAPI-v0.2.0-alpha.2-windows-x64.zip
 Get-Content .\SHA256SUMS
 ```
 

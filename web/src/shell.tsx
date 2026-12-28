@@ -90,7 +90,8 @@ export function menus(s: State): Group[] {
   ]
   if (editor) work.push(['play', '模型体验', MessagesSquare])
   work.push(['keys', '访问密钥', KeyRound], ['logs', '用量明细', ChartNoAxesCombined])
-  const acct: Nav[] = [['wallet', '钱包与套餐', Wallet]]
+  const prepaid = s.projects.find((p) => p.id === s.project)?.rules.prepaid
+  const acct: Nav[] = [['wallet', prepaid ? '钱包与套餐' : '预算与用量', Wallet]]
   if (editor && (s.rewards?.daily || s.rewards?.referrals || s.rewards?.account.balance))
     acct.push(['rewards', '奖励与邀请', Gift])
   acct.push(['profile', '个人设置', Settings2])
@@ -370,7 +371,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     home: inAdmin ? '总览' : '工作台',
                     models: '模型',
                     play: '体验',
-                    wallet: scope === 'team' ? '账单' : '钱包',
+                    wallet: scope === 'team' ? '账单' : project?.rules.prepaid ? '钱包' : '预算',
                     channels: '渠道',
                     routing: '路由',
                     settings: '设置',

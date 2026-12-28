@@ -27,6 +27,8 @@ import {
   Logo,
 } from './ui'
 import { tilt } from './visual'
+import { BaseStrip, ConnectionBox, EndpointRows, baseURL, curlFor } from './connect'
+import { RateDetails, OtherRates } from './rate-windows'
 import { policies } from './data'
 type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'size'> & {
   label: string
@@ -280,7 +282,7 @@ export function Tour() {
   )
 }
 export function Info() {
-  const { popup, s, copy } = useSite()
+  const { popup, s, copy, session } = useSite()
   switch (popup?.kind) {
     case 'about':
       return (
@@ -288,7 +290,7 @@ export function Info() {
           <div className="stack">
             <img alt="NiceAPI" src={art.lockup} width={146} />
             <p>让每一次调用，都更好。</p>
-            <Pair k="服务版本" v={'Rust · ' + (s.demo ? '本机演示' : '自托管')} />
+            <Pair k="服务版本" v={'Rust · v' + session.version + (s.demo ? ' · 本机演示' : '')} />
             <a className="text-action" href="/licenses.txt" target="_blank" rel="noreferrer">
               开源组件声明
             </a>
@@ -325,8 +327,13 @@ export function Info() {
               value={popup.id}
               onFocus={(e) => e.target.select()}
             />
-            <B icon={Check} onClick={() => copy(popup.id || '')}>
-              复制并保存
+            <B
+              icon={Check}
+              onClick={() => {
+                void copy(popup.id || '', '已复制密钥，请妥善保存')
+              }}
+            >
+              复制密钥
             </B>
           </div>
         </Overlay>
@@ -337,8 +344,12 @@ export function Info() {
 }
 export function Docs() {
   const { s, role, access, privatePage, workspace } = useSite()
-  const model = s.models.find((m) => m.enabled && m.kind === 'chat')?.id || 'your-model'
-  const url = location.origin + '/v1'
+  const list = s.models.filter((m) => m.enabled)
+  const [id, select] = useState('')
+  const selected = list.find((m) => m.id === id) || list.find((m) => m.kind === 'chat') || list[0]
+  const chat = !selected || selected.kind === 'chat'
+  const model = selected?.id || 'your-model'
+  const url = baseURL()
   const [lang, choose] = useState('python')
   const batch = `import json, os, uuid
 import requests
@@ -365,11 +376,13 @@ print("预留上限 (USD)", quote["reserve_usd"])
 if quote["budget_ok"] and input("输入 yes 继续执行: ") == "yes":
     auth["Idempotency-Key"] = str(uuid.uuid4())
     print(call("/batches", json={**data,
-        "price_version": quote["price_version"],
+        "price_version": quote["price_version"], "price_window": quote.get("price_window"),
         "max_total_usd": quote["reserve_usd"]})["id"])`
   const example =
-    lang === 'python'
-      ? `import os
+    !chat && selected
+      ? curlFor(selected)
+      : lang === 'python'
+        ? `import os
 from openai import OpenAI
 
 client = OpenAI(
@@ -381,8 +394,8 @@ answer = client.chat.completions.create(
     messages=[{"role":"user","content":"你好"}]
 )
 print(answer.choices[0].message.content)`
-      : lang === 'js'
-        ? `import OpenAI from 'openai'
+        : lang === 'js'
+          ? `import OpenAI from 'openai'
 
 const client = new OpenAI({
   apiKey: process.env.NICEAPI_KEY,
@@ -393,7 +406,7 @@ const result = await client.chat.completions.create({
   messages: [{role:'user',content:'你好'}]
 })
 console.log(result.choices[0].message.content)`
-        : `curl "${url}/chat/completions" \\
+          : `curl "${url}/chat/completions" \\
   -H "Authorization: Bearer $NICEAPI_KEY" \\
   -H "Content-Type: application/json" \\
   -d '${JSON.stringify({ model, messages: [{ role: 'user', content: '你好' }] }).replaceAll("'", "'\\''")}'`
@@ -403,33 +416,45 @@ console.log(result.choices[0].message.content)`
         <div>
           <small>DEVELOPERS</small>
           <h1>接入 NiceAPI</h1>
-          <p>已有 OpenAI 兼容应用时，配置服务地址、密钥和模型名即可。</p>
+          <p>SDK 填根地址。需要完整路径的客户端，请复制调用地址。</p>
         </div>
         <B icon={LockKeyhole} onClick={() => (role && privatePage ? workspace('keys') : access('keys'))}>
           {role ? '访问密钥' : '登录并获取密钥'}
         </B>
       </div>
+      <BaseStrip />
       <Box
-        title="1. 配置服务地址"
+        title="1. 选择模型与接口"
         sub={
           <a href="/openapi.json" className="text-action" download="niceapi.openapi.json">
             下载 OpenAPI 3.1 接口定义 ↗
           </a>
         }
-        action={<CopyButton text={url} />}
       >
-        <code className="code-line">{url}</code>
+        <div className="live-pad">
+          {selected ? (
+            <ConnectionBox list={list} selected={selected} select={select} />
+          ) : (
+            <Hint>当前没有公开的模型。登录后可以查看项目支持的模型和地址。</Hint>
+          )}
+        </div>
       </Box>
       <Box
         title="2. 发起第一次请求"
-        sub="将密钥放在服务端环境变量 NICEAPI_KEY 中。"
+        sub={
+          chat
+            ? '将密钥放在服务端环境变量 NICEAPI_KEY 中。'
+            : '使用 cURL 请求此接口。涉及文件时请替换示例路径。'
+        }
         action={
-          <Seg
-            value={lang}
-            name="示例语言"
-            options={{ python: 'Python', js: 'Node.js', curl: 'cURL' }}
-            onChange={choose}
-          />
+          chat && (
+            <Seg
+              value={lang}
+              name="示例语言"
+              options={{ python: 'Python', js: 'Node.js', curl: 'cURL' }}
+              onChange={choose}
+            />
+          )
         }
       >
         <div className="code-wrap">
@@ -455,37 +480,39 @@ console.log(result.choices[0].message.content)`
           </Hint>
         </div>
       </Box>
-      <Box
-        title="4. 批量调用"
-        sub="适合翻译、分类和离线评测。需在项目保护设置中开启批处理。"
-        action={
-          <B size="sm" variant="border" onClick={() => (role ? workspace('batch') : access('batch'))}>
-            打开批处理
-          </B>
-        }
-      >
-        <div className="stack">
-          <Hint>
-            每份 UTF-8 JSONL 限 2 MiB、100 条。使用同一个模型和接口，每行有唯一的
-            custom_id。仅接收独立、非流式输入，文件默认保留 24 小时。
-          </Hint>
-          <details className="live-detail">
-            <summary>Python 示例 · 上传、试算并确认执行</summary>
-            <div className="code-wrap">
-              <pre>{batch}</pre>
-              <CopyButton text={batch} />
-            </div>
-          </details>
-          <Pair k="查看进度" v="GET /v1/batches/{id}" />
-          <Pair k="停止后续调用" v="POST /v1/batches/{id}/cancel" />
-          <Pair k="下载输出或错误文件" v="GET /v1/files/{file_id}/content" />
-          <Pair k="导出未受理项" v="GET /v1/batches/{id}/remaining" />
-          <p>
-            根据 output_file_id 和 error_file_id
-            分别取回文件。取消后，已受理的调用仍会结算。只重试未受理项，避免重复扣费。
-          </p>
-        </div>
-      </Box>
+      {chat && (
+        <Box
+          title="4. 批量调用"
+          sub="适合翻译、分类和离线评测。需在项目保护设置中开启批处理。"
+          action={
+            <B size="sm" variant="border" onClick={() => (role ? workspace('batch') : access('batch'))}>
+              打开批处理
+            </B>
+          }
+        >
+          <div className="stack">
+            <Hint>
+              每份 UTF-8 JSONL 限 2 MiB、100 条。使用同一个模型和接口，每行有唯一的
+              custom_id。仅接收独立、非流式输入，文件默认保留 24 小时。
+            </Hint>
+            <details className="live-detail">
+              <summary>Python 示例 · 上传、试算并确认执行</summary>
+              <div className="code-wrap">
+                <pre>{batch}</pre>
+                <CopyButton text={batch} />
+              </div>
+            </details>
+            <Pair k="查看进度" v="GET /v1/batches/{id}" />
+            <Pair k="停止后续调用" v="POST /v1/batches/{id}/cancel" />
+            <Pair k="下载输出或错误文件" v="GET /v1/files/{file_id}/content" />
+            <Pair k="导出未受理项" v="GET /v1/batches/{id}/remaining" />
+            <p>
+              根据 output_file_id 和 error_file_id
+              分别取回文件。取消后，已受理的调用仍会结算。只重试未受理项，避免重复扣费。
+            </p>
+          </div>
+        </Box>
+      )}
     </div>
   )
 }
@@ -530,7 +557,7 @@ export function ModelDetail() {
         <Empty title="该模型已下架或不可用" />
       </Overlay>
     )
-  const r = m.rate
+  const r = m.applied
   return (
     <Overlay
       title={
@@ -540,11 +567,11 @@ export function ModelDetail() {
         </div>
       }
       subtitle={m.vendor + ' · ' + m.type}
-      width={520}
+      width={586}
       foot={
         role === 'admin' ? (
           <B onClick={() => workspace('prices/' + encodeURIComponent(m.id))}>管理价格</B>
-        ) : !readOnly ? (
+        ) : !readOnly && m.available !== false ? (
           <B onClick={() => access((m.kind === 'chat' ? 'play/' : 'lab/') + encodeURIComponent(m.id))}>
             {m.kind === 'chat' ? '体验模型' : '调试接口'}
           </B>
@@ -552,15 +579,8 @@ export function ModelDetail() {
       }
     >
       <div className="stack">
-        <Pair
-          k="模型 ID"
-          v={
-            <div className="row gap-2">
-              {m.id}
-              <CopyButton text={m.id} />
-            </div>
-          }
-        />
+        <EndpointRows model={m} />
+        {m.available === false && <Hint tone="orange">当前没有开放的可用线路，请联系管理员。</Hint>}
         <Pair
           k="计费方式"
           v={
@@ -569,7 +589,9 @@ export function ModelDetail() {
             ]
           }
         />
-        {r.mode === 'tokens' ? (
+        {m.rate.schedule ? (
+          <RateDetails rate={m.rate} band={m.priceWindow} />
+        ) : r.mode === 'tokens' ? (
           Object.entries({
             input: '输入',
             read: '缓存读取',
@@ -580,11 +602,7 @@ export function ModelDetail() {
         ) : (
           <p>{m.info}</p>
         )}
-        {r.tier && (
-          <Hint>
-            输入超过 {r.tier.above} tokens 后，输入 / 输出费率为 ${r.tier.input} / ${r.tier.output}。
-          </Hint>
-        )}
+        <OtherRates rate={m.rate} />
         {r.values && Object.entries(r.values).map(([k, v]) => <Pair k={k} key={k} v={'$' + v} />)}
         <Pair k="当前价表" v={'#' + m.priceId} />
         <Pair k="模型能力" v={m.context} />

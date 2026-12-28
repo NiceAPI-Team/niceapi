@@ -2,7 +2,7 @@
 <h1 align="center">NiceAPI</h1>
 <p align="center"><strong>Make every call better.</strong><br>A self-hosted AI gateway for developers, teams and operators</p>
 <p align="center">
-  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.2.0-alpha.1"><strong>Download Rust Alpha</strong></a> ·
+  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.2.0-alpha.2"><strong>Download Rust Alpha</strong></a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="gateway/openapi.json">OpenAPI</a> ·
   <a href="README.md">简体中文</a>
@@ -17,11 +17,13 @@ Keep one model name in your app. NiceAPI chooses among eligible providers using 
 
 <p align="center"><a href="brand/rust/work.png">Workspace</a> · <a href="brand/rust/admin.png">Operations</a> · <a href="brand/rust/pricing.png">Pricing</a> · <a href="brand/rust/usage.png">Usage</a> · <a href="brand/rust/wallet.png">Wallet</a> · <a href="brand/rust/batch.png">Batches</a></p>
 
-> **v0.2.0-alpha.1** is an early, single-host test release. The native binary embeds the console and SQLite. Use an isolated directory and test accounts. The console and detailed guides are in Simplified Chinese.
+> **v0.2.0-alpha.2** is an early, single-host test release. The native binary embeds the console and SQLite. Use an isolated directory and test accounts. The console and detailed guides are in Simplified Chinese.
+
+Use the [pricing guide](docs/pricing.md) to configure peak hours, cache lifetimes, long-context tiers, metered tools, multimodal token rates and local batch discounts. The eight editable templates are opt-in USD snapshots. Verify prices and usage reporting with your provider before publishing.
 
 ## Quick start
 
-Choose an archive from [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.2.0-alpha.1), verify the matching entry in `SHA256SUMS` and extract the entire archive. The test builds are unsigned.
+Choose an archive from [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.2.0-alpha.2), verify the matching entry in `SHA256SUMS` and extract the entire archive. The test builds are unsigned.
 
 | System | Architecture | In-memory demo | Persistent instance |
 | --- | --- | --- | --- |

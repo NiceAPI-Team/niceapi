@@ -2,7 +2,17 @@ import { useState, useEffect } from 'react'
 import { Plus, Coins, Wallet as WalletIcon, Settings2, ArrowUpRight, Gift, Ticket } from 'lucide-react'
 import { useSite, useAction, useLoad, api } from './brain'
 import { DownloadCSV, periods } from './insights'
-import { money, decimal, stamp, options, type Movement, type WalletData, type Plan, type Terms } from './data'
+import {
+  credit,
+  money,
+  decimal,
+  stamp,
+  options,
+  type Movement,
+  type WalletData,
+  type Plan,
+  type Terms,
+} from './data'
 import { Input, Form, LoadState } from './common'
 import {
   PageTitle,
@@ -100,11 +110,11 @@ export function Wallet() {
   if (!w) return <LoadState error={error} retry={reload} />
   const currentPlan = w.current,
     active = currentPlan?.active,
-    available = w.wallet?.available
+    cap = credit(current)
   return (
     <>
       <PageTitle
-        title={inAdmin ? '资金管理' : '钱包与套餐'}
+        title={inAdmin ? '资金管理' : current?.rules.prepaid ? '钱包与套餐' : '预算与用量'}
         sub={current?.name + ' · ' + (w.active ? billModes[w.policy.billing] : '项目预算计费')}
         action={
           inAdmin ? (
@@ -135,18 +145,12 @@ export function Wallet() {
       <div className="content-stack">
         <div className="home-top">
           <Ribbon onStar={() => pop('balance')}>
-            <div className="wallet-caption">{w.active ? '可用余额' : '月度预算剩余'}</div>
+            <div className="wallet-caption">{cap.paused ? '暂不可用' : '项目可用额度'}</div>
             <button className="cash-total" onClick={() => pop('balance')}>
-              {w.active
-                ? money(available, 2)
-                : current?.budget == null
-                  ? '未设上限'
-                  : money(Math.max(0, current.budget - current.usage.spent - current.usage.held), 2)}
-              <small>USD</small>
+              {cap.remaining == null ? '未设上限' : money(cap.remaining, 2)}
+              {cap.remaining != null && <small>USD</small>}
             </button>
-            <p>
-              本月已结算 {money(current?.usage.spent)} · 预留 {money(current?.usage.held)}
-            </p>
+            <p>{cap.summary}</p>
             <div className="wallet-actions">
               {!readOnly && w.active && (
                 <button onClick={() => pop(inAdmin ? 'adjust' : 'fund')}>
@@ -216,7 +220,7 @@ export function Wallet() {
             value={tab}
             onChange={select}
             options={{
-              history: '收支明细',
+              history: current?.rules.prepaid || w.movements.length ? '收支明细' : '预算明细',
               ...(inAdmin || w.policy.requests || w.policy.checkout || w.hasOrders
                 ? {
                     deposits: inAdmin
@@ -232,12 +236,15 @@ export function Wallet() {
           />
         </div>
         {tab === 'history' ? (
-          w.wallet ? (
+          w.wallet && (w.active || w.movements.length > 0) ? (
             <Statement key={s.project} />
           ) : (
             <Box>
+              <Pair k="本月已用" v={money(current?.usage.spent, 9)} />
+              <Pair k="请求预留" v={money(current?.usage.held, 9)} />
+              <Pair k="剩余月预算" v={cap.monthly == null ? '不限' : money(cap.monthly, 9)} />
               <Empty
-                title="项目按预算计费"
+                title={cap.paused ? '当前暂不可用' : '项目按预算计费'}
                 detail="按调用查看费用与用量。"
                 action={
                   <B variant="border" onClick={() => workspace('logs')}>
@@ -326,13 +333,16 @@ function Statement() {
         <Empty icon={WalletIcon} title="暂无余额变动" />
       ) : (
         <>
-          <Table columns={['发生时间', '类型', ...(inAdmin ? ['说明'] : []), '金额', '结余', '关联记录']}>
+          <Table
+            layout="movement"
+            columns={['发生时间', '类型', ...(inAdmin ? ['说明'] : []), '金额', '结余', '关联记录']}
+          >
             {data.rows.map((x) => (
               <tr key={x.id}>
                 <td>{stamp(x.at, true)}</td>
                 <td>{movements[x.kind] || x.kind}</td>
                 {inAdmin && (
-                  <td>
+                  <td className="movement-note">
                     <span className="live-clip" style={{ maxWidth: '26ch' }} title={x.note}>
                       {x.note || '—'}
                     </span>
@@ -342,7 +352,7 @@ function Statement() {
                   {x.amount > 0 ? '+' : ''}
                   {money(x.amount, 9)}
                 </td>
-                <td>{money(x.balance, 6)}</td>
+                <td data-hint="结余">{money(x.balance, 6)}</td>
                 <td>
                   {x.ref.startsWith('req_') ? (
                     <B size="sm" variant="ghost" onClick={() => pop('receipt', x.ref)}>
@@ -382,10 +392,14 @@ function Statement() {
 }
 export function Balance() {
   const { current } = useSite(),
-    w = current?.wallet
+    cap = credit(current),
+    w = current?.rules.prepaid ? current.wallet : null
   return (
-    <Overlay title="可用金额" subtitle={current?.name}>
+    <Overlay title="可用额度明细" subtitle={current?.name}>
       <div className="stack">
+        <Pair k="项目可用额度" v={cap.remaining == null ? '未设上限' : money(cap.remaining, 9)} />
+        <Pair k="当前限制" v={cap.reason} />
+        {current?.subscription?.active && <Pair k="套餐剩余" v={money(current.subscription.available, 9)} />}
         {w && (
           <>
             <Pair k="项目余额" v={money(w.balance, 9)} />
@@ -395,7 +409,17 @@ export function Balance() {
         )}
         <Pair k="月度预算" v={current?.budget == null ? '未设上限' : money(current?.budget, 9)} />
         <Pair k="本月已用" v={money(current?.usage.spent, 9)} />
-        <Hint>调用前会预留本次费用上限，结算后释放差额。上游用量缺失时，金额会保留到核对完成。</Hint>
+        <Pair k="本月预留" v={money(current?.usage.held, 9)} />
+        {cap.monthly != null && <Pair k="本月预算剩余" v={money(cap.monthly, 9)} />}
+        {current?.allowance?.constraint?.reset_ms && (
+          <Pair k="限制重置" v={stamp(current.allowance.constraint.reset_ms, true)} />
+        )}
+        {w && cap.wallet != null && cap.remaining != null && cap.wallet > cap.remaining && (
+          <Hint tone="orange">当前受{cap.reason}限制，充值不会提高该上限。</Hint>
+        )}
+        <Hint>
+          可用额度按项目预算、套餐和可用余额共同计算，单把密钥或模型还可能有额外限制。调用前先预留，按实际用量结算后释放差额。
+        </Hint>
       </div>
     </Overlay>
   )

@@ -8,7 +8,6 @@ import {
   Box,
   Hint,
   Overlay,
-  Row,
   Select,
   Pair,
   Label,
@@ -17,10 +16,10 @@ import {
   Logo,
   SearchBox,
   IconBtn,
-  Toggle,
 } from './ui'
 import { money, fmt, kinds, type Model, type Rate, type RawModel } from './data'
 import { Table } from './access'
+import { PriceMatrix } from './rate-grid'
 export const rateModes: Record<string, string> = {
   tokens: '按用量',
   request: '按次',
@@ -43,47 +42,6 @@ export function RateValue({ rate: r }: { rate?: Rate | null }) {
           : r.mode === 'variants'
             ? Object.keys(r.values || {}).length + ' 个规格'
             : fmt(r.input || 0) + '  /  ' + fmt(r.output || 0)}
-    </>
-  )
-}
-const tokenFields: Record<'input' | 'output' | 'read' | 'write' | 'write1h', string> = {
-  input: '输入',
-  output: '输出',
-  read: '缓存读取',
-  write: '缓存写入',
-  write1h: '一小时缓存写入',
-}
-function Fields({ value: v, change, label }: { value: Rate; change: (v: Rate) => void; label: string }) {
-  return (
-    <>
-      <div className="live-fields">
-        {(['input', 'output'] as const).map((k) => (
-          <Input
-            key={k}
-            label={label + tokenFields[k]}
-            v={v[k] || ''}
-            change={(input) => change({ ...v, [k]: input })}
-            inputMode="decimal"
-            required
-            placeholder="0.00"
-          />
-        ))}
-      </div>
-      <details className="live-detail">
-        <summary>缓存价格 · 默认沿用输入价</summary>
-        <div className="live-fields">
-          {(['read', 'write', 'write1h'] as const).map((k) => (
-            <Input
-              key={k}
-              label={label + tokenFields[k]}
-              v={v[k] ?? ''}
-              change={(cost) => change({ ...v, [k]: cost || undefined })}
-              inputMode="decimal"
-              placeholder={k === 'write1h' ? v.write || v.input || '沿用写入价' : v.input || '沿用输入价'}
-            />
-          ))}
-        </div>
-      </details>
     </>
   )
 }
@@ -174,77 +132,31 @@ export function RateEditor({
   }
   return (
     <div className="stack">
-      <Field
-        label={label + '计价方式'}
-        tip={
-          <span className="live-clip">
-            {value.mode === 'tokens'
-              ? 'USD / 百万 tokens'
-              : value.mode === 'variants'
-                ? unit === 'second'
-                  ? 'USD / 秒'
-                  : 'USD / 张'
-                : 'USD'}
-          </span>
-        }
-      >
-        <Select
-          disabled={priceOnly}
+      {!priceOnly && (
+        <Field
           label={label + '计价方式'}
-          value={value.mode}
-          options={allowed}
-          onChange={next}
-        />
-      </Field>
-      {value.mode === 'tokens' ? (
-        <>
-          <Fields value={value} change={change} label={label} />
-          {!priceOnly && (
-            <Row
-              name="长上下文阶梯价"
-              desc="超过阈值后，整笔调用按阶梯计价。"
-              side={
-                <Toggle
-                  label="长上下文阶梯价"
-                  on={!!value.tier}
-                  change={(on) =>
-                    change({
-                      ...value,
-                      tier: on
-                        ? { mode: 'tokens', above: 128000, input: value.input, output: value.output }
-                        : undefined,
-                    })
-                  }
-                />
-              }
-            />
-          )}
-          {value.tier && (
-            <div className="live-block">
-              <Input
-                readOnly={priceOnly}
-                label="输入阈值 · tokens"
-                type="number"
-                min={1}
-                max={10000000}
-                v={value.tier.above}
-                change={(v) => change({ ...value, tier: { ...value.tier!, above: Number(v) } })}
-              />
-              <Fields
-                value={value.tier}
-                label="阶梯"
-                change={(tier) => change({ ...value, tier: { ...tier, above: value.tier!.above } })}
-              />
-            </div>
-          )}
-        </>
-      ) : value.mode === 'request' ? (
-        <Input
-          label="每次请求 · USD"
-          required
-          v={value.each ?? ''}
-          inputMode="decimal"
-          change={(each) => change({ ...value, each })}
+          tip={
+            <span className="live-clip">
+              {value.mode === 'tokens'
+                ? 'USD / 百万 tokens'
+                : value.mode === 'variants'
+                  ? unit === 'second'
+                    ? 'USD / 秒'
+                    : 'USD / 张'
+                  : 'USD'}
+            </span>
+          }
+        >
+          <Select label={label + '计价方式'} value={value.mode} options={allowed} onChange={next} />
+        </Field>
+      )}
+      {value.mode === 'tokens' || value.mode === 'request' ? (
+        <PriceMatrix
+          rate={value}
+          set={change}
+          label={label}
+          priceOnly={priceOnly}
+          templates={kind === 'chat' || kind === 'responses' || kind === 'completion'}
         />
       ) : value.mode === 'variants' ? (
         <Variants priceOnly={priceOnly} rate={value} set={change} />
@@ -259,6 +171,7 @@ type Change = {
   before: number | null
   after: number
   delta: number | null
+  windows?: { peak: number; off_peak: number; current: string }
   priceChanged: boolean
   warnings: string[]
   history?: { count: number; skipped: number; before: string; after: string; delta: string }
@@ -283,8 +196,13 @@ export function Publisher({
     [preview, set] = useState<Preview | null>(null),
     [note, update] = useState(reason),
     [input, edit] = useState('1000'),
+    [read, cache] = useState('0'),
     [output, max] = useState('300')
-  const data = { models, reason: note, sample: { input: Number(input), output: Number(output) } }
+  const data = {
+    models,
+    reason: note,
+    sample: { input: Number(input), read: Number(read), output: Number(output) },
+  }
   const [verified, save] = useState<typeof data | null>(null)
   const handle = () =>
     run(
@@ -317,6 +235,7 @@ export function Publisher({
             <div className="stack">
               <div className="live-fields">
                 <Input label="示例输入" v={input} change={edit} min={0} max={100000000} type="number" />
+                <Input label="缓存命中" v={read} change={cache} min={0} max={100000000} type="number" />
                 <Input label="示例输出" v={output} change={max} min={0} max={100000000} type="number" />
               </div>
               <Input label="变更说明" v={note} change={update} maxLength={140} />
@@ -328,7 +247,8 @@ export function Publisher({
           <div className="live-block">
             <b>发布前核对 · {preview.changes.length} 个模型</b>
             <p>
-              {note}。示例为 {input} 输入、{output} 输出 tokens。按次和按规格的模型按一笔示例计算。
+              {note}。示例为 {input} 未命中、{read} 命中、{output} 输出
+              tokens。按次和按规格的模型按一笔示例计算。
             </p>
           </div>
           {preview.changes.map((row) => (
@@ -349,6 +269,12 @@ export function Publisher({
                   </div>
                 }
               />
+              {row.windows && (
+                <Pair
+                  k="低峰 / 高峰示例"
+                  v={money(row.windows.off_peak, 9) + ' / ' + money(row.windows.peak, 9)}
+                />
+              )}
               {row.history && (
                 <>
                   <Pair
@@ -405,7 +331,7 @@ export function Prices() {
     <>
       <PageTitle
         title="定价中心"
-        sub="销售价按模型统一维护，渠道采购价只用于成本核算。改价前可用近 7 天的账单预演。"
+        sub="按模型设置统一价或分时价。发布前可回放近 7 天账单，采购价另在上游线路中维护。"
         action={
           <>
             <B icon={History} variant="border" onClick={() => pop('calendar')}>
@@ -436,7 +362,10 @@ export function Prices() {
       </div>
       <Box title="模型销售价" sub="按用量的价格单位为 USD / 百万 tokens，其他价格按表中所列单位。">
         {list.length ? (
-          <Table columns={['模型', '计价', '输入 / 输出', '缓存读取', '缓存写入', '价表', '操作']}>
+          <Table
+            layout="price"
+            columns={['模型', '计价', '输入 / 输出', '缓存读取', '缓存写入', '价表', '操作']}
+          >
             {list.map((m) => (
               <tr key={m.id}>
                 <td>
@@ -447,6 +376,7 @@ export function Prices() {
                       <small>
                         {kinds[m.kind]}
                         {m.rate.tier ? ' · 阶梯计费' : ''}
+                        {m.priceWindow === 'peak' ? ' · 高峰价' : m.priceWindow ? ' · 低峰价' : ''}
                       </small>
                     </div>
                   </div>
@@ -454,12 +384,12 @@ export function Prices() {
                 <td>
                   <Label tone={m.rate.mode === 'free' ? 'green' : 'muted'}>{rateModes[m.rate.mode]}</Label>
                 </td>
-                <td>
-                  <RateValue rate={m.rate} />
+                <td data-hint="输入 / 输出">
+                  <RateValue rate={m.applied} />
                 </td>
-                <td>{m.rate.read ? fmt(m.rate.read) : '—'}</td>
-                <td>{m.rate.write ? fmt(m.rate.write) : '—'}</td>
-                <td>#{m.priceId}</td>
+                <td data-hint="缓存命中">{m.applied.read ? fmt(m.applied.read) : '—'}</td>
+                <td data-hint="缓存写入">{m.applied.write ? fmt(m.applied.write) : '—'}</td>
+                <td data-hint="价表">#{m.priceId}</td>
                 <td>
                   <div className="row gap-2 justify-end">
                     <IconBtn

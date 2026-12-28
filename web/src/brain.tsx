@@ -22,15 +22,28 @@ export class ApiError extends Error {
   }
 }
 export const headers = () => ({ 'x-niceapi': '1', 'x-csrf-token': csrf, 'content-type': 'application/json' })
-export async function api<T>(path: string, data?: unknown, signal?: AbortSignal): Promise<T> {
+export async function api<T>(
+  path: string,
+  data?: unknown,
+  signal?: AbortSignal,
+  extra?: Record<string, string>,
+): Promise<T> {
   const r = await fetch('/api/' + path, {
     method: data == null ? 'GET' : 'POST',
-    headers: headers(),
+    headers: { ...headers(), ...extra },
     body: data == null ? undefined : JSON.stringify(data),
     signal,
     cache: 'no-store',
   })
-  const val = await r.json()
+  const val = await r.json().catch(() => {
+    throw new ApiError(
+      r.status === 502 || r.status === 503
+        ? '服务正在恢复，请稍后再试。'
+        : '服务返回了无法识别的响应，请刷新后重试。',
+      'bad_response',
+      r.status,
+    )
+  })
   if (!r.ok) {
     if (r.status === 401 && val.error?.code === 'unauthorized')
       window.dispatchEvent(new Event('nice-expired'))
@@ -161,6 +174,39 @@ function useBrain() {
     projects.find((p) => p.id === profile.project) ||
     projects.find((p) => p.id === user?.project) ||
     projects[0]
+  const modelList = privatePage && raw ? raw.models : publicSite.models
+  // Align the display to server time without polling. The gateway always
+  // performs its own decision at admission and can reject a stale estimate.
+  const adjustedClock = useRef(0)
+  const [, refreshBand] = useState(0)
+  const timed = modelList.some((m) => m.rate.schedule)
+  useEffect(() => {
+    if (!timed) return
+    let handle = 0
+    const schedule = () => {
+      window.clearTimeout(handle)
+      handle = window.setTimeout(
+        () => {
+          refreshBand((n) => n + 1)
+          schedule()
+        },
+        60020 - ((Date.now() + adjustedClock.current) % 60000),
+      )
+    }
+    const wake = () => {
+      if (!document.hidden) {
+        refreshBand((n) => n + 1)
+        schedule()
+      }
+    }
+    schedule()
+    document.addEventListener('visibilitychange', wake)
+    return () => {
+      window.clearTimeout(handle)
+      document.removeEventListener('visibilitychange', wake)
+    }
+  }, [timed, raw?.clock, publicSite.clock])
+  const now = Date.now() + adjustedClock.current
   const s: State = {
     clock: 0,
     date: '',
@@ -183,7 +229,7 @@ function useBrain() {
     channels: raw?.channels || [],
     health: raw?.health || {},
     users: raw?.users || [],
-    models: (privatePage && raw ? raw.models : publicSite.models).map(describe),
+    models: modelList.map((m) => describe(m, now)),
     settings: {
       site: publicSite.name || 'NiceAPI',
       notice: publicSite.notice || '',
@@ -198,14 +244,12 @@ function useBrain() {
   const toggleTheme = () => setTheme(dark ? 'light' : 'dark')
   const load = useCallback(async (given?: Session) => {
     const id = ++loadId.current
-    const ss = given || (await api<Session>('session'))
+    const [ss, site] = await Promise.all([given || api<Session>('session'), api<SiteInfo>('site')])
     if (id !== loadId.current) return
-    const [site, state] = await Promise.all([
-      api<SiteInfo>('site'),
-      ss.user ? api<RawState>('state') : Promise.resolve(null),
-    ])
+    const state = ss.user ? await api<RawState>('state') : null
     if (id !== loadId.current) return
     csrf = ss.csrf || ''
+    adjustedClock.current = (state?.clock || site.clock || Date.now()) - Date.now()
     setSession(ss)
     setRaw(state)
     setPublic(site)
@@ -218,12 +262,17 @@ function useBrain() {
   }, [])
   const reload = useCallback(async () => {
     const id = ++loadId.current
-    const state = await api<RawState>('state')
+    const [state, site] = await Promise.all([
+      api<RawState>('state'),
+      session.user?.role === 'admin' ? api<SiteInfo>('site').catch(() => null) : null,
+    ])
     if (id === loadId.current) {
+      if (site) setPublic(site)
+      adjustedClock.current = state.clock - Date.now()
       setRaw(state)
       bump((n) => n + 1)
     }
-  }, [])
+  }, [session.user?.role])
   const syncSite = async () => setPublic(await api<SiteInfo>('site'))
   const login = async (path: string, data: unknown, next = 'home') => {
     const ss = await api<Session>(path, data)
@@ -243,7 +292,24 @@ function useBrain() {
     )
       next = pref
     const dest = next === 'start' ? (r === 'admin' ? 'home' : 'start') : next
-    go(roleStart(r, dest))
+    const page = dest.split('/')[0]
+    const shared = [
+      'home',
+      'profile',
+      'wallet',
+      'rewards',
+      'logs',
+      'models',
+      'play',
+      'batch',
+      'lab',
+      'keys',
+      'start',
+      'trace',
+      'usage',
+    ]
+    const allowed = r === 'admin' || shared.includes(page)
+    go(roleStart(r, allowed ? dest : 'home'))
   }
   const logout = async () => {
     try {
@@ -255,22 +321,35 @@ function useBrain() {
       note(errorText(e), true)
     }
   }
-  const copy = async (value: string) => {
+  const copy = async (value: string, success = '已复制到剪贴板') => {
     try {
       await navigator.clipboard.writeText(value)
-      note('已复制到剪贴板')
     } catch {
       const el = document.createElement('textarea')
-      el.value = value
-      el.style.position = 'fixed'
-      el.style.opacity = '0'
-      ;(document.querySelector('[role=dialog]') || document.body).append(el)
-      el.select()
-      const ok = document.execCommand('copy')
-      el.remove()
-      if (ok) note('已复制到剪贴板')
-      else pop('copy', value)
+      const focus = document.activeElement
+      let ok = false
+      try {
+        el.value = value
+        el.readOnly = true
+        el.style.position = 'fixed'
+        el.style.opacity = '0'
+        ;(document.querySelector('[role=dialog]') || document.body).append(el)
+        el.select()
+        ok = document.execCommand('copy')
+      } catch {
+        // An embedded browser may disallow programmatic clipboard access.
+      } finally {
+        el.remove()
+        if (focus instanceof HTMLElement) focus.focus({ preventScroll: true })
+      }
+      if (!ok) {
+        if (popup?.kind === 'secret') note('浏览器未允许复制，请选中密钥后手动复制。', true)
+        else pop('copy', value)
+        return false
+      }
     }
+    note(success)
+    return true
   }
   useEffect(() => {
     const root = document.documentElement
@@ -308,10 +387,10 @@ function useBrain() {
     if (!ready) return
     if (!privatePage) document.title = (s.settings.site || 'NiceAPI') + ' · ' + s.settings.headline
     if (!user && (privatePage || base === 'login'))
-      pop('login', view, inAdmin || base === 'admin' ? 'admin' : 'self')
+      pop('login', target ? view + '/' + target : view, inAdmin || base === 'admin' ? 'admin' : 'self')
     if (user && privatePage && (base === 'admin') !== isAdmin) {
       const shared = ['profile', 'wallet', 'rewards', 'logs', 'models', 'play', 'batch', 'lab', 'keys']
-      go(roleStart(role, shared.includes(view) ? view : 'home'))
+      go(roleStart(role, shared.includes(view) ? view + (target ? '/' + target : '') : 'home'))
     }
   }, [
     path,
@@ -326,6 +405,7 @@ function useBrain() {
     pop,
     s.settings.headline,
     s.settings.site,
+    target,
     view,
   ])
   useEffect(() => {

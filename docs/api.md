@@ -29,6 +29,7 @@ const preview = await post('/estimate', { request })
 console.log(preview)
 if (preview.route_available && preview.budget_ok) {
   headers['X-NiceAPI-Price-Version'] = String(preview.price_version)
+  if (preview.price_window) headers['X-NiceAPI-Price-Window'] = preview.price_window
   headers['X-NiceAPI-Max-USD'] = preview.reserve
   console.log(await post('/chat/completions', request))
 }
@@ -131,10 +132,13 @@ await post('/responses/forget', {id:first.id})
 
 ### 费用保护和请求能力
 
-在 `POST /v1/estimate` 和推理调用时可选用以下两个请求头。预检只返回是否符合约束。实际调用会在请求入账和转发前重新检查，账号预算与可用余额仍同时生效。
+在 `POST /v1/estimate` 和推理调用时可选用以下三个请求头。预检只返回是否符合约束。实际调用会在请求入账和转发前重新检查，账号预算与可用余额仍同时生效。
 
 - `X-NiceAPI-Price-Version` 指定预检返回的 `price_version`。价表更新后预检的 `price_ok` 为 false，实际请求返回 409 和 `price_changed`。仅调整线路且售价不变时继续生效。
+- `X-NiceAPI-Price-Window` 指定预检返回的 `price_window`（`peak` 或 `off_peak`）。统一价请省略。即使价表版本相同，在高低峰交界时也会校验。时段不匹配返回 409，请重新预检。
 - `X-NiceAPI-Max-USD` 使用最多九位小数的美元字符串。预计预留高于该值时，`limit_ok` 为 false，实际请求返回 402 和 `request_limit_exceeded`。0 仅允许无预留请求。
+
+`GET /v1/models` 中分时模型的 `pricing.current_window` 和 `pricing.effective` 显示当前结果，`pricing.schedule` 提供完整时段。`billing.price_window`、`billing.time_zone` 和 `billing.input_above` 用于还原收据。详见[定价规则](pricing.md)。
 
 `required` 列出网关识别出的工具、图像、音频、结构化输出和流式需求。管理员可以在对应模型的线路中勾选不支持的能力，并设定长度上限。上下文按输入估计加最大输出检查。未声明的厂商限制无法从模型名可靠推断。需要协议转换时，网关还会先检查能否保留参数。跳过不兼容的线路不消耗尝试次数。
 
@@ -229,7 +233,7 @@ OpenAI 文本输入可转换为 Gemini 的单条或批量请求。Token ID、用
 
 ## 账单口径
 
-1 美元等于 1,000,000,000 个记账单位。批量发布的单价和金额建议发送十进制字符串。Token 费率最多六位小数，预算和退款最多九位。计费细项按普通输入、缓存读取、缓存写入、一小时写入、输出互斥分摊。金额先以整数累加，再按请求舍入到纳美元。输入恰好等于长上下文门槛时仍使用基础档。
+1 美元等于 1,000,000,000 个记账单位。批量发布的单价和金额建议发送十进制字符串。Token 费率最多六位小数，预算和退款最多九位。计费细项先按普通输入、缓存读取、缓存写入、一小时写入、输出互斥分摊，已设置细分单价的部分从对应总项扣除。金额先以整数累加，再按请求舍入到纳美元。输入恰好等于某一门槛时仍使用前一档。
 
 预留基于请求序列化字节数、消息开销、输出上限和可能适用的较高单价。输入未使用供应商分词器。远程媒体、历史句柄、隐藏用量可能超过预估，最终用户扣款不超过本次预留，差额在收据标注。未配置采购单价时成本显示未知。按次计费的有效上游结果可在没有 Token 用量时结算。
 

@@ -1,4 +1,4 @@
-//! The release journal only changes unit prices. Changing the billing type
+//! The release journal changes unit prices and schedules. Changing billing type
 //! or removing product variants is an explicit model edit instead.
 use crate::{
     catalog,
@@ -65,10 +65,31 @@ fn cells(rate: &V) -> BTreeMap<String, V> {
     let mut result = BTreeMap::new();
     match rate["mode"].as_str() {
         Some("tokens") => {
-            for (key, label) in LABELS {
-                result.insert(label.to_owned(), rate[key].clone());
-                if rate["tier"].is_object() {
-                    result.insert(format!("长上下文 · {label}"), rate["tier"][key].clone());
+            for band in crate::tariff::tiers(rate) {
+                let prefix = band["above"]
+                    .as_i64()
+                    .map(|n| format!("超过 {n} · "))
+                    .unwrap_or_default();
+                for (key, label) in LABELS {
+                    result.insert(format!("{prefix}{label}"), band[key].clone());
+                }
+                for (key, label) in [
+                    ("audioInput", "音频输入"),
+                    ("audioRead", "音频命中"),
+                    ("audioOutput", "音频输出"),
+                    ("imageInput", "图片输入"),
+                    ("imageRead", "图片命中"),
+                    ("imageOutput", "图片输出"),
+                    ("videoInput", "视频输入"),
+                    ("videoRead", "视频命中"),
+                    ("reasoning", "推理输出"),
+                    ("write30m", "30 分钟写入"),
+                    ("write12h", "12 小时写入"),
+                ] {
+                    let v = band["extra"].get(key).unwrap_or(&rate["extra"][key]);
+                    if !v.is_null() {
+                        result.insert(format!("{prefix}{label}"), v.clone());
+                    }
                 }
             }
         }
@@ -83,6 +104,26 @@ fn cells(rate: &V) -> BTreeMap<String, V> {
         _ => {}
     }
     result
+}
+fn compare_cells(before: &V, after: &V) -> (BTreeMap<String, V>, BTreeMap<String, V>) {
+    let both = before["schedule"].is_object() || after["schedule"].is_object();
+    let expand = |rate: &V| {
+        let mut base = cells(rate);
+        if both {
+            let peak = if rate["schedule"].is_object() {
+                cells(&rate["schedule"]["peak"])
+            } else {
+                base.clone()
+            };
+            base = base
+                .into_iter()
+                .map(|(k, v)| (format!("低峰 · {k}"), v))
+                .collect();
+            base.extend(peak.into_iter().map(|(k, v)| (format!("高峰 · {k}"), v)));
+        }
+        base
+    };
+    (expand(before), expand(after))
 }
 fn prepare(db: &Store, d: &V) -> Result<(V, String, bool)> {
     let entries = d["entries"]
@@ -130,16 +171,15 @@ fn prepare(db: &Store, d: &V) -> Result<(V, String, bool)> {
         catalog::revision(&m, entry)?;
         let from = &m["rate"];
         let to = price(&entry["rate"])?;
-        let before = cells(from);
-        let after = cells(&to);
+        let calendar_changed = crate::bands::calendar(from) != crate::bands::calendar(&to);
+        let (before, after) = compare_cells(from, &to);
         if from["mode"] == "free"
             || from["mode"] != to["mode"]
-            || from["tier"]["above"] != to["tier"]["above"]
+            || from["mode"] == "variants" && before.keys().ne(after.keys())
             || from["unit"] != to["unit"]
-            || before.keys().ne(after.keys())
         {
             return Err(Error::invalid(
-                "更换计费方式、档位或在售规格时，请在模型编辑器中操作",
+                "更换计费方式或在售规格时，请在模型编辑器中操作",
             ));
         }
         if from == &to {
@@ -159,9 +199,22 @@ fn prepare(db: &Store, d: &V) -> Result<(V, String, bool)> {
             _ => "张",
         };
         let mut changes = vec![];
-        for (key, value) in &after {
-            if before[key] != *value {
-                changes.push(json!({"label":key,"unit":unit,"before":before[key],"after":value}))
+        let mut labels = before.keys().chain(after.keys()).collect::<Vec<_>>();
+        labels.sort();
+        labels.dedup();
+        for key in labels {
+            if before.get(key) != after.get(key) {
+                changes.push(json!({"label":key,"unit":unit,"before":before.get(key),"after":after.get(key)}))
+            }
+        }
+        for (k, label) in [
+            ("minimum", "最低消费"),
+            ("perRequest", "每次请求附加费"),
+            ("webSearch", "联网搜索"),
+            ("webFetch", "网页抓取"),
+        ] {
+            if from["fees"][k] != to["fees"][k] {
+                changes.push(json!({"label":label,"unit":"次","before":from["fees"][k],"after":to["fees"][k]}))
             }
         }
         let mut losses = HashSet::new();
@@ -177,17 +230,44 @@ fn prepare(db: &Store, d: &V) -> Result<(V, String, bool)> {
                 continue;
             }
             if cost["mode"] != to["mode"]
-                || cost["tier"]["above"] != to["tier"]["above"]
+                || crate::tariff::limits(cost) != crate::tariff::limits(&to)
                 || cost["unit"] != to["unit"]
             {
                 unknown += 1;
                 continue;
             }
-            let wholesale = cells(cost);
-            for (key, value) in &after {
+            if cost["schedule"].is_object()
+                && to["schedule"].is_object()
+                && crate::bands::calendar(cost) != crate::bands::calendar(&to)
+            {
+                unknown += 1;
+                continue;
+            }
+            for (k, label) in [
+                ("perRequest", "按次附加费"),
+                ("minimum", "最低消费"),
+                ("webSearch", "联网搜索"),
+                ("webFetch", "网页抓取"),
+            ] {
+                if !cost["fees"][k].is_null()
+                    && (to["fees"][k].is_null()
+                        || units(&cost["fees"][k])? > units(&to["fees"][k])?)
+                {
+                    losses.insert(label.to_owned());
+                }
+            }
+            let (wholesale, sale) = compare_cells(cost, &to);
+            if wholesale.keys().ne(sale.keys()) {
+                unknown += 1;
+                continue;
+            }
+            let bps = to["batch"]["bps"].as_i64().unwrap_or(10000) as i128;
+            for (key, value) in &sale {
                 if let Some(v) = wholesale.get(key) {
                     if units(v)? > units(value)? {
                         losses.insert(key.clone());
+                    } else if units(v)? * 10000 > units(value)? * bps {
+                        losses.insert(format!("批处理 · {key}"));
                     }
                 } else {
                     unknown += 1;
@@ -198,13 +278,47 @@ fn prepare(db: &Store, d: &V) -> Result<(V, String, bool)> {
         let mut losses = losses.into_iter().collect::<Vec<_>>();
         losses.sort();
         review |= !losses.is_empty() || unknown > 0;
-        items.push(json!({"name":name,"version":m["version"],"priceId":m["priceId"],"from":from,"to":to,"changes":changes,"losses":losses,"unknown":unknown}));
+        items.push(json!({"name":name,"version":m["version"],"priceId":m["priceId"],"from":from,"to":to,"calendarChanged":calendar_changed,"batchChanged":from["batch"]!=to["batch"],"limitChanged":from["fees"]["toolLimit"]!=to["fees"]["toolLimit"],"changes":changes,"losses":losses,"unknown":unknown}));
     }
     let release = json!({"reason":reason,"scheduled":scheduled,"undo":undo,"items":items});
     let revision = sha(&release.to_string());
     Ok((release, revision, review))
 }
-fn preview(db: &Store, mut release: V, revision: String, review: bool) -> Result<V> {
+fn example(rate: &V, usage: crate::money::Usage, batch: bool) -> Result<V> {
+    if !matches!(rate["mode"].as_str(), Some("tokens" | "request")) {
+        return Ok(V::Null);
+    }
+    let mut base = rate.clone();
+    base.as_object_mut()
+        .ok_or_else(Error::internal)?
+        .remove("schedule");
+    let calculate = |v: &V| crate::money::invoice(&crate::tariff::select(v, 0, batch)?, usage);
+    let standard = calculate(&base)?;
+    let mut result = json!({"base":standard.amount,"threshold":standard.threshold,"batch":batch,"lines":standard.lines});
+    if rate["schedule"].is_object() {
+        let mut peak = rate["schedule"]["peak"].clone();
+        for k in ["fees", "batch"] {
+            if !rate[k].is_null() {
+                peak[k] = rate[k].clone()
+            }
+        }
+        let high = calculate(&peak)?;
+        result["peak"] = json!(high.amount);
+        result["peakLines"] = json!(high.lines);
+    }
+    Ok(result)
+}
+fn preview(db: &Store, mut release: V, revision: String, review: bool, d: &V) -> Result<V> {
+    let usage = if d["sample"].is_null() {
+        crate::money::Usage {
+            input: 1000,
+            output: 300,
+            ..Default::default()
+        }
+    } else {
+        crate::money::Usage::parse(&d["sample"])?
+    };
+    let batch = crate::error::flag(d, "batch", false)?;
     let items = release["items"]
         .as_array_mut()
         .ok_or_else(Error::internal)?;
@@ -212,6 +326,7 @@ fn preview(db: &Store, mut release: V, revision: String, review: bool) -> Result
     let (mut before, mut after, mut cost, mut compared) = (0_i128, 0_i128, 0_i128, 0_i128);
     let (mut matched, mut skipped, mut known, mut more) = (0_i64, 0_i64, 0_i64, false);
     for row in items {
+        row["example"] = example(&row["to"], usage, batch)?;
         let mut h = catalog::replay(db, text(row, "name", 160)?, &row["to"], limit)?;
         let nano = |key: &str| {
             h[key]
@@ -271,7 +386,7 @@ pub fn write(db: &Store, actor: &str, action: &str, d: &V) -> Result<V> {
     }
     let (mut release, revision, review) = prepare(db, d)?;
     if action == "preview" {
-        return preview(db, release, revision, review);
+        return preview(db, release, revision, review, d);
     }
     if d["revision"] != revision {
         return Err(Error::conflict());

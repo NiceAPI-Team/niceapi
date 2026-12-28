@@ -1,43 +1,127 @@
 import { createRoot } from 'react-dom/client'
-import { I18nProvider } from '@heroui/react'
+import { I18nProvider } from 'react-aria-components/I18nProvider'
 import { Provider, useSite } from './brain'
-import { Lab } from './lab'
-import { Batches } from './batches'
-import { Quota } from './quota'
+import { Component, lazy, Suspense, type ComponentType, type ReactNode } from 'react'
 import { Home, PublicHeader, SiteFooter } from './public'
-import { Shell, Inbox, SearchPanel } from './shell'
 import { B, Empty, Toasts, art } from './ui'
-import { Login, Info, Tour, Docs, PublicPlugins, ModelDetail, LoadState } from './common'
-import { WorkHome, OpsHome } from './summary'
-import { Accounts, AccountForm, Projects, ProjectForm, Keys, KeyForm, KeyAction } from './access'
-import { Play } from './play'
-import { Logs, Receipt } from './ledger'
-import {
-  Wallet,
-  Fund,
-  Balance,
-  Adjust,
-  Billing,
-  Plans,
-  PlanForm,
-  PurchasePlan,
-  Assign,
-  Deposit,
-} from './wallet'
-import { IssueCode, Rewards, Transfer, JoinPage } from './rewards'
-import { Channels, ChannelForm, Inventory, Health } from './channels'
-import { Prices, Versions } from './prices'
-import { PriceForm, Calendar, ReleaseDetail } from './calendar'
-import { Alerts } from './alerts'
-import { Imports } from './imports'
-import { Catalog, EditModel } from './catalog'
-import { Routing } from './routing'
-import { ProfilePage } from './profile'
-import { SettingsPage, Audit, Plugins } from './system'
-import { PublicStatus } from './status'
-import { Pool, Probe } from './monitor'
+
+// Route modules are discovered by esbuild and embedded in the same binary.
+// Public visitors never need to fetch the console and operations pages.
+function screens<M extends object>(load: () => Promise<M>) {
+  return <K extends keyof M>(name: K) =>
+    lazy(async () => ({ default: (await load())[name] as Extract<M[K], ComponentType> }))
+}
+class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  render() {
+    if (this.state.failed)
+      return (
+        <Empty
+          title="此页面未能加载"
+          detail="网络中断或站点已更新。刷新后重试。"
+          action={<B onClick={() => location.reload()}>刷新页面</B>}
+        />
+      )
+    return (
+      <Suspense
+        fallback={
+          <div className="route-pending" role="status">
+            <img src={art.mark} alt="" />
+            正在加载…
+          </div>
+        }
+      >
+        {this.props.children}
+      </Suspense>
+    )
+  }
+}
+const Shell = lazy(() => import('./shell').then((m) => ({ default: m.Shell })))
+const shellViews = screens(() => import('./shell'))
+const Inbox = shellViews('Inbox')
+const SearchPanel = shellViews('SearchPanel')
+const sharedViews = screens(() => import('./common'))
+const Login = sharedViews('Login')
+const Info = sharedViews('Info')
+const Tour = sharedViews('Tour')
+const Docs = sharedViews('Docs')
+const PublicPlugins = sharedViews('PublicPlugins')
+const ModelDetail = sharedViews('ModelDetail')
+const labViews = screens(() => import('./lab'))
+const Lab = labViews('Lab')
+const batchesViews = screens(() => import('./batches'))
+const Batches = batchesViews('Batches')
+const quotaViews = screens(() => import('./quota'))
+const Quota = quotaViews('Quota')
+const summaryViews = screens(() => import('./summary'))
+const WorkHome = summaryViews('WorkHome')
+const OpsHome = summaryViews('OpsHome')
+const accessViews = screens(() => import('./access'))
+const Accounts = accessViews('Accounts')
+const AccountForm = accessViews('AccountForm')
+const Projects = accessViews('Projects')
+const ProjectForm = accessViews('ProjectForm')
+const Keys = accessViews('Keys')
+const KeyForm = accessViews('KeyForm')
+const KeyAction = accessViews('KeyAction')
+const playViews = screens(() => import('./play'))
+const Play = playViews('Play')
+const ledgerViews = screens(() => import('./ledger'))
+const Logs = ledgerViews('Logs')
+const Receipt = ledgerViews('Receipt')
+const walletViews = screens(() => import('./wallet'))
+const Wallet = walletViews('Wallet')
+const Fund = walletViews('Fund')
+const Balance = walletViews('Balance')
+const Adjust = walletViews('Adjust')
+const Billing = walletViews('Billing')
+const Plans = walletViews('Plans')
+const PlanForm = walletViews('PlanForm')
+const PurchasePlan = walletViews('PurchasePlan')
+const Assign = walletViews('Assign')
+const Deposit = walletViews('Deposit')
+const rewardsViews = screens(() => import('./rewards'))
+const IssueCode = rewardsViews('IssueCode')
+const Rewards = rewardsViews('Rewards')
+const Transfer = rewardsViews('Transfer')
+const JoinPage = rewardsViews('JoinPage')
+const channelsViews = screens(() => import('./channels'))
+const Channels = channelsViews('Channels')
+const ChannelForm = channelsViews('ChannelForm')
+const Inventory = channelsViews('Inventory')
+const Health = channelsViews('Health')
+const pricesViews = screens(() => import('./prices'))
+const Prices = pricesViews('Prices')
+const Versions = pricesViews('Versions')
+const calendarViews = screens(() => import('./calendar'))
+const PriceForm = calendarViews('PriceForm')
+const Calendar = calendarViews('Calendar')
+const ReleaseDetail = calendarViews('ReleaseDetail')
+const alertsViews = screens(() => import('./alerts'))
+const Alerts = alertsViews('Alerts')
+const importsViews = screens(() => import('./imports'))
+const Imports = importsViews('Imports')
+const catalogViews = screens(() => import('./catalog'))
+const Catalog = catalogViews('Catalog')
+const EditModel = catalogViews('EditModel')
+const routingViews = screens(() => import('./routing'))
+const Routing = routingViews('Routing')
+const profileViews = screens(() => import('./profile'))
+const ProfilePage = profileViews('ProfilePage')
+const systemViews = screens(() => import('./system'))
+const SettingsPage = systemViews('SettingsPage')
+const Audit = systemViews('Audit')
+const Plugins = systemViews('Plugins')
+const statusViews = screens(() => import('./status'))
+const PublicStatus = statusViews('PublicStatus')
+const monitorViews = screens(() => import('./monitor'))
+const Pool = monitorViews('Pool')
+const Probe = monitorViews('Probe')
 function Pane() {
-  const { view, inAdmin, s, workspace } = useSite()
+  const { view, inAdmin, s, workspace, target } = useSite()
   switch (view) {
     case 'home':
       return inAdmin ? <OpsHome /> : <WorkHome />
@@ -46,15 +130,15 @@ function Pane() {
     case 'start':
       return <Docs />
     case 'lab':
-      return <Lab key={s.project} />
+      return <Lab key={s.project + target} />
     case 'batch':
       return <Batches key={s.project} />
     case 'play':
-      return <Play />
+      return <Play key={s.project + view + target} />
     case 'logs':
     case 'usage':
     case 'trace':
-      return <Logs />
+      return <Logs key={view + target} />
     case 'plugins':
       if (inAdmin) return <Plugins />
       break
@@ -121,7 +205,7 @@ function Public() {
               <div>
                 <small>MODELS</small>
                 <h1>模型广场</h1>
-                <p>选择模型，查看调用方式和价格。</p>
+                <p>复制模型名和接口地址，也可以先在线体验。</p>
               </div>
             </div>
             <Catalog outside />
@@ -135,7 +219,8 @@ function Public() {
 }
 function Layers() {
   const { popup } = useSite()
-  switch (popup?.kind) {
+  if (!popup) return null
+  switch (popup.kind) {
     case 'login':
       return <Login />
     case 'receipt':
@@ -215,23 +300,42 @@ function App() {
     return (
       <div className="splash">
         <img alt="NiceAPI" src={art.mark} />
-        <LoadState error={failure} retry={() => location.reload()} />
+        {failure ? (
+          <Empty
+            title="暂时无法加载"
+            detail={failure}
+            action={<B onClick={() => location.reload()}>重试</B>}
+          />
+        ) : (
+          <div className="live-loading" role="status">
+            <i />
+            正在加载…
+          </div>
+        )}
       </div>
     )
   return (
     <>
       {privatePage && role && user && s.desk && isAdmin === (base === 'admin') ? (
-        <Shell key={user.id}>
-          <Pane />
-        </Shell>
+        <PageBoundary key={user.id}>
+          <Shell>
+            <PageBoundary>
+              <Pane />
+            </PageBoundary>
+          </Shell>
+        </PageBoundary>
       ) : (
         <>
           <PublicHeader />
-          <Public key={base} />
+          <PageBoundary>
+            <Public key={base} />
+          </PageBoundary>
           <SiteFooter />
         </>
       )}
-      <Layers key={popup?.kind + ':' + popup?.id} />
+      <PageBoundary>
+        <Layers key={popup?.kind + ':' + popup?.id} />
+      </PageBoundary>
       <Toasts />
     </>
   )

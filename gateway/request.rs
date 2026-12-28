@@ -463,11 +463,78 @@ impl Input {
         }
         required
     }
+    /// Estimate textual context only. The financial hold and TPM limit keep
+    /// the separate, conservative byte upper bound in self.input.
+    pub fn context_estimate(&self) -> i64 {
+        if !matches!(
+            self.endpoint.as_str(),
+            "chat"
+                | "messages"
+                | "countMessages"
+                | "responses"
+                | "countResponses"
+                | "completion"
+                | "generate"
+                | "countGenerate"
+                | "embedding"
+        ) {
+            return self.input;
+        }
+        fn text_units(s: &str) -> i64 {
+            // Thirds of a token. Avoid treating UTF-8 bytes or escaped JSON
+            // strings as a tokenizer. Count punctuation and CJK separately.
+            let units: i64 = s
+                .chars()
+                .map(|c| match c {
+                    'a'..='z' | 'A'..='Z' | '0'..='9' | ' ' | '\t' => 1,
+                    _ if c.is_ascii() => 2,
+                    _ if c.len_utf8() == 4 => 6,
+                    _ => 3,
+                })
+                .sum();
+            (units + 2) / 3
+        }
+        fn estimate(v: &V) -> i64 {
+            match v {
+                V::Null => 0,
+                V::String(s) => text_units(s),
+                V::Array(a) => a.iter().map(estimate).sum::<i64>() + a.len() as i64,
+                V::Object(o) => {
+                    o.iter()
+                        .map(|(k, v)| text_units(k) + estimate(v) + 1)
+                        .sum::<i64>()
+                        + 1
+                }
+                _ => 1,
+            }
+        }
+        let tokens: i64 = [
+            "messages",
+            "prompt",
+            "input",
+            "instructions",
+            "system",
+            "systemInstruction",
+            "tools",
+            "functions",
+            "response_format",
+            "contents",
+            "generateContentRequest",
+            "tool_choice",
+            "text",
+            "toolConfig",
+        ]
+        .into_iter()
+        .map(|k| estimate(&self.body[k]))
+        .sum();
+        (self.chain.history + tokens + 4).min(self.input)
+    }
     pub fn exclusions(
         &self,
         lanes: &[Lane],
         required: &[&str],
     ) -> (HashMap<String, String>, Option<Error>) {
+        let context = self.context_estimate();
         let mut checked = HashMap::new();
         let mut issue = None;
         let mut result = HashMap::new();
@@ -496,7 +563,7 @@ impl Input {
                 "输出超过线路上限"
             } else if c["context"]
                 .as_i64()
-                .is_some_and(|n| n > 0 && self.input + self.output > n)
+                .is_some_and(|n| n > 0 && context + self.output > n)
             {
                 "上下文超过线路上限"
             } else if c["exclude"].as_array().is_some_and(|arr| {

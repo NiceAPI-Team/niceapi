@@ -17,7 +17,7 @@ export type Session = {
   csrf?: string
   statusPage?: boolean
 }
-export type SiteInfo = { name: string; notice: string; intro: string; models: RawModel[] }
+export type SiteInfo = { clock?: number; name: string; notice: string; intro: string; models: RawModel[] }
 export type Profile = {
   version: number
   displayName: string
@@ -37,7 +37,20 @@ export type Profile = {
   shortcuts: string[]
   hiddenNav: string[]
 }
+export type Schedule = {
+  zone: string
+  days: number[]
+  periods: string[]
+  offDates: string[]
+  peak: Rate
+}
+export type PriceWindow = 'peak' | 'off_peak'
 export type Rate = {
+  extraTiers?: (Rate & { above: number })[]
+  extra?: Partial<Record<import('./rate-options').Extra, string>>
+  fees?: Partial<Record<import('./rate-options').Fee, string>> & { toolLimit?: number }
+  batch?: { bps: number; cache: 'input' | 'normal' }
+  schedule?: Schedule
   mode: 'tokens' | 'free' | 'request' | 'variants'
   input?: string
   output?: string
@@ -74,6 +87,8 @@ export type Tuning = {
   fallback?: string
 }
 export type RawModel = {
+  available?: boolean
+  contextLimit?: number | null
   name: string
   kind: string
   rate: Rate
@@ -89,6 +104,8 @@ export type RawModel = {
   tuning?: Tuning
 }
 export type Model = RawModel & {
+  applied: Rate
+  priceWindow?: PriceWindow
   id: string
   logo: string
   vendor: string
@@ -148,6 +165,13 @@ export type Project = {
   subscription: null | Subscription
   wallet: Wallet | null
   walletVersion: number
+  allowance?: {
+    remaining: number | null
+    paused: boolean
+    wallet: boolean
+    constraint?: { scope: string; period?: string; reset_ms?: number } | null
+    limits: { scope: string; period: string; remaining: string }[]
+  }
   rules: {
     models: string[]
     prepaid: boolean
@@ -158,6 +182,47 @@ export type Project = {
     rpm: number
     expires: number | null
     protection: Protection | null
+  }
+}
+export function credit(p: Project | undefined) {
+  const monthly = p?.budget == null ? null : Math.max(0, p.budget - p.usage.spent - p.usage.held)
+  const wallet = p?.rules.prepaid ? p.wallet?.available : null
+  const remaining = p?.allowance
+    ? p.allowance.remaining
+    : wallet == null
+      ? monthly
+      : Math.min(wallet, monthly ?? wallet)
+  const c = p?.allowance?.constraint
+  const periods: Record<string, string> = {
+    day: '今日',
+    week: '本周',
+    month: '本月',
+    lifetime: '累计',
+    year: '本年',
+  }
+  const labels: Record<string, string> = {
+    inactive: '项目已停用或过期',
+    expired: '套餐已暂停或到期',
+    project: (periods[c?.period || ''] || '项目') + '预算',
+    wallet: '钱包余额',
+    subscription: '套餐限额',
+    plan: '套餐余量',
+    plan_wallet: '套餐与钱包',
+  }
+  const reason = c ? labels[c.scope] || '项目额度' : '未设项目限额'
+  const paused = p?.allowance?.paused
+  const monthlyText =
+    monthly == null ? '本月已用 ' + money(p?.usage.spent) : '本月预算剩余 ' + money(monthly, 2)
+  return {
+    monthly,
+    wallet,
+    remaining,
+    reason,
+    paused,
+    summary:
+      wallet != null && c?.scope !== 'wallet'
+        ? '钱包可用 ' + money(wallet, 2) + ' · ' + (c?.scope === 'project' ? reason + '限制' : reason)
+        : monthlyText,
   }
 }
 export type Key = {
@@ -500,9 +565,44 @@ export const brand = (name: string) => {
   if (/llama/.test(key)) return 'meta'
   return Object.keys(brandNames).find((k) => key.includes(k)) || 'mark'
 }
-export const describe = (m: RawModel): Model => {
-  const logo = brand(m.name),
-    { rate: r } = m
+const clocks = new Map<string, Intl.DateTimeFormat>()
+export function localClock(zone: string, at: number) {
+  let clock = clocks.get(zone)
+  if (!clock) {
+    clock = new Intl.DateTimeFormat('en-GB', {
+      timeZone: zone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
+    if (clocks.size > 64) clocks.clear()
+    clocks.set(zone, clock)
+  }
+  const { year, month, day, hour, minute } = Object.fromEntries(
+    clock.formatToParts(at).map((x) => [x.type, x.value]),
+  )
+  const date = year + '-' + month + '-' + day
+  return { date, time: hour + ':' + minute, day: new Date(date + 'T00:00:00Z').getUTCDay() || 7 }
+}
+export function windowAt(schedule: Schedule, at: number): PriceWindow | undefined {
+  try {
+    const { date, day, time } = localClock(schedule.zone, at)
+    return schedule.days.includes(day) &&
+      !schedule.offDates.includes(date) &&
+      schedule.periods.some((p) => p.slice(0, 5) <= time && time < p.slice(6))
+      ? 'peak'
+      : 'off_peak'
+  } catch {
+    return undefined
+  }
+}
+export const describe = (m: RawModel, at = Date.now()): Model => {
+  const logo = brand(m.name)
+  const priceWindow = m.rate.schedule && windowAt(m.rate.schedule, at)
+  const r = priceWindow === 'peak' ? m.rate.schedule!.peak : m.rate
   const info =
     r.mode === 'tokens'
       ? '输入 ' + fmt(r.input || 0) + '，输出 ' + fmt(r.output || 0) + ' / 百万 tokens'
@@ -512,11 +612,16 @@ export const describe = (m: RawModel): Model => {
           ? Object.keys(r.values || {}).length + ' 种可用规格，按实际选择计费'
           : '免收调用费用'
   const context = ['chat', 'responses', 'completion'].includes(m.kind)
-    ? '最多输出 ' + number(m.maxOutput) + ' tokens'
+    ? (m.contextLimit ? '上下文 ' + number(m.contextLimit) + ' · ' : '') +
+      '最多输出 ' +
+      number(m.maxOutput) +
+      ' tokens'
     : kinds[m.kind]
   return {
     ...m,
     id: m.name,
+    applied: r,
+    priceWindow,
     logo,
     vendor: brandNames[logo] || '自定义模型',
     type: kinds[m.kind] || m.kind,

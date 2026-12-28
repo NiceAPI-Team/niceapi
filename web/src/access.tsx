@@ -25,6 +25,7 @@ import {
   type Protection,
 } from './data'
 import { Input, Form } from './common'
+import { BaseStrip } from './connect'
 import { ExpiryPicker } from './expiry'
 import {
   PageTitle,
@@ -45,9 +46,17 @@ import {
   IconBtn,
   Meter,
 } from './ui'
-export function Table({ columns, children }: { columns: string[]; children: ReactNode }) {
+export function Table({
+  columns,
+  children,
+  layout,
+}: {
+  columns: string[]
+  children: ReactNode
+  layout?: string
+}) {
   return (
-    <div className="live-table">
+    <div className="live-table" data-layout={layout}>
       <table>
         <thead>
           <tr>
@@ -299,7 +308,10 @@ export function Projects() {
                   ).length + ' 枚'
                 }
               />
-              <Pair k="可用余额" v={p.wallet ? money(p.wallet.available) : '按量计费'} />
+              <Pair
+                k="项目可用额度"
+                v={p.allowance?.remaining == null ? '未设上限' : money(p.allowance.remaining)}
+              />
               <div className="row justify-between">
                 <B variant="border" size="sm" icon={Settings2} onClick={() => pop('project', p.id)}>
                   配置项目
@@ -544,6 +556,7 @@ export function Keys() {
           </>
         }
       />
+      {!inAdmin && <BaseStrip />}
       <div className="live-filters">
         <SearchBox value={query} onChange={set} placeholder="搜索名称或密钥前缀" />
         {inAdmin && (
@@ -559,6 +572,7 @@ export function Keys() {
       <Box>
         {list.length ? (
           <Table
+            layout="key"
             columns={[
               '密钥名称',
               ...(inAdmin ? ['项目'] : []),
@@ -583,7 +597,9 @@ export function Keys() {
                       </div>
                     </div>
                   </td>
-                  {inAdmin && <td>{s.projects.find((p) => p.id === k.project)?.name}</td>}
+                  {inAdmin && (
+                    <td className="key-project">{s.projects.find((p) => p.id === k.project)?.name}</td>
+                  )}
                   <td>
                     <Label tone={ok ? 'green' : 'orange'} dot>
                       {k.revoked ? '已撤销' : expired ? '已到期' : ok ? '使用中' : '已暂停'}
@@ -598,11 +614,14 @@ export function Keys() {
                     </small>
                     {k.budget != null && <Meter v={(100 * (k.spent + k.held)) / Math.max(k.budget, 1)} />}
                   </td>
-                  <td>{stamp(k.lastUsed)}</td>
-                  <td>{k.expires ? day(k.expires) : '长期有效'}</td>
+                  <td data-hint="最近调用">{stamp(k.lastUsed)}</td>
+                  <td data-hint="有效期">{k.expires ? day(k.expires) : '长期有效'}</td>
                   <td>
                     {!readOnly && !k.revoked ? (
                       <div className="row justify-end gap-2">
+                        <B size="sm" variant="ghost" onClick={() => workspace('logs/' + k.id)}>
+                          用量
+                        </B>
                         <B size="sm" variant="ghost" onClick={() => pop('key', k.id)}>
                           管理
                         </B>

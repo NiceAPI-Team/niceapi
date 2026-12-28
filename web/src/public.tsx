@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -14,10 +14,12 @@ import {
   MonitorCog,
 } from 'lucide-react'
 import { useSite } from './brain'
-import { AccountMenu } from './actions'
-import { unit, fmt, type Model, type Role } from './data'
-import { B, Brand, IconBtn, ThemeBtn, Avatar, cx, Label, Logo, Seg, LinkBtn, art } from './ui'
+
+import { fmt, type Model, type Role } from './data'
+import { ModelActions } from './connect'
+import { B, Brand, IconBtn, ThemeBtn, Avatar, cx, Logo, Seg, LinkBtn, art } from './ui'
 import { Panorama, Crystal, tilt } from './visual'
+const AccountMenu = lazy(() => import('./actions').then((m) => ({ default: m.AccountMenu })))
 export const publicNav: Record<string, string> = {
   '': '首页',
   models: '模型广场',
@@ -60,9 +62,11 @@ export function PublicHeader() {
           <span className="sep" />
           {role ? (
             <>
-              <AccountMenu className="account-pill" label="账户菜单" right>
-                <Avatar name={s.user?.name || 'N'} tone={role === 'admin' ? 'violet' : 'sky'} size={32} />
-              </AccountMenu>
+              <Suspense fallback={<Avatar name={s.user?.name || 'N'} size={32} />}>
+                <AccountMenu className="account-pill" label="账户菜单" right>
+                  <Avatar name={s.user?.name || 'N'} tone={role === 'admin' ? 'violet' : 'sky'} size={32} />
+                </AccountMenu>
+              </Suspense>
               <B size="md" end={ArrowUpRight} onClick={() => workspace()}>
                 {role === 'admin' ? '管理后台' : '工作台'}
               </B>
@@ -107,35 +111,73 @@ export function SiteFooter() {
 }
 export function ModelTile({ m }: { m: Model }) {
   const { pop, s, role } = useSite()
+  const r = m.applied
+  const price = s.settings.publicPrice || role
   return (
-    <button className="public-model" onClick={() => pop('model', m.id)}>
-      <span className="model-row">
-        <Logo name={m.logo} size={38} />
-        <span>
-          <strong>{m.name}</strong>
-          <small>{m.vendor}</small>
+    <article className="catalog-card">
+      <button
+        type="button"
+        className="catalog-open"
+        onClick={() => pop('model', m.id)}
+        title={m.name + ' · 查看详情'}
+        aria-label={'查看模型详情 ' + m.name}
+      >
+        <span className="catalog-id">
+          <Logo name={m.logo} size={34} />
+          <span>
+            <strong>{m.name}</strong>
+            <small>
+              {m.vendor} <i /> {m.type}
+              {m.available === false
+                ? ' · 暂不可用'
+                : m.priceWindow === 'peak'
+                  ? ' · 高峰价'
+                  : m.priceWindow
+                    ? ' · 低峰价'
+                    : ''}
+            </small>
+          </span>
         </span>
-        <ArrowUpRight size={18} />
-      </span>
-      <p>{m.info}</p>
-      <div className="row justify-between">
-        <Label>{m.type}</Label>
-        <span className="price-text">
-          {s.settings.publicPrice || role ? (
+        <span className="catalog-rates">
+          {!price ? (
+            <span>登录查看价格</span>
+          ) : r.mode === 'tokens' ? (
             <>
-              <b>{fmt(m.input)}</b> / {unit(m)}
+              <span>
+                输入 <b>{fmt(r.input || 0)}</b>
+              </span>
+              <span>
+                输出 <b>{fmt(r.output || 0)}</b>
+              </span>
+              <small>/ 百万 tokens</small>
             </>
+          ) : r.mode === 'free' ? (
+            <>
+              <span className="free-rate">
+                <Check size={13} />
+                免费
+              </span>
+              <small>{m.context}</small>
+            </>
+          ) : r.mode === 'request' ? (
+            <span>
+              每次 <b>{fmt(r.each || 0)}</b>
+            </span>
           ) : (
-            '登录查看价格'
+            <span>
+              每{r.unit === 'second' ? '秒' : '张'} <b>{fmt(m.input)}</b> 起
+            </span>
           )}
         </span>
-      </div>
-    </button>
+      </button>
+      <ModelActions model={m} />
+    </article>
   )
 }
 export function Home() {
   const { go, access, pop, s, role } = useSite()
-  const featured = s.models.filter((m) => m.enabled).slice(0, 4)
+  const available = s.models.filter((m) => m.enabled && m.available !== false),
+    featured = available.slice(0, 4)
   const [scene, choose] = useState<Role>('self')
   const info = {
     self: {
@@ -188,9 +230,9 @@ export function Home() {
             )}
           </h1>
           <p>
-            一个接口，接入 OpenAI、Claude、Gemini 与 DeepSeek。
+            {featured.length ? `本站提供 ${available.length} 个可用模型。` : '一个接口，连接多种 AI 服务。'}
             <wbr />
-            自动优选线路，每笔费用清晰可查。
+            从一次在线体验开始，用量和费用随时可查。
           </p>
           <div className="cta-row">
             <B size="lg" end={ArrowRight} onClick={() => access('home')}>
@@ -206,10 +248,10 @@ export function Home() {
       {s.settings.publicModels && featured.length > 0 ? (
         <section className="wrap popular">
           <div className="block-head">
-            <h2>热门模型</h2>
+            <h2>可用模型</h2>
             <LinkBtn onClick={() => go('models')}>全部模型</LinkBtn>
           </div>
-          <div className="model-strip">
+          <div className="model-strip" data-count={featured.length}>
             {featured.map((m) => (
               <ModelTile m={m} key={m.id} />
             ))}

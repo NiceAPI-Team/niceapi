@@ -33,10 +33,15 @@ import {
 } from './ui'
 import { Flow, Crystal, tilt } from './visual'
 import { Input } from './common'
+import { EndpointRows } from './connect'
 import { policies, options, brand, type Model } from './data'
 type Quote = {
   model: string
   price_version: number
+  input_estimate: number
+  price_window?: string
+  route_reason?: string
+  constraint?: { scope?: string } | null
   reserve: string
   available: string | null
   budget_ok: boolean
@@ -133,6 +138,7 @@ export function Play() {
     (m) =>
       m.enabled &&
       m.kind === 'chat' &&
+      m.available !== false &&
       (!active?.models.length || active.models.includes(m.id)) &&
       (!current?.rules.models.length || current.rules.models.includes(m.id)),
   )
@@ -189,12 +195,49 @@ export function Play() {
     }
     return { project: s.project, key: active?.id, request }
   }
+  const guards = (model: Model, quote?: Quote): Record<string, string> => ({
+    'x-niceapi-preference': policy,
+    'x-niceapi-price-version': String(quote?.price_version || model.priceId),
+    ...(quote?.price_window ? { 'x-niceapi-price-window': quote.price_window } : {}),
+    ...(cap.trim() ? { 'x-niceapi-max-usd': cap.trim() } : {}),
+  })
+  const issue = (q: Quote) =>
+    !q.price_ok
+      ? '价格已更新，请刷新'
+      : !q.limit_ok
+        ? '超过单次预留上限'
+        : !q.budget_ok
+          ? q.constraint?.scope === 'project'
+            ? '项目预算不足'
+            : '可用额度不足'
+          : !q.route_available
+            ? q.route_reason || '暂无可用线路'
+            : ''
+  const blocked = quotes.find((q) => issue(q))
+  const validSettings = () => {
+    if (!Number.isInteger(currentLimit) || currentLimit < 1) return '请填写有效的输出上限'
+    if (cap.trim() && !/^(0|[1-9]\d{0,6})(\.\d{1,9})?$/.test(cap.trim()))
+      return '单次预留上限需为非负美元金额，最多 9 位小数'
+    if (
+      temperature !== '' &&
+      (!Number.isFinite(Number(temperature)) || Number(temperature) < 0 || Number(temperature) > 2)
+    )
+      return '温度范围为 0 到 2'
+    return ''
+  }
   const inspect = async () => {
     if (!input.trim() || !active || !m || locked) return
+    const msg = validSettings()
+    if (msg) return note(msg, true)
+    quote([])
     waiting(true)
     try {
       quote(
-        await Promise.all(chosen.map((model) => api<Quote>('play/estimate', prepare(model, input.trim())))),
+        await Promise.all(
+          chosen.map((model) =>
+            api<Quote>('play/estimate', prepare(model, input.trim()), undefined, guards(model)),
+          ),
+        ),
       )
     } catch (e) {
       note(errorText(e), true)
@@ -205,10 +248,8 @@ export function Play() {
   async function send() {
     const prompt = input.trim()
     if (!prompt || !active || !m || locked || ctrl.current) return
-    if (!Number.isInteger(currentLimit) || currentLimit < 1) {
-      note('请填写有效的输出上限', true)
-      return
-    }
+    const msg = validSettings() || (blocked ? issue(blocked) : '')
+    if (msg) return note(msg, true)
     const controller = new AbortController()
     ctrl.current = controller
     stick.current = true
@@ -238,15 +279,13 @@ export function Play() {
             tokens = 0,
             first = 0
           try {
-            const price = quotes.find((v) => v.model === model.id)?.price_version || model.priceId
+            const quoted = quotes.find((v) => v.model === model.id)
             const resp = await fetch('/api/play', {
               method: 'POST',
               headers: {
                 ...headers(),
-                'x-niceapi-preference': policy,
-                'x-niceapi-price-version': String(price),
+                ...guards(model, quoted),
                 'idempotency-key': turn.id + '-' + i,
-                ...(cap.trim() ? { 'x-niceapi-max-usd': cap.trim() } : {}),
               },
               body: JSON.stringify(prepare(model, prompt)),
               signal: controller.signal,
@@ -278,7 +317,7 @@ export function Play() {
       void reload().catch((e) => note(errorText(e), true))
     }
   }
-  const prefs = (
+  const prefs = !Object.keys(preferences).length ? null : (
     <Select
       label="路由偏好"
       value={policy}
@@ -490,12 +529,13 @@ export function Play() {
                   <span>
                     {q.model} · 预留上限 ${q.reserve}
                   </span>
-                  <Label tone={!q.route_available || !q.budget_ok ? 'orange' : 'green'}>
-                    {!q.route_available
-                      ? '暂无线可用'
-                      : !q.budget_ok
-                        ? '可用额度不足'
-                        : '价表 #' + q.price_version}
+                  <Label tone={issue(q) ? 'orange' : 'green'}>
+                    {issue(q) ||
+                      '输入约 ' +
+                        q.input_estimate +
+                        ' tokens · #' +
+                        q.price_version +
+                        (q.price_window === 'peak' ? ' 高峰' : q.price_window ? ' 低峰' : '')}
                   </Label>
                 </div>
               ))}
@@ -523,7 +563,7 @@ export function Play() {
                   <button
                     aria-label={busy ? '停止生成' : '发送消息'}
                     className="send-btn"
-                    disabled={!busy && (!input.trim() || estimating)}
+                    disabled={!busy && (!input.trim() || estimating || !!blocked)}
                     onClick={() => (busy ? ctrl.current?.abort() : void send())}
                   >
                     {busy ? <Square size={15} /> : <ArrowUp size={19} />}
@@ -591,6 +631,10 @@ export function Play() {
                     name="流式输出"
                     side={<Toggle label="流式输出" disabled={locked} on={stream} change={streaming} />}
                   />
+                  <details className="live-detail">
+                    <summary>复制接入信息</summary>
+                    <EndpointRows model={m} />
+                  </details>
                   <Hint>切换密钥会清空当前对话。每次发送最多带上该模型最近 12 轮上下文。</Hint>
                 </div>
               </Box>

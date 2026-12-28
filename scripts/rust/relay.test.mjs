@@ -329,6 +329,23 @@ test('vectors, file uploads, audio binary and other native endpoints', async (t)
 test('machine-readable contract, effective budgets and conversion preflight', async (t) => {
   const { svc, a, publish, lane, mock } = await setup(t)
   const spec = await (await svc.call('/openapi.json')).json()
+  const home = await svc.call('/')
+  assert.equal(home.headers.get('cache-control'), 'no-cache')
+  const html = await home.text()
+  const preloads = [...html.matchAll(/href="\/(module-[A-Z0-9]{8}\.js)"/g)].map((m) => m[1])
+  assert.ok(preloads.length > 0)
+  const pending = new Set(['app.js'])
+  for (const file of pending) {
+    const resp = await svc.call('/' + file, { headers: { 'accept-encoding': 'gzip' } })
+    assert.equal(resp.status, 200, file)
+    assert.match(resp.headers.get('content-type'), /javascript/)
+    assert.equal(resp.headers.get('content-encoding'), 'gzip')
+    if (file !== 'app.js') assert.match(resp.headers.get('cache-control'), /immutable/)
+    const body = await resp.text()
+    for (const [, name] of body.matchAll(/\.\/(module-[A-Z0-9]{8}\.js)/g)) pending.add(name)
+  }
+  assert.ok(pending.size > preloads.length + 1 && preloads.every((k) => pending.has(k)))
+  assert.equal((await svc.call('/module-00000000.js')).status, 404)
   const runtime = await (await svc.call('/healthz')).json()
   assert.equal(spec.info.version, runtime.version)
   assert.equal(spec.openapi, '3.1.1')
@@ -351,6 +368,11 @@ test('machine-readable contract, effective budgets and conversion preflight', as
     assert.ok(w.since_ms <= Date.now())
   }
   const laneA = await lane()
+  await publish('pics', [laneA], {
+    kind: 'image',
+    rate: { mode: 'variants', unit: 'image', values: { 'auto:auto': '0.01' } },
+  })
+  assert.equal((await api('models/pics')).v.pricing.unit, 'image')
   await publish('limited', [{ ...laneA, constraints: { exclude: ['structured'] } }])
   const req = { ...chat('limited'), response_format: { type: 'json_object' } }
   const quote = (await api('estimate', { request: req })).v
@@ -369,5 +391,125 @@ test('machine-readable contract, effective budgets and conversion preflight', as
   assert.ok(bad.conversion_issue)
   await api('chat/completions', unsupported, {}, 400)
   assert.equal((await api('requests')).v.data.length, 0)
+  assert.equal(mock.count, 0)
+})
+
+test('scheduled USD price, cached subtotals, threshold, quote guards and immutable receipts', async (t) => {
+  const { a, api, mock, lane, publish } = await setup(t, async (c, r) => {
+    if (c.scenario !== 'metered') return
+    const usage = {
+      prompt_tokens: 10000,
+      prompt_cache_hit_tokens: 8000,
+      prompt_cache_miss_tokens: 2000,
+      completion_tokens: 1000,
+      completion_tokens_details: { reasoning_tokens: 400 },
+    }
+    r.writeHead(200, { 'content-type': 'application/json' })
+    r.end(
+      JSON.stringify({
+        id: 'test',
+        object: 'chat.completion',
+        model: c.model,
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+        usage,
+      }),
+    )
+    return true
+  })
+  const low = { mode: 'tokens', input: '0.15', read: '0.003', output: '0.6' }
+  const high = { mode: 'tokens', input: '0.30', read: '0.006', output: '1.20' }
+  const rate = {
+    ...low,
+    schedule: { zone: 'Asia/Shanghai', days: [1, 2, 3, 4, 5, 6, 7], periods: ['00:00-24:00'], peak: high },
+  }
+  const l = { ...(await lane('metered')), cost: { ...rate, schedule: { ...rate.schedule, peak: low } } }
+  await publish('priced', [l], { rate, maxOutput: 4096 })
+  const model = (await api('models')).v.data[0]
+  assert.deepEqual(model.routing_preferences, [])
+  assert.equal(model.pricing.current_window, 'peak')
+  const body = {
+    ...chat('priced'),
+    messages: [{ role: 'user', content: 'x'.repeat(10000) }],
+    max_tokens: 1500,
+  }
+  const stop = { 'x-niceapi-price-window': 'off_peak' }
+  const q = (await api('estimate', { request: body }, { ...stop, 'x-niceapi-max-usd': '0.00000001' })).v
+  assert.equal(q.price_window, 'peak')
+  assert.equal(q.price_ok, false)
+  assert.equal(q.limit_ok, false)
+  await api('chat/completions', body, stop, 409)
+  await api('chat/completions', body, { 'x-niceapi-price-window': 'invalid' }, 400)
+  assert.equal(mock.count, 0)
+  const current = await api('chat/completions', body, {
+    'x-niceapi-price-version': String(q.price_version),
+    'x-niceapi-price-window': q.price_window,
+    'x-niceapi-max-usd': q.reserve,
+  })
+  const invoice = (await api('requests/' + current.id)).v.billing
+  assert.equal(invoice.price_window, 'peak')
+  assert.equal(invoice.time_zone, 'Asia/Shanghai')
+  assert.equal(invoice.charged, '0.001848')
+  assert.equal(
+    invoice.lines.reduce((a, v) => a + Math.round(Number(v.amount) * 1e9), 0),
+    1848000,
+  )
+  assert.equal(invoice.rate.schedule, undefined)
+  const log = await a.ok('logs/' + current.id)
+  assert.equal(log.cost, 924000)
+  assert.equal(log.receipt.priceWindow, 'peak')
+  const m = (await a.ok('models'))[0]
+  const change = async (rate) => ({
+    entries: [{ name: m.name, version: m.version, rate }],
+    reason: 'new clock',
+  })
+  const patch = await change({ ...rate, schedule: { ...rate.schedule, offDates: ['2027-01-01'] } })
+  const preview = await a.ok('pricing/preview', {
+    ...patch,
+    sample: { input: 2000, read: 8000, output: 1000 },
+  })
+  assert.equal(preview.items[0].calendarChanged, true)
+  assert.equal(preview.items[0].example.peak, 1848000)
+  assert.equal(preview.items[0].example.base, 924000)
+  const next = await change({
+    ...low,
+    fees: { perRequest: '0.0001' },
+    tier: { above: 5000, ...low },
+    extraTiers: [{ above: 9000, ...high }],
+    extra: { reasoning: '1' },
+  })
+  const check = await a.ok('pricing/preview', next)
+  assert.equal(check.impact.after, '1868000')
+  await a.ok('pricing/submit', { ...next, revision: check.revision, confirmed: true })
+  assert.equal((await api('requests/' + current.id)).v.billing.charged, '0.001848')
+  const changed = await api('chat/completions', body)
+  const bill = (await api('requests/' + changed.id)).v.billing
+  assert.equal(bill.charged, '0.001868')
+  assert.equal(bill.input_above, 9000)
+  assert.equal(bill.lines.find((x) => x.kind === 'output').quantity, 600)
+  assert.equal(bill.lines.find((x) => x.kind === 'reasoning').quantity, 400)
+  assert.equal(bill.lines.find((x) => x.kind === 'perRequest').quantity, 1)
+})
+
+test('context sizing is separate from money reservation and route issues are actionable', async (t) => {
+  const { api, mock, lane, publish } = await setup(t)
+  await publish('small', [{ ...(await lane()), constraints: { context: 2048, output: 256 } }])
+  const predict = async (count, max = 200) =>
+    (
+      await api('estimate', {
+        request: {
+          ...chat('small'),
+          messages: [{ role: 'user', content: '法'.repeat(count) }],
+          max_tokens: max,
+        },
+      })
+    ).v
+  const ok = await predict(600)
+  assert(ok.input_estimate < 800 && ok.reservation_input > 1900)
+  assert(ok.route_available)
+  const large = await predict(2100)
+  assert(!large.route_available)
+  assert.match(large.route_reason, /缩短消息/)
+  assert.doesNotMatch(JSON.stringify(large), /private-ok/)
+  assert.match((await predict(1, 400)).route_reason, /降低最大输出/)
   assert.equal(mock.count, 0)
 })

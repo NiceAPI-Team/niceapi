@@ -44,6 +44,16 @@ pub fn lanes(
     spec: &str,
     quantity: i64,
 ) -> Result<Vec<Lane>> {
+    lanes_at(db, m, k, spec, quantity, now())
+}
+pub fn lanes_at(
+    db: &Store,
+    m: &V,
+    k: Option<&Access>,
+    spec: &str,
+    quantity: i64,
+    price_time: i64,
+) -> Result<Vec<Lane>> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for l in m["lanes"].as_array().ok_or_else(Error::internal)? {
@@ -56,7 +66,7 @@ pub fn lanes(
             if !seen.insert(id.clone())||k.is_some_and(|key|!key.channel(&id)){continue}
             let secret=st(&ch,"secret");
             if secret.is_empty(){continue}
-            let cost=if l["cost"].is_null(){None}else{Some(selection(&l["cost"],spec,quantity)?)};
+            let cost=if l["cost"].is_null(){None}else{Some(crate::bands::at(&selection(&l["cost"],spec,quantity)?,price_time)?)};
             out.push(Lane{
                 key:Zeroizing::new(db.vault.open(&secret,&id)?),id,name:st(&ch,"name"),provider:st(&ch,"provider"),base:st(&ch,"url"),
                 remote:st(l,"upstream"),dialect:st(l,"dialect"),cost,timeout:n(&ch,"timeout",90).clamp(2,600) as u64,version:n(&ch,"version",1),

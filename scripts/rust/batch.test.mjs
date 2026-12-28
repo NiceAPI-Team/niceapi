@@ -222,3 +222,36 @@ test('restart moves a sent row to review, a clone never resumes pending sends', 
   assert.equal(response.custom_id, 'y')
   assert.equal((await request('batches/' + b.id + '/remaining')).length, 0)
 })
+
+test('only internal batch admission applies the configured sale discount and price window', async (t) => {
+  const { a, request, done, upstream } = await suite(t)
+  const model = (await a.ok('models')).find((m) => m.name === 'studio')
+  const base = { mode: 'tokens', input: '2', read: '0.1', output: '6' }
+  const rate = {
+    ...base,
+    batch: { bps: 5000, cache: 'input' },
+    schedule: { zone: 'UTC', days: [1, 2, 3, 4, 5, 6, 7], periods: ['00:00-24:00'], peak: base },
+  }
+  await a.ok('models/publish', { models: [{ ...model, rate }] })
+  const file = await request('files', form([row('x')]))
+  const payload = { endpoint, input_file_id: file.id, completion_window: '24h' }
+  const q = await request('batches/preview', payload)
+  assert.equal(q.batch_bps, 5000)
+  assert.equal(q.price_window, 'peak')
+  await request('batches', { ...payload, price_window: 'off_peak' }, 409)
+  assert.equal(upstream.count, 0)
+  const b = await request('batches', {
+    ...payload,
+    price_window: q.price_window,
+    max_total_usd: q.reserve_usd,
+  })
+  const final = await done(b.id)
+  assert.equal(final.status, 'completed')
+  const [item] = await request('files/' + final.output_file_id + '/content')
+  assert.equal(item.niceapi.charged_usd, '0.000273')
+  const stored = await request('requests/' + item.response.request_id)
+  assert.equal(stored.billing.batch_bps, 5000)
+  assert.equal(stored.billing.price_window, 'peak')
+  const normal = await request('estimate', { request: { ...row('x').body, metadata: { batch: true } } })
+  assert.equal(normal.batch_bps, null)
+})

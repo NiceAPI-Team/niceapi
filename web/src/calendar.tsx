@@ -4,16 +4,22 @@ import { api, useSite, useAction, useLoad } from './brain'
 import { B, Box, Field, Hint, Row, Select, Label, Overlay, Toggle, Pair, Empty } from './ui'
 import { Input, Form, LoadState } from './common'
 import { Choices } from './access'
+import { batchLabel } from './rate-options'
+import { scheduleLabel } from './rate-windows'
 import { RateEditor, RateValue } from './prices'
-import { options, stamp, type Rate } from './data'
+import { money, options, stamp, type Rate } from './data'
 
 type Entry = { name: string; version?: number; rate: Rate }
-type Change = { label: string; unit: string; before: string; after: string }
+type Change = { label: string; unit: string; before: string | null; after: string | null }
 type Item = {
   name: string
   from: Rate
   to: Rate
   changes: Change[]
+  example?: { base: number; peak?: number; threshold?: number; batch: boolean }
+  calendarChanged?: boolean
+  batchChanged?: boolean
+  limitChanged?: boolean
   losses: string[]
   unknown: number
   liveVersion?: number
@@ -30,7 +36,22 @@ type Impact = {
   skipped: number
   withCosts: number
 }
-type Draft = { entries: Entry[]; scheduled: number | null; reason: string; undo?: string }
+type Sample = {
+  input: number
+  read: number
+  write: number
+  write1h: number
+  output: number
+  detail: { reasoning: number; webSearch: number }
+}
+type Draft = {
+  sample?: Sample
+  batch?: boolean
+  entries: Entry[]
+  scheduled: number | null
+  reason: string
+  undo?: string
+}
 type Preview = { needsReview: boolean; impact: Impact; items: Item[]; revision: string }
 type Release = {
   id: string
@@ -70,8 +91,17 @@ function adjust(rate: Rate, basis: number): Rate {
       ...rate,
       values: Object.fromEntries(Object.entries(rate.values || {}).map(([key, v]) => [key, change(v)!])),
     }
-  if (rate.mode === 'request') return { ...rate, each: change(rate.each) }
   const output = { ...rate }
+  if (rate.extra)
+    output.extra = Object.fromEntries(Object.entries(rate.extra).map(([k, v]) => [k, change(v)]))
+  if (rate.fees)
+    output.fees = Object.fromEntries(
+      Object.entries(rate.fees).map(([k, v]) => [k, typeof v === 'string' ? change(v) : v]),
+    )
+  if (rate.extraTiers)
+    output.extraTiers = rate.extraTiers.map((t) => ({ ...adjust(t, basis), above: t.above }))
+  if (rate.schedule) output.schedule = { ...rate.schedule, peak: adjust(rate.schedule.peak, basis) }
+  if (rate.mode === 'request') return { ...output, each: change(rate.each) }
   for (const key of ['input', 'output', 'read', 'write', 'write1h'] as const) output[key] = change(rate[key])
   if (rate.tier) output.tier = { ...adjust(rate.tier, basis), above: rate.tier.above }
   return output
@@ -105,15 +135,54 @@ function Changes({ items }: { items: Item[] }) {
       {items.map((row) => (
         <div key={row.name} className="price-review">
           <strong>{row.name}</strong>
+          {row.example && (
+            <div className="rate-totals">
+              <span>
+                示例{row.example.batch ? '批处理' : '单笔'}费用
+                {row.example.threshold ? ' · 超过 ' + row.example.threshold + ' tokens' : ''}
+              </span>
+              <strong>
+                {row.example.peak != null ? '低峰 ' : ''}
+                {money(row.example.base, 9)}
+              </strong>
+              {row.example.peak != null && <strong>高峰 {money(row.example.peak, 9)}</strong>}
+            </div>
+          )}
+          {row.calendarChanged && (
+            <div className="time-change">
+              <strong>时段规则变更</strong>
+              <span>原规则　{scheduleLabel(row.from.schedule)}</span>
+              <span>新规则　{scheduleLabel(row.to.schedule)}</span>
+              {row.to.schedule && (
+                <details>
+                  <summary>全天低峰日 · {row.to.schedule.offDates.length} 天</summary>
+                  <p>{row.to.schedule.offDates.join('、') || '未设置'}</p>
+                </details>
+              )}
+            </div>
+          )}
+          {row.batchChanged && (
+            <div className="time-change">
+              <strong>批处理计价</strong>
+              <span>原规则　{batchLabel(row.from)}</span>
+              <span>新规则　{batchLabel(row.to)}</span>
+            </div>
+          )}
+          {row.limitChanged && (
+            <Pair
+              k="工具预留次数"
+              v={(row.from.fees?.toolLimit || '—') + ' → ' + (row.to.fees?.toolLimit || '—')}
+            />
+          )}
           {row.changes.map((c, i) => (
             <Pair
               key={i}
               k={c.label + ' · USD / ' + c.unit}
               v={
                 <span className="row gap-2">
-                  {c.before}
+                  {c.before ?? '未单独设置'}
                   <ArrowRight size={14} />
-                  <b>{c.after}</b>
+                  <b>{c.after ?? '未单独设置'}</b>
                 </span>
               }
             />
@@ -159,6 +228,12 @@ function Review({ input, preview, back }: { input: Draft; preview: Preview; back
       }
     >
       <Pair k={input.reason} v={future ? stamp(input.scheduled, true) : '立即生效'} />
+      {input.sample && (
+        <small>
+          样例含 {input.sample.input} 个未命中、{input.sample.read} 个命中、
+          {input.sample.write + input.sample.write1h} 个写入和 {input.sample.output} 个输出 tokens。
+        </small>
+      )}
       <Summary impact={preview.impact} />
       <Changes items={preview.items} />
       {future && <Hint>只要其中一个模型在生效前被编辑，整批计划就会停止，保留当前价格。</Hint>}
@@ -185,6 +260,16 @@ export function PriceForm() {
     [time, schedule] = useState(''),
     [review, show] = useState<Verified | null>(null)
   const [future, toggle] = useState(false)
+  const [sample, example] = useState({
+    input: '2000',
+    read: '8000',
+    write: '0',
+    write1h: '0',
+    output: '1000',
+    reasoning: '0',
+    webSearch: '0',
+  })
+  const [batch, asBatch] = useState(false)
   const list = s.models.filter((m) => selected.includes(m.id))
   if (!source)
     return (
@@ -200,7 +285,20 @@ export function PriceForm() {
           version: m.version,
           rate: mode === 'relative' ? adjust(m.rate, Math.round(Number(percent) * 100)) : rate,
         }))
-        const input = { entries, reason, scheduled: future ? new Date(time).getTime() : null }
+        const input = {
+          entries,
+          reason,
+          batch,
+          sample: {
+            input: +sample.input,
+            read: +sample.read,
+            write: +sample.write,
+            write1h: +sample.write1h,
+            output: +sample.output,
+            detail: { reasoning: +sample.reasoning, webSearch: +sample.webSearch },
+          },
+          scheduled: future ? new Date(time).getTime() : null,
+        }
         const preview = await api<Preview>('pricing/preview', input)
         show({ preview, input })
       },
@@ -210,7 +308,13 @@ export function PriceForm() {
   return (
     <Overlay
       title={popup?.id ? '调整模型价格' : '批量调整销售价格'}
-      subtitle={popup?.id || '批量变更将作为同一批次生效，支持整批撤回。'}
+      subtitle={
+        popup?.id
+          ? popup.id +
+            ' · ' +
+            { tokens: '按用量', request: '按次', variants: '按规格', free: '免费' }[source.rate.mode]
+          : '批量变更将作为同一批次生效，支持整批撤回。'
+      }
       sheet
       width={578}
     >
@@ -273,7 +377,7 @@ export function PriceForm() {
                 max={10000}
                 v={percent}
                 change={scale}
-                hint="正数涨价，负数降价。保留每个模型的计费方式，按六位小数四舍五入。"
+                hint="正数涨价，负数降价。同步调整两档分时价，保留计费方式和日历，保留六位小数。"
               />
               {list.slice(0, 4).map((m) => (
                 <Pair
@@ -293,16 +397,49 @@ export function PriceForm() {
             <>
               <RateEditor kind={list[0]?.kind || source.kind} value={rate} change={set} priceOnly />
               <small>
-                仅调整单价。
+                可调整单价和分时规则。
                 {popup?.id ? (
                   <button type="button" className="route-link" onClick={() => pop('editModel', source.name)}>
-                    更改计费方式、规格或阶梯
+                    更改计费方式或规格
                   </button>
                 ) : (
                   '选中模型须具有相同计费方式和规格。'
                 )}
               </small>
             </>
+          )}
+          {(mode === 'relative' ? list.some((m) => m.rate.mode === 'tokens') : rate.mode === 'tokens') && (
+            <details className="live-detail">
+              <summary>试算一笔费用</summary>
+              <div className="stack">
+                <div className="live-fields">
+                  {Object.entries({
+                    input: '未命中输入',
+                    read: '缓存命中',
+                    write: '短时写入',
+                    write1h: '1 小时写入',
+                    output: '总输出',
+                    reasoning: '其中推理',
+                    webSearch: '联网搜索次数',
+                  }).map(([k, title]) => (
+                    <Input
+                      key={k}
+                      label={title}
+                      type="number"
+                      min={0}
+                      max={k === 'reasoning' ? Number(sample.output) : 100000000}
+                      v={sample[k as keyof typeof sample]}
+                      change={(v) => example({ ...sample, [k]: v })}
+                    />
+                  ))}
+                </div>
+                <Row
+                  name="按批处理试算"
+                  desc="只用于本次预览。"
+                  side={<Toggle label="按批处理试算" on={batch} change={asBatch} />}
+                />
+              </div>
+            </details>
           )}
           <Input label="变更说明" required maxLength={140} v={reason} change={update} />
           <Row

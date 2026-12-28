@@ -84,10 +84,14 @@ pub fn projects(db: &Store, s: &Session) -> Result<Vec<V>> {
         if !s.is_admin() {
             r.as_object_mut().unwrap().remove("protection");
         }
+        let ts = now();
+        let f = crate::ledger::project_funds(db, &id, &r, p["budget"].as_i64(), ts)?;
+        let inactive = p["enabled"] != true || r["expires"].as_i64().is_some_and(|end| end <= ts);
+        p["allowance"] = json!({"remaining":if inactive{Some(0)}else{f.available()},"constraint":if inactive{json!({"scope":"inactive"})}else{f.constraint},"limits":f.limits,"wallet":f.funds.wallet,"paused":inactive||f.funds.paused});
         p["rules"] = r;
-        p["usage"]=db.one("SELECT COALESCE(sum(charged),0) spent,COALESCE(sum(hold),0) held FROM usage_daily WHERE project=? AND accountDay>=?",params![id,boundary(now(),db.zone,"month")])?;
+        p["usage"]=db.one("SELECT COALESCE(sum(charged),0) spent,COALESCE(sum(hold),0) held FROM usage_daily WHERE project=? AND accountDay>=?",params![id,boundary(ts,db.zone,"month")])?;
         p["wallet"] = json!({"balance":p["balance"],"held":p["held"],"available":p["balance"].as_i64().unwrap()-p["held"].as_i64().unwrap(),"version":p["walletVersion"]});
-        p["subscription"] = crate::plans::active(db, &id, now())?;
+        p["subscription"] = f.funds.sub;
     }
     Ok(projects)
 }

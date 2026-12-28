@@ -240,12 +240,12 @@ pub struct Funds {
     pub paused: bool,
     pub billing: String,
 }
-pub fn funding(db: &Store, k: &Access, ts: i64) -> Result<Funds> {
-    let sub = active(db, &k.project, ts)?;
+pub fn funding(db: &Store, project: &str, rules: &V, ts: i64) -> Result<Funds> {
+    let sub = active(db, project, ts)?;
     let on = sub["active"] == true;
-    let prepaid = k.rules["prepaid"] == true;
+    let prepaid = rules["prepaid"] == true;
     let billing = if prepaid {
-        k.rules["billing"].as_str().unwrap_or("auto")
+        rules["billing"].as_str().unwrap_or("auto")
     } else {
         "auto"
     };
@@ -256,7 +256,7 @@ pub fn funding(db: &Store, k: &Access, ts: i64) -> Result<Funds> {
     let balance = if wallet {
         db.scalar(
             "SELECT balance-held FROM wallets WHERE project=?",
-            [&k.project],
+            [project],
         )?
     } else {
         0

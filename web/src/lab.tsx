@@ -25,6 +25,8 @@ type LabClient = Awaited<ReturnType<typeof connect>>
 type Quote = {
   budget_ok: boolean
   route_available: boolean
+  price_window?: string
+  route_reason?: string
   price_version: number
   reserve: string
   available: string | null
@@ -199,6 +201,7 @@ function Desk({ access, leave }: { access: LabClient; leave: () => void }) {
             data,
             idem,
             version: quote.price_version,
+            window: quote.price_window,
             reserve: quote.reserve,
             signal,
           })
@@ -386,7 +389,14 @@ function Desk({ access, leave }: { access: LabClient; leave: () => void }) {
                 </>
               ) : quote ? (
                 <>
-                  <Pair k="锁定价表" v={'#' + quote.price_version} />
+                  <Pair
+                    k="锁定价表"
+                    v={
+                      '#' +
+                      quote.price_version +
+                      (quote.price_window === 'peak' ? ' · 高峰' : quote.price_window ? ' · 低峰' : '')
+                    }
+                  />
                   <Pair k="可用线路" v={quote.route_available ? '可用' : '暂无'} />
                   <Pair k="当前可用" v={quote.available == null ? '不限' : '$' + quote.available} />
                   <div className="batch-estimate lab-amount">
@@ -396,7 +406,9 @@ function Desk({ access, leave }: { access: LabClient; leave: () => void }) {
                   {!ready ? (
                     <Hint tone="orange">
                       {quote.conversion_issue ||
-                        (!quote.budget_ok ? '当前可用预算不足。' : '暂时没有支持这项请求的线路。')}
+                        (!quote.budget_ok
+                          ? '当前可用预算不足。'
+                          : quote.route_reason || '暂时没有支持这项请求的线路。')}
                     </Hint>
                   ) : (
                     <Hint>本次将使用预估的价表和费用上限。按最终收据结算。</Hint>

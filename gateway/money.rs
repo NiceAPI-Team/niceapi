@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value as V, json};
 
 pub const MAX: i64 = 1_000_000_000_000_000;
-const FIELDS: [&str; 5] = ["input", "read", "write", "write1h", "output"];
-fn bound(n: i128) -> Result<i64> {
+pub(crate) const FIELDS: [&str; 5] = ["input", "read", "write", "write1h", "output"];
+pub(crate) fn bound(n: i128) -> Result<i64> {
     if !(0..=MAX as i128).contains(&n) {
         return Err(Error::new(400, "amount_out_of_range", "金额超过单笔上限"));
     }
@@ -72,10 +72,10 @@ pub fn budget(v: &V) -> Result<Option<i64>> {
 pub(crate) fn units(v: &V) -> Result<i128> {
     Ok(decimal(v, 6)? as i128)
 }
-fn canonical(v: &V) -> Result<V> {
+pub(crate) fn canonical(v: &V) -> Result<V> {
     Ok(V::String(format_units(decimal(v, 6)?, 6)))
 }
-fn card(a: &V) -> Result<V> {
+pub(crate) fn card(a: &V) -> Result<V> {
     let input = canonical(&a["input"])?;
     let fallback = |v: &V, default: &V| -> Result<V> {
         if v.is_null() {
@@ -105,6 +105,14 @@ fn valid_spec(unit: &str, key: &str) -> bool {
         && matches!(b, "auto" | "low" | "medium" | "high" | "standard" | "hd")
 }
 pub fn price(raw: &V) -> Result<V> {
+    let mut card = base_price(raw)?;
+    crate::tariff::options(raw, &mut card)?;
+    if !raw["schedule"].is_null() {
+        card["schedule"] = crate::bands::normalize(&raw["schedule"], &card)?;
+    }
+    Ok(card)
+}
+pub(crate) fn base_price(raw: &V) -> Result<V> {
     match raw["mode"].as_str() {
         Some("free") => Ok(json!({"mode":"free"})),
         Some("request") => {
@@ -117,11 +125,7 @@ pub fn price(raw: &V) -> Result<V> {
         Some("tokens") => {
             let mut p = card(raw)?;
             p["mode"] = json!("tokens");
-            if !raw["tier"].is_null() {
-                let mut tier = card(&raw["tier"])?;
-                tier["above"] = json!(number(&raw["tier"], "above", 0, 1, 10_000_000)?);
-                p["tier"] = tier;
-            }
+            crate::tariff::normalize_rates(raw, &mut p)?;
             Ok(p)
         }
         Some("variants") => {
@@ -173,13 +177,15 @@ pub struct Usage {
     pub write: i64,
     pub write1h: i64,
     pub output: i64,
+    #[serde(skip_serializing_if = "crate::meter::Detail::empty")]
+    pub detail: crate::meter::Detail,
 }
 impl Usage {
-    fn values(self) -> [i64; 5] {
+    pub(crate) fn values(self) -> [i64; 5] {
         [self.input, self.read, self.write, self.write1h, self.output]
     }
     pub fn valid(self) -> bool {
-        self.values().iter().all(|x| (0..=100_000_000).contains(x))
+        self.values().iter().all(|x| (0..=100_000_000).contains(x)) && self.detail.valid(self)
     }
     pub fn total_in(self) -> i64 {
         self.input + self.read + self.write + self.write1h
@@ -236,12 +242,22 @@ impl Usage {
                 } else {
                     &u["input_tokens_details"]
                 };
-                result.read = first(&[
-                    &d["cached_tokens"],
+                // DeepSeek can supply both OpenAI-compatible details and its
+                // own counters. These are aliases, never additional tokens.
+                let hits = [
                     &u["prompt_cache_hit_tokens"],
+                    &d["cached_tokens"],
                     &u["cache_read_input_tokens"],
-                ])?;
+                ];
+                result.read = first(&hits)?;
+                if hits
+                    .iter()
+                    .any(|v| !v.is_null() && required(v) != Some(result.read))
+                {
+                    return None;
+                }
                 result.write = first(&[
+                    &d["cache_write_tokens"],
                     &d["cache_creation_tokens"],
                     &u["cache_creation_input_tokens"],
                 ])?;
@@ -250,6 +266,14 @@ impl Usage {
                 } else {
                     required(&u["input_tokens"])?
                 };
+                if !u["prompt_cache_miss_tokens"].is_null() {
+                    let misses = required(&u["prompt_cache_miss_tokens"])?;
+                    if hits.iter().all(|v| v.is_null()) {
+                        result.read = prompt - misses;
+                    } else if result.read + misses != prompt {
+                        return None;
+                    }
+                }
                 result.input = prompt - result.read - result.write;
                 result.output = if !u["completion_tokens"].is_null() {
                     required(&u["completion_tokens"])?
@@ -260,6 +284,7 @@ impl Usage {
                 };
             }
         }
+        result.detail = crate::meter::Detail::read(family, u, result)?;
         result.valid().then_some(result)
     }
 }
@@ -267,83 +292,51 @@ impl Usage {
 pub struct Invoice {
     pub amount: i64,
     pub tier: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<i64>,
     pub lines: Vec<V>,
 }
 pub fn invoice(rate: &V, usage: Usage) -> Result<Invoice> {
+    if !rate["schedule"].is_null() {
+        return invoice(&crate::bands::at(rate, crate::db::now())?, usage);
+    }
     if !usage.valid() {
         return Err(Error::invalid("用量超出范围"));
     }
-    let tier = rate["tier"]["above"]
-        .as_i64()
-        .is_some_and(|n| usage.total_in() > n);
-    let c = if tier { &rate["tier"] } else { rate };
-    if rate["mode"] != "tokens" {
-        let (n, line) = match rate["mode"].as_str() {
-            Some("free") => (0, json!({"kind":"free","quantity":1,"unit":"0","amount":0})),
-            Some("request") => {
-                let n = bound(units(&rate["each"])? * 1000)?;
-                (
-                    n,
-                    json!({"kind":"request","quantity":1,"unit":rate["each"],"amount":n}),
-                )
-            }
-            Some("variant") => {
-                let q = number(rate, "quantity", 0, 1, 30)?;
-                let n = bound(units(&rate["each"])? * 1000 * q as i128)?;
-                (
-                    n,
-                    json!({"kind":rate["unit"],"spec":rate["spec"],"quantity":q,"unit":rate["each"],"amount":n}),
-                )
-            }
-            _ => return Err(Error::new(400, "unpriced_variant", "请指定可计费规格")),
-        };
-        return Ok(Invoice {
-            amount: n,
+    match rate["mode"].as_str() {
+        Some("tokens" | "request") => crate::tariff::invoice(rate, usage),
+        Some("free") => Ok(Invoice {
+            amount: 0,
             tier: false,
-            lines: vec![line],
-        });
-    }
-    let mut sum = 0_i128;
-    let mut billed = 0;
-    let mut lines = Vec::with_capacity(5);
-    for (key, count) in FIELDS.iter().zip(usage.values()) {
-        if count == 0 {
-            continue;
+            threshold: None,
+            lines: vec![json!({"kind":"free","quantity":1,"unit":"0","amount":0})],
+        }),
+        Some("variant") => {
+            let q = number(rate, "quantity", 0, 1, 30)?;
+            let n = bound(units(&rate["each"])? * 1000 * q as i128)?;
+            Ok(Invoice {
+                amount: n,
+                tier: false,
+                threshold: None,
+                lines: vec![
+                    json!({"kind":rate["unit"],"spec":rate["spec"],"quantity":q,"unit":rate["each"],"amount":n}),
+                ],
+            })
         }
-        sum += count as i128 * units(&c[*key])?;
-        let total = bound((sum + 500) / 1000)?;
-        lines.push(json!({"kind":key,"quantity":count,"unit":c[*key],"amount":total-billed}));
-        billed = total;
+        _ => Err(Error::new(400, "unpriced_variant", "请指定可计费规格")),
     }
-    Ok(Invoice {
-        amount: billed,
-        tier,
-        lines,
-    })
 }
 pub fn ceiling(rate: &V, input: i64, output: i64) -> Result<i64> {
-    if rate["mode"] != "tokens" {
+    if !rate["schedule"].is_null() {
+        return ceiling(&crate::bands::at(rate, crate::db::now())?, input, output);
+    }
+    if !matches!(rate["mode"].as_str(), Some("tokens" | "request")) {
         return Ok(invoice(rate, Usage::default())?.amount);
     }
     if !(0..=100_000_000).contains(&input) || !(0..=100_000_000).contains(&output) {
         return Err(Error::invalid("预估用量过大"));
     }
-    let exposure = |c: &V, n: i64| -> Result<i128> {
-        let peak = FIELDS[..4]
-            .iter()
-            .map(|&k| units(&c[k]))
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .max()
-            .unwrap();
-        Ok(i128::from(n) * peak + i128::from(output) * units(&c["output"])?)
-    };
-    let cap = rate["tier"]["above"].as_i64().unwrap_or(input);
-    let mut max = exposure(rate, input.min(cap))?;
-    if input > cap {
-        max = max.max(exposure(&rate["tier"], input)?)
-    }
-    bound((max + 999) / 1000)
+    crate::tariff::ceiling(rate, input, output)
 }
 #[cfg(test)]
 mod tests {
@@ -367,6 +360,28 @@ mod tests {
         assert_eq!(a.amount, 1);
         assert_eq!(a.lines[0]["amount"], 0);
         assert_eq!(a.lines[1]["amount"], 1);
+    }
+    #[test]
+    fn cache_fields_are_disjoint() {
+        let mut usage =
+            json!({"prompt_tokens":100,"prompt_cache_miss_tokens":30,"completion_tokens":2});
+        let read = |u: &V| Usage::read_from("openai", u);
+        assert_eq!(
+            read(&usage).unwrap(),
+            Usage {
+                input: 30,
+                read: 70,
+                output: 2,
+                ..Default::default()
+            }
+        );
+        usage["prompt_cache_hit_tokens"] = json!(71);
+        assert!(read(&usage).is_none());
+        usage["prompt_cache_hit_tokens"] = json!(70);
+        usage["prompt_tokens_details"] = json!({"cached_tokens":70});
+        assert_eq!(read(&usage).unwrap().total_in(), 100);
+        usage["prompt_tokens_details"]["cached_tokens"] = json!(0);
+        assert!(read(&usage).is_none());
     }
     #[test]
     fn cache_and_tier() {

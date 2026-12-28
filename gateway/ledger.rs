@@ -54,18 +54,47 @@ impl Forecast {
     }
 }
 pub fn forecast(db: &Store, k: &Access, name: &str, ts: i64) -> Result<Forecast> {
+    limits_for(
+        db,
+        &k.project,
+        &k.rules,
+        k.record["projectBudget"].as_i64(),
+        Some(k),
+        name,
+        ts,
+    )
+}
+pub fn project_funds(
+    db: &Store,
+    project: &str,
+    rules: &V,
+    monthly: Option<i64>,
+    ts: i64,
+) -> Result<Forecast> {
+    limits_for(db, project, rules, monthly, None, "", ts)
+}
+fn limits_for(
+    db: &Store,
+    project: &str,
+    rules: &V,
+    monthly: Option<i64>,
+    key: Option<&Access>,
+    name: &str,
+    ts: i64,
+) -> Result<Forecast> {
     let mut limits = Vec::new();
-    let funds = plans::funding(db, k, ts)?;
+    let funds = plans::funding(db, project, rules, ts)?;
+    let key_id = key.map(|k| k.id.as_str());
     let sub = &funds.sub;
     let mut remaining = None;
     let mut constraint = V::Null;
     let mut add = |source: &str, period: &str, cap: i64| -> Result<()> {
         let start = boundary(ts, db.zone, period);
         let row=match source{
-            "project"=>db.one("SELECT coalesce(sum(charged),0) charged,coalesce(sum(hold),0) held FROM usage_daily WHERE project=? AND accountDay>=?",params![k.project,start])?,
-            "model"=>db.one("SELECT coalesce(sum(charged),0) charged,coalesce(sum(hold),0) held FROM usage_daily WHERE key=? AND model=? AND accountDay>=?",params![k.id,name,start])?,
+            "project"=>db.one("SELECT coalesce(sum(charged),0) charged,coalesce(sum(hold),0) held FROM usage_daily WHERE project=? AND accountDay>=?",params![project,start])?,
+            "model"=>db.one("SELECT coalesce(sum(charged),0) charged,coalesce(sum(hold),0) held FROM usage_daily WHERE key=? AND model=? AND accountDay>=?",params![key_id,name,start])?,
             "subscription"=>db.one("SELECT coalesce(sum(charged),0) charged,coalesce(sum(held),0) held FROM subscription_daily WHERE subscription=? AND accountDay>=?",params![sub["id"].as_str(),start])?,
-            _=>db.one("SELECT coalesce(sum(charged),0) charged,coalesce(sum(hold),0) held FROM usage_daily WHERE key=? AND accountDay>=?",params![k.id,start])?
+            _=>db.one("SELECT coalesce(sum(charged),0) charged,coalesce(sum(hold),0) held FROM usage_daily WHERE key=? AND accountDay>=?",params![key_id,start])?
         };
         let charged = row["charged"].as_i64().unwrap();
         let held = row["held"].as_i64().unwrap();
@@ -91,37 +120,42 @@ pub fn forecast(db: &Store, k: &Access, name: &str, ts: i64) -> Result<Forecast>
         limits.push(json!({"scope":source,"period":period,"since_ms":start,"reset_ms":reset,"limit":usd(cap),"spent":usd(charged),"held":usd(held),"remaining":usd(left)}));
         Ok(())
     };
-    let period = k.record["period"].as_str().unwrap_or("month");
+    let period = key
+        .and_then(|k| k.record["period"].as_str())
+        .unwrap_or("month");
     for p in PERIODS {
         if let Some(cap) = if p == "month" {
-            k.record["projectBudget"].as_i64()
+            monthly
         } else {
-            k.rules["windows"][p].as_i64()
+            rules["windows"][p].as_i64()
         } {
             add("project", p, cap)?
         }
-        let requested = if p == period {
-            k.record["budget"].as_i64()
-        } else {
-            k.record["windows"][p].as_i64()
-        };
-        let enforced = k.rules["perKey"][p].as_i64();
-        if let Some(limit) = requested.into_iter().chain(enforced).min() {
-            add(
-                if Some(limit) == enforced {
-                    "project_key"
-                } else {
-                    "key"
-                },
-                p,
-                limit,
-            )?
+        if let Some(k) = key {
+            let requested = if p == period {
+                k.record["budget"].as_i64()
+            } else {
+                k.record["windows"][p].as_i64()
+            };
+            let enforced = k.rules["perKey"][p].as_i64();
+            if let Some(limit) = requested.into_iter().chain(enforced).min() {
+                add(
+                    if Some(limit) == enforced {
+                        "project_key"
+                    } else {
+                        "key"
+                    },
+                    p,
+                    limit,
+                )?
+            }
         }
         if let Some(limit) = sub["terms"]["windows"][p].as_i64() {
             add("subscription", p, limit)?
         }
     }
     if !name.is_empty()
+        && let Some(k) = key
         && let Some(cap) = k.record["modelCaps"][name].as_i64()
     {
         add("model", period, cap)?
@@ -268,9 +302,20 @@ impl Outcome {
 }
 fn receipt(rate: &V, usage: Usage, reserved: i64) -> Result<V> {
     let bill = invoice(rate, usage)?;
-    Ok(
-        json!({"amount":bill.amount.min(reserved),"uncovered":(bill.amount-reserved).max(0),"reserved":reserved,"tier":bill.tier,"lines":bill.lines}),
-    )
+    let mut receipt = json!({"amount":bill.amount.min(reserved),"uncovered":(bill.amount-reserved).max(0),"reserved":reserved,"tier":bill.tier,"lines":bill.lines});
+    if let Some(n) = bill.threshold {
+        receipt["threshold"] = json!(n)
+    }
+    if rate["batchApplied"] == true {
+        receipt["batchApplied"] = json!(true);
+        receipt["factorBps"] = json!(crate::tariff::factor(rate) as i64);
+    }
+    if !rate["priceWindow"].is_null() {
+        for k in ["priceWindow", "timeZone", "pricedAt"] {
+            receipt[k] = rate[k].clone();
+        }
+    }
+    Ok(receipt)
 }
 pub fn complete(db: &Store, ticket: &Ticket, out: &Outcome) -> Result<V> {
     complete_at(db, ticket, out, now())

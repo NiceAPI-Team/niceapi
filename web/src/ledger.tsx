@@ -4,6 +4,7 @@ import { SlidersHorizontal, RefreshCw, ChevronLeft, ChevronRight, ReceiptText } 
 import { useSite, api, useAction, useLoad } from './brain'
 import { Ledger, Status } from './summary'
 import { Input, Form, LoadState } from './common'
+import { extras, fees } from './rate-options'
 import { money, number, options, stamp, decimal, type Log, type Rate } from './data'
 import {
   PageTitle,
@@ -19,7 +20,14 @@ import {
   CopyButton,
   Hint,
 } from './ui'
-type Line = { amount: number; quantity: number; kind: string; unit: string; spec?: string }
+type Line = {
+  factorBps?: number
+  amount: number
+  quantity: number
+  kind: string
+  unit: string
+  spec?: string
+}
 type Attempt = {
   channel: string
   status: string
@@ -34,6 +42,11 @@ type RecordDetail = Log & {
   funding?: { charged: { subscription: number; wallet: number; budget: number } }
   trail?: Attempt[]
   receipt?: {
+    priceWindow?: string
+    threshold?: number
+    factorBps?: number
+    timeZone?: string
+    pricedAt?: number
     lines?: Line[]
     credits?: { amount: number; at: number; note?: string }[]
     tier?: boolean
@@ -43,6 +56,9 @@ type RecordDetail = Log & {
   note?: string
 }
 const kinds: Record<string, string> = {
+  ...extras,
+  ...fees,
+  minimum: '最低消费补差',
   input: '普通输入',
   output: '输出',
   read: '缓存读取',
@@ -54,6 +70,7 @@ const kinds: Record<string, string> = {
   second: '按秒',
 }
 const failures: Record<string, string> = {
+  ambiguous_usage: '多模态缓存用量需核对',
   missing_usage: '上游未报告完整用量',
   first_content_timeout: '首字超时',
   upstream_limited: '上游限流',
@@ -385,9 +402,28 @@ export function Receipt() {
             <h3>费用组成</h3>
             <Label>
               价表 #{r.price}
-              {r.receipt?.tier ? ' · 长上下文' : ''}
+              {r.receipt?.priceWindow === 'peak' ? ' · 高峰价' : r.receipt?.priceWindow ? ' · 低峰价' : ''}
+              {r.receipt?.threshold
+                ? ' · 超过 ' + number(r.receipt.threshold)
+                : r.receipt?.tier
+                  ? ' · 长上下文'
+                  : ''}
+              {r.receipt?.factorBps ? ' · 批处理' : ''}
             </Label>
           </div>
+          {r.receipt?.pricedAt && (
+            <Pair
+              k="锁价时间"
+              v={
+                new Date(r.receipt.pricedAt).toLocaleString('zh-CN', {
+                  timeZone: r.receipt.timeZone,
+                  hour12: false,
+                }) +
+                ' · ' +
+                r.receipt.timeZone
+              }
+            />
+          )}
           {r.receipt?.lines?.map((l, i) => (
             <Pair
               key={i}
@@ -395,8 +431,11 @@ export function Receipt() {
                 <span>
                   {kinds[l.kind] || l.kind} {l.spec}
                   <small className="live-clip">
-                    {number(l.quantity)} × ${l.unit}
-                    {['input', 'output', 'write', 'read', 'write1h'].includes(l.kind) ? ' / 百万 tokens' : ''}
+                    {l.kind === 'minimum' ? '最低 $' + l.unit : number(l.quantity) + ' × $' + l.unit}
+                    {['input', 'output', 'write', 'read', 'write1h', ...Object.keys(extras)].includes(l.kind)
+                      ? ' / 百万 tokens'
+                      : ''}
+                    {l.factorBps ? ' × ' + l.factorBps / 100 + '%' : ''}
                   </small>
                 </span>
               }
