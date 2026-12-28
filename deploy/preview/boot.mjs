@@ -1,9 +1,12 @@
+import {decode,restore} from './restore.mjs'
+import {startGeneral,stopGeneral} from './llm/engine.mjs'
+import {execFileSync} from 'node:child_process'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { resolve, join } from 'node:path'
+import { resolve, join, basename, dirname } from 'node:path'
 import { createInterface } from 'node:readline'
 import { startModel } from './model/server.mjs'
 import { provision, verify } from './provision.mjs'
@@ -24,6 +27,9 @@ const secret={
   user:check ? 'preview_user' : process.env.PREVIEW_MEMBER_NAME || 'visitor'
 }
 for(const k of ['PREVIEW_ADMIN_PASSWORD','PREVIEW_MEMBER_PASSWORD','PREVIEW_MEMBER_NAME']) delete process.env[k]
+const llm=cloud||(check&&existsSync('engine/llama-server'))
+const checkpoint=decode(process.env.PREVIEW_IMPORT_V1)
+delete process.env.PREVIEW_IMPORT_V1
 const mark=join(dir,'.configured-v1'),db=join(dir,'niceapi.sqlite')
 if (existsSync(mark)!==existsSync(db)) throw Error('Incomplete setup. Restore the original data before starting.')
 if (mode==='local'&&!existsSync(mark)) throw Error('Run init first')
@@ -67,17 +73,28 @@ for (const signal of ['SIGTERM','SIGINT']) process.on(signal,()=>{
  if (running) running.kill('SIGTERM')
 })
 async function main(){
+ if(llm) await startGeneral()
  if (!existsSync(mark)) {
    const token=random()
+   let ids
    const setup=spawnGateway(false,token)
    try {
      const url=await setup.started
-     await provision(url,model.origin,token,secret,cloud)
-     if(check) await verify(url,secret)
+     ids=await provision(url,model.origin,token,secret,cloud,llm||check,checkpoint)
    } finally { await setup.close() }
    if (stopping) return
+   await restore(dir,checkpoint,ids)
+   const verifyStore=()=>execFileSync(exe,['--check'],{
+     env:{...cleanEnv,NICEAPI_DATA:dir},stdio:'pipe',timeout:30000,windowsHide:true
+   })
+   verifyStore()
+   if(check){
+     const isolated=spawnGateway(false,random())
+     try {await verify(await isolated.started,secret,checkpoint,llm)} finally {await isolated.close()}
+     verifyStore()
+   }
    writeFileSync(mark,'1\n',{flag:'wx',mode:0o600})
-   console.log('Provisioned NiceAPI and the private NiceMini channel.')
+   console.log('Provisioned NiceAPI and private inference.')
  }
  secret.admin=secret.member=undefined
  if (check||mode==='init'||stopping) return
@@ -85,7 +102,7 @@ async function main(){
  const local=await service.started
  const health=await fetch(local+'/healthz',{signal:AbortSignal.timeout(6000)}).then(r=>r.json())
  if (health.engine!=='rust'||!health.ok) throw Error('Gateway health check failed')
- console.log('NiceAPI '+health.version+' ready. Private model ready.')
+ console.log('NiceAPI '+health.version+' ready. Private model endpoints ready.')
  await service.ended
  if (!stopping) throw Error('Gateway exited unexpectedly')
 }
@@ -96,5 +113,9 @@ try { await main() } catch (error) {
  }
 } finally {
  if (running && running.exitCode===null&&running.signalCode===null) running.kill('SIGTERM')
+ stopGeneral()
  model.stop()
+ if(check&&dirname(realpathSync(dir))===realpathSync(tmpdir())&&/^niceapi-verify-[A-Za-z0-9_-]{6}$/.test(basename(dir))){
+   rmSync(dir,{recursive:true,force:true,maxRetries:4})
+ }
 }

@@ -1,3 +1,5 @@
+import {general,limit} from './llm/engine.mjs'
+import {keySpec} from './restore.mjs'
 import assert from 'node:assert/strict'
 import {id,limits} from './model/infer.mjs'
 const project='default'
@@ -5,7 +7,7 @@ export function client(url) {
   let cookie='',csrf=''
   async function call(path,body,expected=200,headers={}) {
     const r=await fetch(url+'/api/'+path,{method:body?'POST':'GET',redirect:'error',
-      signal:AbortSignal.timeout(50000),
+      signal:AbortSignal.timeout(180000),
       headers:{cookie,'x-niceapi':'1','x-csrf-token':csrf,'content-type':'application/json',...headers},
       body:body?JSON.stringify(body):undefined})
     if(r.headers.has('set-cookie')) cookie=r.headers.get('set-cookie').split(';')[0]
@@ -22,7 +24,7 @@ export function client(url) {
   return call
 }
 
-export async function provision(url,upstream,setup,secrets,cloud) {
+export async function provision(url,upstream,setup,secrets,cloud,includeGeneral,checkpoint) {
   const admin=client(url)
   const check=await admin('session')
   assert.ok(check.setup&&!check.demo,'Expected fresh, non-demo database')
@@ -35,21 +37,36 @@ export async function provision(url,upstream,setup,secrets,cloud) {
     tuning:{allowPreference:true,explore:0},policy:'adaptive',
     lanes:[{channel:lane.id,upstream:id,cost:{mode:'free'}}]
   }]})
+  const models=[id]
+  if(includeGeneral) {
+    const llm=await admin('channels',{name:'Liquid AI · 内部推理',url:upstream+'/general/v1',provider:'openai',
+      noKey:true,parallel:1,timeout:220,limits:{rpm:10,tpm:16000}})
+    await admin('models/publish',{models:[{
+      name:general,kind:'chat',rate:{mode:'free'},maxOutput:limit,attempts:1,policy:'adaptive',
+      tuning:{allowPreference:true,context:2048,firstContentMs:120000,explore:0},
+      lanes:[{channel:llm.id,upstream:general,cost:{mode:'free'},
+        constraints:{context:2048,output:limit,exclude:['vision','audio','tools','structured']}}]
+    }]})
+    models.unshift(general)
+  }
   await admin('projects/default',{name:'个人体验空间',version:1,prepaid:true,budget:'5',rpm:30,parallel:2,
-    models:[id],protection:{batches:true}})
+    models,protection:{batches:true}})
   await admin('commerce',{project,version:0,billing:'wallet',plans:false,requests:false})
   const {wallet}=await admin('wallet?project=default')
   await admin('adjust',{project,direction:'credit',version:wallet?.version??0,amount:'5',
     note:'体验额度 · 仅供测试，无现金价值'})
   await admin('reward-program',{version:0,daily:'0.10',cap:'3.10',referrals:false})
   await admin('users',{name:secrets.user,role:'member',project,password:secrets.member,enabled:true})
-  await admin('keys',{name:'模型体验',project,models:[id],rpm:20,parallel:2})
-  await admin('homepage',{version:0,published:true,models:[id],name:'NiceAPI',intro:'让每一次调用，都更好',
-    notice:cloud?'云端测试 · NiceMini 擅长中文使用问答和简单算术。调用免费，休眠后体验记录可能重置。':'NiceMini · 中文使用问答与简单算术，免费体验。'})
+  const ids=[]
+  const specs=checkpoint?checkpoint.keys.map(k=>keySpec(k,models)):[{name:'模型体验',project,models,rpm:20,parallel:2}]
+  for(const spec of specs) ids.push((await admin('keys',spec)).id)
+  await admin('homepage',{version:0,published:true,models,name:'NiceAPI',intro:'让每一次调用，都更好',
+    notice:includeGeneral?'通用对话选 LFM2.5，产品问答选 NiceMini。两款均免费，测试数据可能随休眠重置。':cloud?'云端测试 · NiceMini 擅长中文使用问答和简单算术。调用免费，休眠后体验记录可能重置。':'NiceMini · 中文使用问答与简单算术，免费体验。'})
   await admin('logout',{})
+  return ids
 }
 
-export async function verify(url, secrets) {
+export async function verify(url,secrets,checkpoint,testLLM) {
   const member=client(url)
   const login=await member('login',{name:secrets.user,password:secrets.member})
   assert.ok(login.user.role==='member' && !login.demo)
@@ -57,7 +74,26 @@ export async function verify(url, secrets) {
   assert.ok(!state.channels&&!state.users&&state.projects.length===1)
   assert.ok(state.models.some(m=>m.name===id)&&state.keys[0]?.id)
   await member('users',undefined,403)
-  const key=state.keys[0].id
+  if(checkpoint) {
+    assert.ok(state.desk.today.requests<=checkpoint.events.length)
+    assert.ok(state.profile.version===checkpoint.pref.version)
+    assert.ok(state.rewards.history.length===checkpoint.rewards.length)
+    assert.ok((await member('logs?limit=200&range=all')).rows.length===checkpoint.events.length)
+    assert.ok(state.projects[0].wallet.available===checkpoint.payments.at(-1).balance)
+    console.log('PASS restored account preferences, wallet, usage and rewards')
+  }
+  const key=state.keys.find(k=>k.enabled&&(!k.expires||k.expires>Date.now())&&k.name==='模型体验')?.id||state.keys.find(k=>k.enabled)?.id
+  if(testLLM) {
+    const promptBody={model:general,messages:[{role:'user',content:'请用一句中文描述春天的花园。'}],temperature:0.1,max_tokens:56}
+    const result=await member('play',{key,project,request:promptBody})
+    assert.ok(result.choices?.[0]?.message?.content?.trim()&&result.usage?.completion_tokens>0)
+    console.log('PASS general model generation',result.usage.completion_tokens,'tokens')
+    const stream=await member('play',{key,project,request:{...promptBody,stream:true,stream_options:{include_usage:true},
+      max_tokens:28,messages:[{role:'user',content:'把 apple 翻译成中文。'}]}})
+    const output=await stream.text()
+    assert.ok(output.includes('[DONE]')&&output.includes('completion_tokens')&&output.includes('content'))
+    console.log('PASS general model streaming and usage')
+  }
   const q=(content,stream=false)=>({project,key,request:{model:id,max_tokens:128,stream,
     ...(stream?{stream_options:{include_usage:true}}:{}),messages:[{role:'user',content}]}})
   const estimate=await member('play/estimate',q('你好'))
@@ -71,7 +107,7 @@ export async function verify(url, secrets) {
   assert.ok(sse.includes('[DONE]')&&text.includes('126')&&frames.some(f=>f.usage?.total_tokens>0))
   const after=await member('state')
   assert.ok(after.desk.today.requests>=2 && after.desk.today.charged===0&&after.desk.today.tokens>0)
-  assert.ok(after.projects[0].wallet?.available===5e9)
+  assert.ok(after.projects[0].wallet?.available===(checkpoint?.payments.at(-1).balance??5e9))
   await member('logout',{})
   console.log('PASS Rust UI session, member access, admin denial, quote, inference, SSE, usage and wallet')
 }

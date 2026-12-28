@@ -1,3 +1,4 @@
+import {fetchLLM} from './llm/assets.mjs'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync, unlinkSync, chmodSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -30,3 +31,5 @@ if(digest(readFileSync('niceapi'))!=='bd6ca6174d892e70627cb3ec2b499063ff12dba984
  throw Error('Unexpected gateway executable')
 chmodSync('niceapi',0o755)
 console.log(execFileSync('./niceapi',['--version'],{encoding:'utf8'}).trim())
+
+await fetchLLM()

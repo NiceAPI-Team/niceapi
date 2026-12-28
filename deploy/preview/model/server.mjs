@@ -1,3 +1,4 @@
+import {general,respond} from '../llm/engine.mjs'
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -12,6 +13,8 @@ function error(res, status, message) {
   json(res,status,{error:{message,type:'invalid_request_error',code:'invalid_request'}})
 }
 async function reply(req, res) {
+  if(req.method==='GET'&&req.url==='/general/v1/models')return json(res,200,{object:'list',data:[{id:general,object:'model',owned_by:'Liquid AI'}]})
+  if(req.method==='POST'&&req.url==='/general/v1/chat/completions')return respond(req,res)
   if (req.method === 'GET' && req.url === '/v1/models') {
     return json(res,200,{object:'list',data:[{id,object:'model',owned_by:'niceapi'}]})
   }
