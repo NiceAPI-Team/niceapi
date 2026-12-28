@@ -58,10 +58,10 @@ export async function provision(url,upstream,setup,secrets,cloud,includeGeneral,
   await admin('reward-program',{version:0,daily:'0.10',cap:'3.10',referrals:false})
   await admin('users',{name:secrets.user,role:'member',project,password:secrets.member,enabled:true})
   const ids=[]
-  const specs=checkpoint?checkpoint.keys.map(k=>keySpec(k,models)):[{name:'模型体验',project,models,rpm:20,parallel:2}]
+  const specs=checkpoint?checkpoint.keys.map(k=>keySpec(k,models,checkpoint.v)):[{name:'模型体验',project,models,rpm:20,parallel:2}]
   for(const spec of specs) ids.push((await admin('keys',spec)).id)
   await admin('homepage',{version:0,published:true,models,name:'NiceAPI',intro:'让每一次调用，都更好',
-    notice:includeGeneral?'通用对话选 LFM2.5，产品问答选 NiceMini。两款均免费，测试数据可能随休眠重置。':cloud?'云端测试 · NiceMini 擅长中文使用问答和简单算术。调用免费，休眠后体验记录可能重置。':'NiceMini · 中文使用问答与简单算术，免费体验。'})
+    notice:includeGeneral?'两款模型均免费。进入模型广场可复制调用地址和模型名。体验站休眠后可能恢复到升级快照，请勿输入敏感信息。':cloud?'云端测试 · NiceMini 擅长中文使用问答和简单算术。调用免费，休眠后体验记录可能重置。':'NiceMini · 中文使用问答与简单算术，免费体验。'})
   await admin('logout',{})
   return ids
 }
@@ -80,7 +80,28 @@ export async function verify(url,secrets,checkpoint,testLLM) {
     assert.ok(state.rewards.history.length===checkpoint.rewards.length)
     assert.ok((await member('logs?limit=200&range=all')).rows.length===checkpoint.events.length)
     assert.ok(state.projects[0].wallet.available===checkpoint.payments.at(-1).balance)
-    console.log('PASS restored account preferences, wallet, usage and rewards')
+    if(checkpoint.v===2){
+      const admin=client(url)
+      const who=await admin('login',{name:'operator',password:secrets.admin})
+      assert.equal(who.user.role,'admin')
+      const all=await admin('state')
+      assert.equal(all.profile.version,checkpoint.adminPref.version)
+      assert.equal(all.models.length,2)
+      assert.ok(all.models.every(m=>m.rate.mode==='free'))
+      assert.equal(all.keys.length,checkpoint.keys.length)
+      for(const k of checkpoint.keys){
+        const key=all.keys.find(x=>x.created===k.created && x.name===k.name)
+        assert.ok(key && key.enabled===k.enabled && key.revoked===k.revoked && key.lastUsed===k.lastUsed)
+        for(const f of ['period','expires','budget','rpm','parallel','models','modelCaps','windows'])assert.deepEqual(key[f],k[f])
+      }
+      const rows=(await admin('logs?range=all&limit=200')).rows
+      for(const e of checkpoint.events){
+        const r=rows.find(x=>x.id===e.id)
+        assert.ok(r && r.model===e.model && r.status===e.status && r.charged===0 && r.started===e.started)
+      }
+      await admin('logout',{})
+    }
+    console.log('PASS restored account preferences, key restrictions and revocations, wallet, usage and rewards')
   }
   const key=state.keys.find(k=>k.enabled&&(!k.expires||k.expires>Date.now())&&k.name==='模型体验')?.id||state.keys.find(k=>k.enabled)?.id
   if(testLLM) {
