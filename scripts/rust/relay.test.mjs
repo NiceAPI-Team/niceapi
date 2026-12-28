@@ -513,3 +513,41 @@ test('context sizing is separate from money reservation and route issues are act
   assert.match((await predict(1, 400)).route_reason, /降低最大输出/)
   assert.equal(mock.count, 0)
 })
+
+test('administrator can try arbitrary price templates before publishing even one model', async (t) => {
+  const { root } = await fresh(t)
+  const first = await root.ok('state')
+  assert.equal(first.models.length, 0)
+  const rate = {
+    mode: 'tokens',
+    input: '0.15',
+    output: '0.6',
+    read: '0.003',
+    schedule: {
+      zone: 'Asia/Shanghai',
+      days: [2],
+      periods: ['09:00-12:00'],
+      peak: { mode: 'tokens', input: '0.3', read: '0.006', output: '1.2' },
+    },
+  }
+  const sample = { input: 2000, read: 8000, output: 1000 }
+  const plain = await root.ok('pricing/simulate', { rate, sample })
+  assert.equal(plain.base, 924000)
+  assert.equal(plain.peak, 1848000)
+  assert.equal(
+    plain.peakLines.reduce((sum, x) => sum + x.amount, 0),
+    plain.peak,
+  )
+  const custom = { ...rate, batch: { bps: 5000 }, fees: { minimum: '0.003', webSearch: '0.001' } }
+  const test = await root.ok('pricing/simulate', {
+    rate: custom,
+    sample: { ...sample, detail: { webSearch: 2 } },
+    batch: true,
+  })
+  assert.equal(test.base, 3000000)
+  assert.equal(test.lines.at(-1).kind, 'minimum')
+  await root.expect(400, 'pricing/simulate', { rate: { mode: 'free' }, sample })
+  await root.expect(400, 'pricing/simulate', { rate, sample: { ...sample, detail: { reasoning: 1001 } } })
+  assert.equal((await root.ok('state')).models.length, 0)
+  assert.equal((await root.ok('logs?range=all')).rows.length, 0)
+})

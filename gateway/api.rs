@@ -374,6 +374,7 @@ fn write(db: &Store, app: &App, s: &Session, p: &str, d: &V) -> Result<V> {
         "monitor/pause" | "monitor/ack" => {
             crate::monitor::pause(db, app, &s.name, d, p.ends_with("ack"))
         }
+        "pricing/simulate" => crate::pricing::simulate(d),
         "pricing/preview" | "pricing/submit" | "pricing/cancel" | "pricing/ack" => {
             crate::pricing::write(db, &s.name, &p[8..], d)
         }

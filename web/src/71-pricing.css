@@ -427,3 +427,227 @@
 .rate-totals strong + strong {
   color: var(--warm);
 }
+
+/* Isolated tariff calculator */
+.simulator {
+  font-size: 13px;
+  --accent-hot: #df6a18;
+}
+.sim-source,
+.sim-source .route-link,
+.sim-note,
+.sim-results button span,
+.sim-lines > div,
+.sim-note a {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.sim-source {
+  gap: 16px;
+}
+.sim-source .route-link {
+  flex-shrink: 0;
+}
+.sim-source > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.sim-results,
+.sim-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.sim-results {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--paper);
+  padding: 6px 0;
+}
+.sim-results button {
+  background: var(--paper);
+  display: grid;
+  gap: 8px;
+  position: relative;
+  border: 1px solid var(--stroke);
+  border-radius: 15px;
+  padding: 15px 16px;
+  overflow: hidden;
+  text-align: left;
+  color: var(--copy);
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    background-color 0.2s,
+    border-color 0.2s;
+}
+.sim-results button[aria-pressed='true'] {
+  border-color: var(--blue);
+  background: linear-gradient(128deg, var(--blue-low), var(--paper));
+  color: var(--blue-ink);
+}
+.sim-results button:nth-child(2)[aria-pressed='true'] {
+  border-color: var(--accent-hot);
+  color: var(--ink);
+  background: linear-gradient(128deg, color-mix(in srgb, var(--paper), #ff974a 12%), var(--paper));
+}
+.sim-results button strong {
+  font-size: clamp(18px, 4.4vw, 25px);
+  font-weight: 680;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  line-height: 1.16;
+}
+.sim-results button:only-child {
+  grid-column: 1/-1;
+  cursor: default;
+}
+.sim-results button svg {
+  color: var(--blue);
+}
+.sim-results button:nth-child(2) svg {
+  color: var(--accent-hot);
+}
+.sim-note,
+.sim-lines > div {
+  justify-content: space-between;
+}
+.sim-note,
+.simulator small {
+  color: var(--quiet);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.sim-note a,
+.simulator summary svg {
+  color: var(--blue-ink);
+}
+.sim-note span:last-child {
+  text-align: right;
+}
+.simulator summary svg {
+  display: inline;
+  vertical-align: -2px;
+  margin-right: 6px;
+}
+.sim-breakdown {
+  border-top: 1px solid var(--stroke);
+  padding-top: 15px;
+  display: grid;
+  gap: 10px;
+  font-weight: 500;
+}
+.sim-breakdown > strong {
+  font-size: 14px;
+  color: var(--ink);
+}
+.sim-lines > div {
+  padding: 9px 0;
+  font-weight: 450;
+  gap: 9px;
+  font-variant-numeric: tabular-nums;
+}
+.sim-lines > div + div {
+  border-top: 1px dashed var(--stroke);
+}
+.sim-lines small {
+  display: block;
+  margin-top: 2px;
+}
+.sim-lines b {
+  font-size: 14px;
+  font-weight: 580;
+  color: var(--ink);
+}
+.simulator .time-editor {
+  margin-top: 12px;
+}
+@media (max-width: 590px) {
+  .sim-results,
+  .sim-fields {
+    gap: 10px;
+  }
+  .sim-results button {
+    padding: 12px 10px;
+    border-radius: 12px;
+    gap: 7px;
+    font-size: 12px;
+  }
+  .sim-fields .entry {
+    width: 100%;
+    min-width: 0;
+  }
+  .sim-fields > *,
+  .sim-source > * {
+    min-width: 0;
+  }
+  .sim-fields label {
+    font-size: 12px;
+  }
+  .sim-source {
+    gap: 8px;
+  }
+}
+
+.sim-source .route-link {
+  margin-left: auto;
+}
+.sim-source .pick-trigger {
+  width: 100%;
+  max-width: 100%;
+}
+.sim-results button {
+  isolation: isolate;
+}
+.sim-results button .address-wave {
+  position: absolute;
+  top: 0;
+  right: -12%;
+  width: 72%;
+  opacity: 0.15;
+  transform: scaleY(0.72);
+  pointer-events: none;
+}
+.sim-results button[aria-pressed='true'] .address-wave {
+  opacity: 0.26;
+  transform: translateX(-6%) scaleY(0.9);
+}
+.sim-results button:only-child .address-wave {
+  width: 45%;
+  right: 0;
+}
+.sim-results button:hover .address-wave {
+  transform: translateX(-10%) scaleY(0.96);
+}
+.tariff-delta {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.tariff-delta svg {
+  flex-shrink: 0;
+}
+.price-review .pair:has(.tariff-delta) {
+  gap: 10px;
+}
+.price-review .pair:has(.tariff-delta) > strong {
+  flex-shrink: 0;
+}
+@media (max-width: 590px) {
+  .price-review .pair:has(.tariff-delta) {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+    padding: 8px 0;
+  }
+  .price-review .pair:has(.tariff-delta) > strong {
+    max-width: 100%;
+    text-align: left;
+  }
+  .tariff-delta {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

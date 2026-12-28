@@ -48,6 +48,9 @@ function template(pro: boolean): Rate {
   return { ...base, schedule: schedule(peak, offDates) }
 }
 
+export function rateTemplate(id: string) {
+  return examples[id]?.rate || template(id === 'pro')
+}
 type Props = { rate: Rate; set: (v: Rate) => void; label: string; priceOnly: boolean }
 type PriceKey = 'input' | 'read' | 'write' | 'write1h' | 'output' | 'each'
 const names: Record<PriceKey, string> = {
@@ -434,7 +437,7 @@ export function PriceMatrix({ rate, set, label, templates }: { templates: boolea
     if (!id) return
     if (!previous) save(rate)
     pick(id)
-    const draft = examples[id]?.rate || template(id === 'pro')
+    const draft = rateTemplate(id)
     set({ ...draft, fees: rate.fees, batch: rate.batch })
     bump((n) => n + 1)
   }

@@ -308,6 +308,17 @@ fn example(rate: &V, usage: crate::money::Usage, batch: bool) -> Result<V> {
     }
     Ok(result)
 }
+/// Try an unpublished card without a model, channel, price version or journal entry.
+/// The same price normalizer and invoice code run during admission and settlement.
+pub fn simulate(d: &V) -> Result<V> {
+    let rate = price(&d["rate"])?;
+    if !matches!(rate["mode"].as_str(), Some("tokens" | "request")) {
+        return Err(Error::invalid("独立试算支持按用量或按次计费"));
+    }
+    let usage = crate::money::Usage::parse(&d["sample"])?;
+    let batch = crate::error::flag(d, "batch", false)?;
+    example(&rate, usage, batch)
+}
 fn preview(db: &Store, mut release: V, revision: String, review: bool, d: &V) -> Result<V> {
     let usage = if d["sample"].is_null() {
         crate::money::Usage {

@@ -77,6 +77,7 @@ test('login, project authorization, csrf, rotation, disabled account and rollbac
   await member.ok('join', join)
   await client().expect(403, 'join', { ...join, name: 'dev02' })
   await member.expect(403, 'audit')
+  await member.expect(403, 'pricing/simulate', { rate: { mode: 'request', each: '1' }, sample: {} })
   await member.expect(403, 'keys', { project: 'default', name: 'no' })
   const key = await member.ok('keys', { project: team.id, name: 'CI', budget: '2' })
   assert.ok(key.token.startsWith('nk_'))

@@ -17,7 +17,7 @@
   <img src="brand/rust/home.png" width="100%" alt="NiceAPI 首页与交互式路由演示">
 </picture>
 
-<p align="center"><a href="brand/rust/work.png">工作台</a> · <a href="brand/rust/admin.png">管理后台</a> · <a href="brand/rust/pricing.png">定价中心</a> · <a href="brand/rust/usage.png">用量分析</a> · <a href="brand/rust/wallet.png">钱包</a> · <a href="brand/rust/batch.png">批处理</a> · <a href="brand/rust/status.png">状态页</a></p>
+<p align="center"><a href="brand/rust/work.png">工作台</a> · <a href="brand/rust/admin.png">管理后台</a> · <a href="brand/rust/pricing.png">定价中心</a> · <a href="brand/rust/simulator-mobile.png">价格试算</a> · <a href="brand/rust/usage.png">用量分析</a> · <a href="brand/rust/wallet.png">钱包</a> · <a href="brand/rust/batch.png">批处理</a> · <a href="brand/rust/status.png">状态页</a></p>
 
 > **v0.2.0-alpha.2** 适合单机试用和小范围内测。Rust 程序内置网页与 SQLite，解压即可启动。请使用独立数据目录，先核对上游兼容性和账单。旧版用户从[升级步骤](docs/rust.md#从旧版升级)开始。
 
@@ -37,7 +37,7 @@
 
 1. **以个人身份登录。** 在「模型广场」复制模型名、接口地址和调用示例。 在「模型体验」比较两个模型，预估后发送。打开收据，核对输入、输出和缓存计价。在[接口调试](brand/rust/lab.png)选择向量、重排或音频转写，确认之后再发送。需要跑一组样本时，进入[批处理](docs/batches.md)，试用三条示例并下载 JSONL。
 2. **切换到管理员。** 在「智能路由」对比首字延迟与生成速度，模拟首选线路不可用。查看候选变化，模拟期间不修改线上配置。
-3. **在「定价中心」试一次调价。** 在「调整价格」选一个[厂商模板](docs/pricing.md)，试算缓存命中、高低峰或长上下文的账单。查看近期用量按新价重算的结果，了解采购成本缺失或售价倒挂的影响。可以立即发布、排期或在满足版本条件时整批撤回。
+3. **在「定价中心」试一次调价。** 在「价格试算」选一个[厂商模板](docs/pricing.md)，对照缓存命中、高低峰或长上下文的账单。免费模型也可直接试算。随后在「调整价格」编辑按量模型的售价。查看近期用量按新价重算的结果，了解采购成本缺失或售价倒挂的影响。可以立即发布、排期或在满足版本条件时整批撤回。
 4. **换到团队成员或只读身份。** 比较可见的项目、密钥和账单。成员在「钱包与套餐」查流水、预算、余额和套餐，用「个人设置」选择起始页、提醒与主题。
 
 <picture>

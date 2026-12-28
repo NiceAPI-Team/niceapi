@@ -61,7 +61,7 @@ export function CopyAction({
   )
 }
 
-function Signal() {
+export function Signal() {
   return (
     <svg viewBox="0 0 320 84" className="address-wave" aria-hidden="true" preserveAspectRatio="none">
       {Array.from({ length: 17 }, (_, i) => (

@@ -179,7 +179,7 @@ function Changes({ items }: { items: Item[] }) {
               key={i}
               k={c.label + ' · USD / ' + c.unit}
               v={
-                <span className="row gap-2">
+                <span className="row gap-2 tariff-delta">
                   {c.before ?? '未单独设置'}
                   <ArrowRight size={14} />
                   <b>{c.after ?? '未单独设置'}</b>
@@ -316,13 +316,19 @@ export function PriceForm() {
           : '批量变更将作为同一批次生效，支持整批撤回。'
       }
       sheet
+      step={review ? 'review' : 'edit'}
       width={578}
     >
       {review ? (
         <Review {...review} back={() => show(null)} />
       ) : source.rate.mode === 'free' ? (
         <div className="stack">
-          <Hint>免费模型需要先在模型编辑器设置计费方式。</Hint>
+          <Hint>
+            当前模型免费。试算可以比较厂商模板和自定义单价，无需改变模型配置。正式切换计费方式请编辑模型。
+          </Hint>
+          <B variant="border" onClick={() => pop('simulator')}>
+            价格试算
+          </B>
           <B onClick={() => pop('editModel', source.id)}>编辑模型</B>
         </div>
       ) : (
@@ -544,7 +550,13 @@ export function ReleaseDetail() {
       action === 'cancel' ? '已取消定时调价' : '已标记处理',
     )
   return (
-    <Overlay title={review ? '整批撤回预览' : '调价明细'} back={back} sheet width={562}>
+    <Overlay
+      step={review ? 'review' : 'view'}
+      title={review ? '整批撤回预览' : '调价明细'}
+      back={back}
+      sheet
+      width={562}
+    >
       {!r ? (
         <LoadState error={error} retry={reload} />
       ) : review ? (

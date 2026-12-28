@@ -15,7 +15,7 @@ Keep one model name in your app. NiceAPI chooses among eligible providers using 
   <img src="brand/rust/home.png" width="100%" alt="Public homepage and interactive routing example">
 </picture>
 
-<p align="center"><a href="brand/rust/work.png">Workspace</a> · <a href="brand/rust/admin.png">Operations</a> · <a href="brand/rust/pricing.png">Pricing</a> · <a href="brand/rust/usage.png">Usage</a> · <a href="brand/rust/wallet.png">Wallet</a> · <a href="brand/rust/batch.png">Batches</a></p>
+<p align="center"><a href="brand/rust/work.png">Workspace</a> · <a href="brand/rust/admin.png">Operations</a> · <a href="brand/rust/pricing.png">Pricing</a> · <a href="brand/rust/simulator-mobile.png">Price simulator</a> · <a href="brand/rust/usage.png">Usage</a> · <a href="brand/rust/wallet.png">Wallet</a> · <a href="brand/rust/batch.png">Batches</a></p>
 
 > **v0.2.0-alpha.2** is an early, single-host test release. The native binary embeds the console and SQLite. Use an isolated directory and test accounts. The console and detailed guides are in Simplified Chinese.
 

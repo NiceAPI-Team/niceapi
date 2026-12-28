@@ -98,6 +98,7 @@ const Prices = pricesViews('Prices')
 const Versions = pricesViews('Versions')
 const calendarViews = screens(() => import('./calendar'))
 const PriceForm = calendarViews('PriceForm')
+const Simulator = screens(() => import('./simulator'))('Simulator')
 const Calendar = calendarViews('Calendar')
 const ReleaseDetail = calendarViews('ReleaseDetail')
 const alertsViews = screens(() => import('./alerts'))
@@ -257,6 +258,8 @@ function Layers() {
       return <Calendar />
     case 'release':
       return <ReleaseDetail />
+    case 'simulator':
+      return <Simulator />
     case 'price':
       return <PriceForm />
     case 'versions':

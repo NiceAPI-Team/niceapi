@@ -38,6 +38,7 @@ export function Overlay({
   subtitle,
   children,
   foot,
+  step,
   sheet = false,
   className = '',
   width = 480,
@@ -49,6 +50,7 @@ export function Overlay({
   subtitle?: Kids
   children: Kids
   foot?: Kids
+  step?: string
   sheet?: boolean
   className?: string
   width?: number
@@ -100,7 +102,9 @@ export function Overlay({
             </div>
             <IconBtn icon={X} label="关闭" onClick={hide} />
           </div>
-          <section className="modal-scroll">{children}</section>
+          <section key={step} className="modal-scroll">
+            {children}
+          </section>
           {foot && <footer className="modal-actions">{foot}</footer>}
         </Modal.Dialog>
       </Modal.Container>

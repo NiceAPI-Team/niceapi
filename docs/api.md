@@ -239,7 +239,7 @@ OpenAI 文本输入可转换为 Gemini 的单条或批量请求。Token ID、用
 
 ## 控制台接口
 
-控制台使用独立的 HttpOnly 会话。`GET /api/session` 返回初始化状态、已登录角色和 CSRF 令牌。变更请求使用 `POST`、`application/json`、`X-NiceAPI: 1` 与登录后返回的 `X-CSRF-Token`，并由服务端核对来源。模型批量预览和发布分别使用 `/api/models/preview` 和 `/api/models/publish`，旧版本的提交返回 409。普通转发密钥不能访问管理接口。
+控制台使用独立的 HttpOnly 会话。`GET /api/session` 返回初始化状态、已登录角色和 CSRF 令牌。变更请求使用 `POST`、`application/json`、`X-NiceAPI: 1` 与登录后返回的 `X-CSRF-Token`，并由服务端核对来源。管理员可通过 `POST /api/pricing/simulate` 传入 `rate`、`sample` 和可选 `batch`，独立试算未发布的按量或按次价表。`sample.input` 只填未命中且不含写入的输入量，`read`、`write`、`write1h` 另填。`base` 和可选 `peak` 以纳美元返回。模型批量预览和发布分别使用 `/api/models/preview` 和 `/api/models/publish`，旧版本的提交返回 409。普通转发密钥不能访问管理接口。
 
 控制台内使用以下路由。它们随界面一起升级，应用集成请使用上文列出的网关接口。
 

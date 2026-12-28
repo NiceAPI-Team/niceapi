@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react'
-import { ArrowRight, Plus, Coins, Trash2, History, CheckCircle2, Layers3 } from 'lucide-react'
+import { useState, useRef, useLayoutEffect, type ReactNode } from 'react'
+import { ArrowRight, Plus, Coins, Trash2, History, CheckCircle2, Layers3, Calculator } from 'lucide-react'
 import { useSite, api, useAction, useLoad } from './brain'
 import { Input, LoadState } from './common'
 import {
@@ -203,6 +203,10 @@ export function Publisher({
     reason: note,
     sample: { input: Number(input), read: Number(read), output: Number(output) },
   }
+  const form = useRef<HTMLFormElement>(null)
+  useLayoutEffect(() => {
+    form.current?.closest('.modal-scroll')?.scrollTo({ top: 0 })
+  }, [!!preview])
   const [verified, save] = useState<typeof data | null>(null)
   const handle = () =>
     run(
@@ -221,6 +225,7 @@ export function Publisher({
     )
   return (
     <form
+      ref={form}
       className="stack live-form"
       onSubmit={(e) => {
         e.preventDefault()
@@ -337,14 +342,11 @@ export function Prices() {
             <B icon={History} variant="border" onClick={() => pop('calendar')}>
               调价记录
             </B>
-            <B
-              icon={Layers3}
-              variant="border"
-              disabled={!s.models.some((m) => m.rate.mode !== 'free')}
-              onClick={() => pop('price')}
-            >
-              批量调价
-            </B>
+            {s.models.some((m) => m.rate.mode !== 'free') && (
+              <B icon={Layers3} variant="border" onClick={() => pop('price')}>
+                批量调价
+              </B>
+            )}
             <B icon={Plus} onClick={() => workspace('models')}>
               管理模型
             </B>
@@ -360,7 +362,15 @@ export function Prices() {
           options={{ '': '全部计费方式', ...rateModes }}
         />
       </div>
-      <Box title="模型销售价" sub="按用量的价格单位为 USD / 百万 tokens，其他价格按表中所列单位。">
+      <Box
+        title="模型销售价"
+        sub="按用量的价格单位为 USD / 百万 tokens，其他价格按表中所列单位。"
+        action={
+          <B size="sm" icon={Calculator} variant="border" onClick={() => pop('simulator')}>
+            价格试算
+          </B>
+        }
+      >
         {list.length ? (
           <Table
             layout="price"
