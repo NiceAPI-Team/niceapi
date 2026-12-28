@@ -9,6 +9,7 @@ from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
 import json
 import os
 import re
+import struct
 import tarfile
 import tempfile
 import time
@@ -31,6 +32,31 @@ def target_name(host):
     if not os_name or not arch:
         raise ValueError('Unsupported native host ' + host)
     return f'{os_name}-{arch}'
+
+
+def verify_binary(image, target):
+    """Check the archive label against the compiled file, including MSVC deployment requirements."""
+    os_name, arch = target.split('-')
+    aarch64 = arch == 'arm64'
+    machines = {'linux': (62, 183), 'macos': (0x01000007, 0x0100000C), 'windows': (0x8664, 0xAA64)}
+    if os_name == 'linux':
+        if image[:6] != b'\x7fELF\x02\x01':
+            raise ValueError('Expected 64-bit little-endian ELF')
+        machine, = struct.unpack_from('<H', image, 18)
+    elif os_name == 'macos':
+        magic, machine = struct.unpack_from('<II', image)
+        if magic != 0xFEEDFACF:
+            raise ValueError('Expected native 64-bit Mach-O')
+    else:
+        pe, = struct.unpack_from('<I', image, 60)
+        if image[:2] != b'MZ' or image[pe:pe+4] != b'PE\0\0':
+            raise ValueError('Expected a Windows PE file')
+        machine, = struct.unpack_from('<H', image, pe + 4)
+        # The loader stores imported DLL names as null-terminated ASCII in PE images.
+        if re.search(rb'(?:vcruntime|msvcp|msvcr)\d[^.\0]{0,18}\.dll\0', image, re.I):
+            raise ValueError('Windows archive requires a separate Visual C++ runtime. Build with +crt-static.')
+    if machine != machines[os_name][aarch64]:
+        raise ValueError('Wrong binary architecture for ' + target)
 
 
 def notices(host):
@@ -85,6 +111,8 @@ def pack(out, target):
     windows = target.startswith('windows-')
     name = 'niceapi.exe' if windows else 'niceapi'
     binary = Path(os.getenv('CARGO_TARGET_DIR', 'target')) / 'release' / name
+    image = binary.read_bytes()
+    verify_binary(image, target)
     if VERSION not in run(str(binary.resolve()), '--version'):
         raise ValueError('Binary does not match manifest')
     revision = run('git', 'rev-parse', 'HEAD')
@@ -92,8 +120,8 @@ def pack(out, target):
     meta = {'product': 'NiceAPI', 'version': VERSION, 'target': target, 'commit': revision,
             'compiler': rust.splitlines()[0], 'host': host,
             'web': Path('web/dist/version').read_text(encoding='utf8').strip(),
-            'sha256': sha256(binary.read_bytes()).hexdigest()}
-    files = {name: binary.read_bytes(),
+            'sha256': sha256(image).hexdigest()}
+    files = {name: image,
              'BUILD.json': (json.dumps(meta, indent=2) + '\n').encode('utf8'),
              'START.md': Path('scripts/rust/START.md').read_bytes(),
              'NOTICES.txt': notices(host),

@@ -15,7 +15,7 @@
 | macOS ARM64 | Apple 芯片 | `NiceAPI-v*-macos-arm64.tar.gz` |
 | macOS x64 | Intel Mac | `NiceAPI-v*-macos-x64.tar.gz` |
 
-免安装包内含原生网关、网页和 SQLite。Linux 使用 glibc，请在兼容的发行版上运行。GitHub 自动提供的 Source code 压缩文件只含源码，需按[源码构建说明](../README.md#开发与验证)编译。
+免安装包内含原生网关、网页和 SQLite。Linux 发行包要求 glibc 2.34 或更高版本。其他环境请在目标系统从源码编译。GitHub 自动提供的 Source code 压缩文件只含源码，需按[源码构建说明](../README.md#开发与验证)编译。
 
 ## 校验后启动
 
@@ -52,4 +52,4 @@ npm run check:rust -- --release
 python3 -X utf8 scripts/rust/package.py
 ```
 
-仅构建一个平台时可使用 `--target linux-x64` 核对本机架构，脚本会拒绝错标平台。输出位于 `artifacts/rust-dist/`。打包脚本将应用解压到临时目录，逐个核对文件内容和版本并运行嵌入式控制台、文档与演示服务检查。收齐六份归档后执行 `python3 -X utf8 scripts/rust/package.py --checksums --out 目录` 创建完整的 `SHA256SUMS`。
+仅构建一个平台时可使用 `--target linux-x64` 核对本机架构，脚本同时检查编译目标与可执行文件的 CPU 架构，并检查 Windows 是否依赖外置 Visual C++ 运行库。输出位于 `artifacts/rust-dist/`。打包脚本将应用解压到临时目录，逐个核对文件内容和版本并运行嵌入式控制台、文档与演示服务检查。收齐六份归档后执行 `python3 -X utf8 scripts/rust/package.py --checksums --out 目录` 创建完整的 `SHA256SUMS`。

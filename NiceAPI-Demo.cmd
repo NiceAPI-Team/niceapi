@@ -7,6 +7,11 @@ if exist "%~dp0niceapi.exe" (
   if errorlevel 1 pause
   exit /b
 )
+if exist "%~dp0target\release\niceapi.exe" (
+  "%~dp0target\release\niceapi.exe" --demo
+  if errorlevel 1 pause
+  exit /b
+)
 set "NICE_NODE=node"
 if exist "%~dp0runtime\node.exe" set "NICE_NODE=%~dp0runtime\node.exe"
 "%NICE_NODE%" scripts/demo.js

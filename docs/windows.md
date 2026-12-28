@@ -7,7 +7,7 @@ Get-FileHash -Algorithm SHA256 .\NiceAPI-v0.2.0-alpha.1-windows-x64.zip
 Get-Content .\SHA256SUMS
 ```
 
-核对同名文件后，完整解压到当前用户有写入权限的目录。在解压后的 NiceAPI 文件夹中操作。`BUILD.json` 含版本、代码提交、平台与可执行文件摘要。运行无需安装 Rust、Node.js 或数据库。
+核对同名文件后，完整解压到当前用户有写入权限的目录。在解压后的 NiceAPI 文件夹中操作。`BUILD.json` 含版本、代码提交、平台与可执行文件摘要。原生包已包含网页与 SQLite。Windows MSVC 目标使用[静态 C 运行库](https://doc.rust-lang.org/reference/linkage.html#static-and-dynamic-c-runtimes)。运行无需另装 Rust、Node.js 或 Visual C++ Redistributable。
 
 ## 体验演示
 

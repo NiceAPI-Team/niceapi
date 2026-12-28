@@ -1,0 +1,3 @@
+# Keep the portable Windows binaries independent of a separately installed VC runtime.
+[target.'cfg(all(target_os = "windows", target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
