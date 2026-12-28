@@ -1,0 +1,10 @@
+/niceapi
+/niceapi.exe
+/*.tar.gz
+/NOTICES.txt
+/BUILD.json
+/.niceapi/
+*.xml
+*.secret
+*.dpapi
+.env*
