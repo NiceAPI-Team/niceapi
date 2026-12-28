@@ -1,0 +1,387 @@
+.bill-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: linear-gradient(112deg, var(--blue-low), var(--over));
+  border: 1px solid var(--blue-br);
+}
+.bill-card span,
+.bill-card > div > span {
+  color: var(--blue-ink);
+  font-size: 13px;
+  font-weight: 570;
+}
+.bill-card strong {
+  display: block;
+  font: 680 29px/1.38 var(--head);
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.bill-detail {
+  display: grid;
+  gap: 0;
+}
+.bill-detail > .pair {
+  padding: 11px 0;
+  border-bottom: 1px solid var(--stroke);
+  align-items: center;
+}
+.bill-detail > .pair:first-child {
+  padding-top: 0;
+}
+.bill-detail > .pair small {
+  display: block;
+  margin-top: 4px;
+}
+.route-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 17px;
+  padding-left: 3px;
+  font-size: 13px;
+  color: var(--copy);
+}
+.route-steps > div {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  position: relative;
+}
+.route-steps > div + div:before {
+  content: '';
+  position: absolute;
+  width: 1px;
+  bottom: calc(100% - 9px);
+  height: calc(100% + 14px);
+  left: 4px;
+  background: var(--line);
+}
+.route-steps i {
+  width: 9px;
+  height: 9px;
+  border-radius: 100%;
+  background: var(--blue);
+  position: relative;
+  box-shadow: 0 0 0 3px var(--blue-low);
+  z-index: 1;
+  flex: none;
+}
+.route-steps > div:last-child i {
+  background: #ff914b;
+  box-shadow: 0 0 0 3px var(--warm-low);
+}
+.budget-sum {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font: 660 27px/1.25 var(--head);
+  letter-spacing: -0.03em;
+  flex-wrap: wrap;
+  margin: 1px 0 11px;
+}
+.budget-sum span {
+  color: var(--quiet);
+  font: 500 14px var(--font);
+  letter-spacing: 0;
+}
+.budget-sum small {
+  margin-left: auto;
+  color: var(--blue);
+  font: 600 14px var(--font);
+}
+.plan-mini {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-top: 1px solid var(--stroke);
+  margin-top: 19px;
+  padding-top: 17px;
+}
+.wallet-tools {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.wallet-tools button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 170px;
+  padding: 14px 18px;
+  background: var(--paper);
+  border: 1px solid var(--stroke);
+  border-radius: 13px;
+  font-weight: 560;
+  color: var(--copy);
+}
+.wallet-tools button:hover {
+  color: var(--blue);
+  border-color: var(--blue-br);
+  box-shadow: var(--shade);
+}
+.wallet-tools button svg:first-child {
+  color: var(--blue);
+}
+.wallet-tools button svg:last-child {
+  margin-left: auto;
+  color: var(--ghost);
+}
+.order-filters {
+  padding: 0 19px 15px;
+}
+.order-filters .chips {
+  gap: 4px;
+}
+.order-filters button {
+  padding: 5px 12px;
+  font-size: 13px;
+}
+.payments button {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1.4fr 0.7fr 0.8fr 18px;
+  gap: 15px;
+  width: 100%;
+  text-align: left;
+  padding: 13px 21px;
+  border-top: 1px solid var(--stroke);
+  font-size: 13.5px;
+}
+.payments button:hover {
+  background: var(--over);
+}
+.payments button > div:nth-last-child(2) {
+  text-align: right;
+}
+.payments button > svg {
+  color: var(--ghost);
+}
+.payments small {
+  display: block;
+  font-size: 12px;
+}
+.fund-options {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+.fund-options button,
+.plan-option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  padding: 13px 5px;
+  border: 1px solid var(--line);
+  text-align: center;
+  font-weight: 580;
+}
+.fund-options button[aria-pressed='true'],
+.plan-option[aria-pressed='true'] {
+  border-color: var(--blue);
+  background: var(--blue-low);
+  color: var(--blue-ink);
+}
+.plan-option {
+  padding: 15px;
+  justify-content: space-between;
+  text-align: left;
+  gap: 10px;
+}
+.plan-option p {
+  font-size: 12px;
+  font-weight: 420;
+  margin-top: 4px;
+}
+.plan-option > strong {
+  font-size: 18px;
+}
+.success-state {
+  padding: 18px 0;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  text-align: center;
+  gap: 10px;
+}
+.success-state > span {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: var(--good-low);
+  display: grid;
+  place-items: center;
+  color: var(--good);
+  animation: pop-in 0.5s var(--ease);
+}
+.success-state h2 {
+  font-size: 25px;
+}
+.success-state p {
+  font-size: 13.5px;
+}
+.coupon {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 15px;
+  color: var(--blue-ink);
+  background: var(--blue-low);
+  border-radius: 12px;
+  font-size: 13px;
+}
+.coupon b {
+  margin-left: auto;
+}
+.reward-art p {
+  color: #fffe;
+  margin-top: 5px;
+}
+.week {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 8px 0 6px;
+}
+.week div {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 8px;
+}
+.week span {
+  width: 39px;
+  height: 39px;
+  border-radius: 12px;
+  background: var(--wash);
+  color: var(--quiet);
+  font-size: 13px;
+  display: grid;
+  place-items: center;
+}
+.week .received span {
+  color: var(--blue);
+  background: var(--blue-low);
+}
+.week .now span {
+  background: var(--warm-low);
+  color: var(--warm);
+  border: 1px solid #ff955e55;
+}
+.week .now small {
+  color: var(--warm);
+}
+.rewards .box {
+  display: flex;
+  flex-direction: column;
+}
+.rewards .box .stack {
+  justify-content: space-around;
+  flex: 1;
+}
+.snippet-inline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--stroke);
+  padding: 5px 9px 5px 14px;
+  background: var(--over);
+  border-radius: 11px;
+  min-width: 0;
+}
+.snippet-inline code {
+  flex: 1;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  font: 13px/1.6 var(--mono);
+}
+@media (max-width: 1050px) {
+  .sum-strip {
+    gap: 12px;
+  }
+  .sum-strip .stat-card {
+    padding: 15px;
+  }
+  .sum-strip strong {
+    font-size: 20px;
+  }
+  .week span {
+    width: 33px;
+    height: 33px;
+    border-radius: 10px;
+  }
+  .week small {
+    font-size: 10.5px;
+  }
+}
+@media (max-width: 700px) {
+  .sum-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .sum-strip .stat-card:last-child {
+    grid-column: 1/-1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .sum-strip .stat-card:last-child small {
+    flex-basis: 100%;
+  }
+  .sum-strip .stat-card:last-child strong {
+    margin-top: 0;
+  }
+  .wallet-tools {
+    gap: 7px;
+  }
+  .wallet-tools button {
+    flex-direction: column;
+    min-width: 80px;
+    gap: 7px;
+    padding: 14px 4px;
+    font-size: 12px;
+  }
+  .wallet-tools button svg:last-child {
+    display: none;
+  }
+  .order-filters {
+    padding: 0 14px 12px;
+  }
+  .payments button {
+    padding: 13px 14px;
+    grid-template-columns: minmax(0, 1fr) auto 11px;
+    gap: 7px;
+    font-size: 13px;
+  }
+  .payments code {
+    display: none;
+  }
+  .payments .meta {
+    gap: 8px;
+  }
+  .week {
+    gap: 3px;
+  }
+  .week span {
+    width: 31px;
+    height: 31px;
+  }
+  .week small {
+    font-size: 10px;
+  }
+  .reward-art .ribbon-content {
+    min-height: 205px;
+  }
+  .fund-options button {
+    font-size: 12px;
+  }
+}

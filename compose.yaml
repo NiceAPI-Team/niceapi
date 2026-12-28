@@ -1,7 +1,7 @@
 services:
   gateway:
     build: .
-    image: niceapi:local
+    image: niceapi:rust-local
     init: true
     restart: unless-stopped
     ports:
@@ -21,7 +21,7 @@ services:
       NICEAPI_SETUP_TOKEN: ${NICEAPI_SETUP_TOKEN:-}
       NICEAPI_MASTER_KEY: ${NICEAPI_MASTER_KEY:-}
     volumes:
-      - niceapi-data:/data
+      - niceapi-rust-data:/data
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -29,4 +29,4 @@ services:
       - ALL
     stop_grace_period: 40s
 volumes:
-  niceapi-data:
+  niceapi-rust-data:

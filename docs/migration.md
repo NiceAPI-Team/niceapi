@@ -7,9 +7,9 @@
 请使用自己有权迁移的可信 SQLite 一致性备份，或 JSON 渠道导出。正在运行的 WAL 数据库请先用原有备份流程生成快照，避免只拿主文件遗漏最新事务。只在本机运行离线转换器。
 
 ```sh
-node scripts/migrate.js old-backup.db --group=default
-node scripts/migrate.js old-backup.db --group=default --out=review.niceapi.json
-node scripts/migrate.js channels.json --group=team --out=team.niceapi.json
+./niceapi --migrate old-backup.db --group=default
+./niceapi --migrate old-backup.db --group=default --out=review.niceapi.json
+./niceapi --migrate channels.json --group=team --out=team.niceapi.json
 ```
 
 不传 `--out` 只检查数量和告警。指定新文件时拒绝覆盖。SQLite 使用只读模式，按列读取 `channels` 和 `options` 中列明的价表项。JSON 支持渠道数组、`channels`、`data.items` 或 `items`，可选 `options` 字典或 key/value 数组。JSON 中的密钥字段不输出。清单仍包含内部主机名、路径、模型名和定价。若原站把敏感内容写在备注式渠道名、服务路径或模型名内，先人工清理再迁入。
@@ -19,7 +19,7 @@ node scripts/migrate.js channels.json --group=team --out=team.niceapi.json
 1. 在正式控制台「上游渠道 → 从 New API 迁入」选择 `.niceapi.json`。不要提交原始数据库与原站导出。仅管理员可操作，演示模式不接收外部配置。
 2. 核对分组、域名、协议、上游名与优先级。可添加统一前缀，前缀只影响新站渠道名和对外模型名。冲突、未授权内网来源或格式错误会阻止整批写入。单批上限为 2 MiB、200 个渠道、500 个模型、每模型 32 条线路。
 3. 「确认迁入草稿」创建停用渠道和未发布模型。没有网络探测。按渠道检查 Base URL，配置新密钥或明确选择无认证，再启用和检测。原站的多密钥渠道只迁入一条未配置的渠道，可为其余凭据另建渠道。
-4. 从「模型与定价 → 查看迁入草稿」核对模型类型、售价、线路与调度策略。启用前先用受限项目和小额测试密钥校验。发布同名模型后原草稿移除。放弃迁移时，可丢弃草稿，再归档不使用的渠道。
+4. 从「模型管理 → 迁入草稿」核对模型类型、售价、线路与调度策略。启用前先用受限项目和小额测试密钥校验。发布同名模型后原草稿移除。放弃迁移时，可丢弃草稿，再归档不使用的渠道。
 
 为了避免将受限渠道暴露给其他项目，建议在新安装中完成迁移，或预先核对现有项目和密钥的允许列表。空允许列表包括未来启用的模型。
 
@@ -32,4 +32,4 @@ node scripts/migrate.js channels.json --group=team --out=team.niceapi.json
 
 ## 验证
 
-`node --test test/migrate.test.js` 包含读取前后数据库逐字节比对、分组优先级、敏感字段、重名、隔离、权限和发布测试。在 Windows 上另可用 `node scripts/compare.js <官方版本路径> 8 2 1 --verify-import` 创建一套临时 [v1.0.0-rc.53](https://github.com/QuantumNous/new-api/releases/tag/v1.0.0-rc.53) 实例，验证其实际 SQLite 结构、单条渠道映射和权重。此验证不涵盖其他数据库方言或所有历史版本。
+`npm run check:rust` 包含 Rust 版迁入测试。保留的 Node 基线 `node --test test/migrate.test.js` 包含读取前后数据库逐字节比对、分组优先级、敏感字段、重名、隔离、权限和发布测试。在 Windows 上另可用 `node scripts/compare.js <官方版本路径> 8 2 1 --verify-import` 创建一套临时 [v1.0.0-rc.53](https://github.com/QuantumNous/new-api/releases/tag/v1.0.0-rc.53) 实例，验证其实际 SQLite 结构、单条渠道映射和权重。此验证不涵盖其他数据库方言或所有历史版本。

@@ -1,0 +1,140 @@
+.fld .expiry-trigger {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  justify-content: space-between;
+  gap: 10px;
+  border-radius: 10px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 2px #11244803;
+  color: var(--quiet);
+  font: 500 13.5px/1.45 var(--font);
+  min-height: 40px;
+  padding: 8px 12px;
+  outline: none;
+}
+.expiry-trigger span {
+  flex: 1;
+  text-align: left;
+  color: var(--ink);
+}
+.expiry-trigger svg {
+  transition: transform 0.2s var(--ease);
+}
+.fld .expiry-trigger:hover {
+  background: var(--over);
+}
+.fld .expiry-trigger:is([aria-expanded='true'], :focus-visible) {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 11%, transparent);
+  color: var(--blue);
+}
+.fld .expiry-trigger[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+.pick-pop.expiry-pop {
+  width: min(302px, calc(100vw - 24px));
+  min-width: 0;
+  max-height: calc(100dvh - 22px);
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.expiry-pop .expiry-dialog {
+  padding: 12px;
+  outline: none;
+}
+.expiry-options {
+  display: flex;
+  gap: 5px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--stroke);
+}
+.expiry-options button {
+  flex: 1;
+  text-align: center;
+  white-space: nowrap;
+  background: var(--wash);
+  color: var(--copy);
+  border-radius: 8px;
+  min-height: 32px;
+  font-size: 12px;
+  padding: 0 7px;
+  transition:
+    background-color 0.16s,
+    color 0.16s;
+}
+.expiry-options button:hover,
+.expiry-options button[aria-pressed='true'] {
+  color: var(--blue-ink);
+  background: var(--blue-low);
+}
+.expiry-options button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.expiry-pop .calendar {
+  width: 100%;
+  max-width: none;
+  color: var(--ink);
+  --accent: var(--blue);
+  --accent-foreground: white;
+  --accent-soft: var(--blue-low);
+  --accent-soft-foreground: var(--blue-ink);
+  --default: var(--wash);
+  --accent-hover: var(--blue);
+}
+.expiry-pop .calendar__header {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  align-items: center;
+  margin: 8px 0 10px;
+  padding: 0;
+}
+.expiry-pop .calendar__heading {
+  font: 620 14px/1.5 var(--head);
+  text-align: center;
+  color: var(--ink);
+}
+.expiry-pop .calendar__nav-button {
+  height: 32px;
+  width: 32px;
+  color: var(--copy);
+  border-radius: 8px;
+}
+.expiry-pop .calendar__grid {
+  border: 0;
+  margin: 0;
+}
+.expiry-pop .calendar__cell {
+  height: 36px;
+  width: 36px;
+  max-width: 100%;
+  margin: auto;
+  font: 500 13px/1.4 var(--font);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.expiry-pop .calendar__cell[data-selected='true'] {
+  background: var(--blue);
+  color: white;
+}
+.expiry-pop .calendar__cell[data-disabled='true'] {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+.expiry-pop .calendar__cell[data-today='true']:not([data-selected='true']) {
+  color: var(--blue-ink);
+  background: var(--blue-low);
+}
+.expiry-pop .calendar__header-cell {
+  font: 500 12px/1.5 var(--font);
+  color: var(--quiet);
+}
+.expiry-pop [data-focus-visible='true'] {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}

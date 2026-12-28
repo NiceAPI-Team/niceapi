@@ -1,0 +1,59 @@
+[package]
+name = "niceapi"
+version = "0.2.0-alpha.1"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+description = "NiceAPI self-hosted AI gateway"
+repository = "https://github.com/NiceAPI-Team/niceapi"
+
+[[bin]]
+name = "niceapi"
+path = "gateway/main.rs"
+
+[dependencies]
+aes-gcm = "0.10"
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }
+base64 = "0.22"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10"
+flate2 = "1"
+futures-util = "0.3"
+hmac = "0.12"
+ipnet = "2"
+rand = "0.9"
+regex = "1"
+multer = "3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json", "multipart", "http2"] }
+rusqlite = { version = "0.38", features = ["bundled", "backup", "serde_json"] }
+scrypt = { version = "0.11", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+sha2 = "0.10"
+subtle = "2"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "time", "sync", "io-util"] }
+tokio-stream = "0.1"
+url = "2"
+zeroize = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev]
+debug = 0
+
+[profile.dev.package.scrypt]
+opt-level = 3
+[profile.dev.package.salsa20]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3

@@ -1,0 +1,530 @@
+export type Role = 'self' | 'team' | 'admin'
+export type AccountRole = 'admin' | 'member' | 'viewer'
+export type User = {
+  id: string
+  name: string
+  role: AccountRole
+  project: string | null
+  created: number
+  enabled?: boolean
+}
+export type Session = {
+  user: User | null
+  setup: boolean
+  demo: boolean
+  version: string
+  zone: string
+  csrf?: string
+  statusPage?: boolean
+}
+export type SiteInfo = { name: string; notice: string; intro: string; models: RawModel[] }
+export type Profile = {
+  version: number
+  displayName: string
+  theme: string
+  motion: boolean
+  compact: boolean
+  favorites: string[]
+  project: string
+  start: string
+  budgetAlert: number
+  expiryDays: number
+  balanceAlert: string
+  review: boolean
+  planDays: number
+  range: string
+  avatar: string
+  shortcuts: string[]
+  hiddenNav: string[]
+}
+export type Rate = {
+  mode: 'tokens' | 'free' | 'request' | 'variants'
+  input?: string
+  output?: string
+  read?: string
+  write?: string
+  write1h?: string
+  each?: string
+  tier?: Rate & { above: number }
+  unit?: 'image' | 'second'
+  values?: Record<string, string>
+}
+export type Constraints = { context?: number; output?: number; exclude?: string[] }
+export type Lane = {
+  channel: string
+  upstream: string
+  priority: number
+  weight: number
+  cost?: Rate | null
+  dialect?: string
+  constraints: Constraints
+}
+export type Tuning = {
+  maxLatency?: number
+  minSpeed?: number
+  maxError?: number
+  minSamples?: number
+  window?: number
+  explore?: number
+  firstContentMs?: number
+  allowPreference?: boolean
+  allowCount?: boolean
+  continuationHours?: number
+  vectorSize?: number
+  fallback?: string
+}
+export type RawModel = {
+  name: string
+  kind: string
+  rate: Rate
+  enabled: boolean
+  maxOutput: number
+  nativeCount?: boolean
+  priceId: number
+  routingPreferences: string[]
+  policy?: string
+  attempts?: number
+  lanes?: Lane[]
+  version?: number
+  tuning?: Tuning
+}
+export type Model = RawModel & {
+  id: string
+  logo: string
+  vendor: string
+  type: string
+  input: number
+  context: string
+  info: string
+}
+export type Channel = {
+  id: string
+  name: string
+  provider: string
+  url: string
+  parallel: number
+  timeout: number
+  limits: { rpm: number; tpm: number }
+  enabled: boolean
+  configured: boolean
+  version: number
+  created: number
+}
+export type Metric = {
+  samples: number
+  errorRate: number
+  ttft: number | null
+  tps: number | null
+  response: number | null
+}
+export type Health = {
+  state: string
+  failures: number
+  inFlight: number
+  models: Record<string, Metric>
+  rpm: number
+  tpm: number
+  until: number
+}
+export type Windows = Partial<Record<'day' | 'week' | 'month' | 'lifetime', number>>
+export type Protection = {
+  channels: string[]
+  networks: string[]
+  stateless: boolean
+  batches: boolean
+  secrets: string
+  contact: string
+}
+export type Project = {
+  id: string
+  name: string
+  enabled: boolean
+  budget: number | null
+  created: number
+  version: number
+  usage: { spent: number; held: number }
+  balance: number
+  held: number
+  subscription: null | Subscription
+  wallet: Wallet | null
+  walletVersion: number
+  rules: {
+    models: string[]
+    prepaid: boolean
+    billing: string
+    windows: Windows
+    perKey: Windows
+    parallel: number
+    rpm: number
+    expires: number | null
+    protection: Protection | null
+  }
+}
+export type Key = {
+  id: string
+  name: string
+  prefix: string
+  project: string
+  created: number
+  version: number
+  enabled: boolean
+  models: string[]
+  revoked: number | null
+  lastUsed: number | null
+  expires: number | null
+  period: string
+  budget: number | null
+  spent: number
+  held: number
+  windows: Windows
+  modelCaps: Record<string, number>
+  graceUntil?: number
+  graceUses?: number
+  rpm: number
+  parallel: number
+}
+export type Wallet = { available: number; balance: number; held: number; version: number }
+export type Movement = {
+  id: number
+  actor?: string
+  amount: number
+  at: number
+  balance: number
+  kind: string
+  note?: string
+  ref: string
+}
+export type Terms = {
+  cycle: string
+  hours: number
+  length: number
+  unit: string
+  overage: string
+  quota: number
+  price: number | null
+  windows: Windows
+}
+export type Plan = { id: string; name: string; enabled: boolean; version: number; terms: Terms }
+export type Subscription = {
+  id: string
+  paused?: boolean
+  starts: number
+  ends: number
+  fallback: string
+  active: boolean
+  end: number
+  start: number
+  available: number
+  terms: Terms
+  name: string
+  spent: number
+  held: number
+  version: number
+}
+export type WalletData = {
+  provider?: 'live' | 'test' | null
+  hasOrders: boolean
+  active: boolean
+  project: string
+  wallet: Wallet | null
+  current: Subscription | null
+  plans: Plan[]
+  movements: Movement[]
+  policy: { billing: string; checkout: boolean; plans: boolean; requests: boolean; version: number }
+}
+export type Rewards = {
+  account: { balance: number; earned: number; version: number }
+  bonus: number
+  daily: number
+  eligible: boolean
+  gift: number
+  history: { id: number; kind: string; amount: number; at: number; day: string; balance: number }[]
+  invited: { name: string; created: number; status: string; bonus: number }[]
+  limit: number
+  referrals: boolean
+  signed: boolean
+  today: string
+}
+export type Brief = {
+  id: string
+  charged: number
+  hold: number
+  input: number
+  model: string
+  output: number
+  project: string
+  started: number
+  status: string
+  ttft: number | null
+}
+export type Log = Brief & {
+  cached: number
+  channel?: string
+  channelName?: string
+  cost?: number
+  elapsed: number
+  ended: number
+  endpoint: string
+  error?: string
+  http: number
+  key: string
+  keyName: string
+  outcome: string
+  price: number
+  provider?: string
+  stream: boolean
+  upstream?: string
+  returned?: string
+  reserved: number
+}
+export type Totals = { charged: number; requests: number; tokens: number; latency: number | null }
+export type Desk = {
+  models: (Totals & { model: string })[]
+  monthly: { spent: number; held: number }
+  today: Totals & { successes: number; held: number }
+  series: (Totals & { date: string; day: number })[]
+  recent: Brief[]
+}
+export type SiteSettings = {
+  name: string
+  intro: string
+  notice: string
+  published: boolean
+  version: number
+  models: string[]
+}
+export type RawState = {
+  clock: number
+  date: string
+  zone: string
+  demo: boolean
+  viewerId: string
+  user: User
+  profile: Profile
+  projects: Project[]
+  keys: Key[]
+  models: RawModel[]
+  rewards: Rewards
+  hasReview: boolean
+  hasRequests: boolean
+  desk: Desk
+  maxBody: number
+  channels?: Channel[]
+  health?: Record<string, Health>
+  users?: User[]
+  openAlerts?: number
+  draftCount?: number
+  depositQueue?: number
+  site?: SiteSettings
+}
+export type Settings = {
+  headline: string
+  site: string
+  notice: string
+  showStatus: boolean
+  enablePlugins: boolean
+  publicModels: boolean
+  publicPrice: boolean
+}
+export type State = Omit<
+  RawState,
+  | 'models'
+  | 'user'
+  | 'profile'
+  | 'rewards'
+  | 'desk'
+  | 'users'
+  | 'channels'
+  | 'health'
+  | 'depositQueue'
+  | 'site'
+> & {
+  user: User | null
+  profile: Profile
+  rewards: Rewards | null
+  desk: Desk | null
+  models: Model[]
+  users: User[]
+  channels: Channel[]
+  health: Record<string, Health>
+  depositQueue: number
+  site: SiteSettings
+  settings: Settings
+  project: string
+}
+export const defaultProfile: Profile = {
+  version: 0,
+  displayName: '',
+  theme: 'system',
+  motion: true,
+  compact: false,
+  favorites: [],
+  project: '',
+  start: 'home',
+  budgetAlert: 80,
+  expiryDays: 7,
+  balanceAlert: '0',
+  review: true,
+  planDays: 3,
+  range: '7d',
+  avatar: 'iris',
+  shortcuts: ['keys', 'play', 'models', 'logs'],
+  hiddenNav: [],
+}
+export const defaultSite: SiteSettings = {
+  name: '',
+  intro: '',
+  notice: '',
+  published: false,
+  version: 0,
+  models: [],
+}
+export const brandNames: Record<string, string> = {
+  openai: 'OpenAI',
+  claude: 'Anthropic',
+  gemini: 'Google',
+  deepseek: 'DeepSeek',
+  qwen: 'Qwen',
+  kimi: 'Moonshot',
+  mistral: 'Mistral',
+  flux: 'Black Forest Labs',
+  grok: 'xAI',
+  elevenlabs: 'ElevenLabs',
+  cohere: 'Cohere',
+  meta: 'Meta',
+  zhipu: '智谱 AI',
+  perplexity: 'Perplexity',
+}
+
+export const kinds: Record<string, string> = {
+  chat: '对话',
+  responses: 'Responses',
+  embedding: '向量',
+  completion: '文本补全',
+  image: '图像生成',
+  imageEdit: '图像编辑',
+  speech: '语音合成',
+  transcription: '音频转写',
+  translation: '音频翻译',
+  moderation: '内容审核',
+  rerank: '重排序',
+  video: '视频生成',
+}
+export const policies: Record<string, string> = {
+  adaptive: '智能优选',
+  latency: '低延迟优先',
+  throughput: '生成速度优先',
+  economy: '经济优先',
+  balanced: '均衡负载',
+  weighted: '按权重分流',
+  sticky: '会话保持',
+  cost: '最低采购成本',
+}
+export const periods: Record<string, string> = { day: '每天', week: '每周', month: '每月', lifetime: '累计' }
+export const roles: Record<string, string> = { admin: '平台管理员', member: '项目成员', viewer: '只读成员' }
+export const statuses: Record<string, string> = {
+  ok: '成功',
+  failed: '失败',
+  partial: '输出中断',
+  review: '待核对',
+  cancelled: '已取消',
+  pending: '处理中',
+  queued: '排队中',
+  confirmed: '已核对',
+  resolved: '已恢复',
+  released: '已释放',
+  healthy: '健康',
+  unknown: '待采样',
+  cooling: '冷却中',
+  probe: '待探测',
+  degraded: '不稳定',
+  approved: '已通过',
+  rejected: '已拒绝',
+  disabled: '已停用',
+  running: '运行中',
+  succeeded: '已完成',
+}
+export const number = (n: number) => Number(n || 0).toLocaleString('zh-CN')
+export const short = (n: number) =>
+  n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n)
+export const stamp = (ts?: number | null, full = false) =>
+  ts
+    ? new Date(ts).toLocaleString('zh-CN', {
+        year: full ? 'numeric' : undefined,
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: full ? '2-digit' : undefined,
+        hour12: false,
+      })
+    : '—'
+export const day = (ts = Date.now()) => {
+  const d = new Date(ts)
+  return [
+    d.getFullYear(),
+    String(d.getMonth() + 1).padStart(2, '0'),
+    String(d.getDate()).padStart(2, '0'),
+  ].join('-')
+}
+export const decimal = (n?: number | null) =>
+  n == null ? '' : (n / 1e9).toFixed(9).replace(/0+$/, '').replace(/\.$/, '')
+export const money = (n?: number | null, digits = 4) =>
+  n == null
+    ? '—'
+    : (n < 0 ? '−' : '') +
+      '$' +
+      (Math.abs(n) / 1e9).toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: Math.max(2, n !== 0 && Math.abs(n) < 1000000 ? 9 : digits),
+      })
+export const fmt = (amount: number | string) =>
+  '$' + Number(amount).toLocaleString('en-US', { maximumFractionDigits: 6 })
+export function unit(m: RawModel) {
+  return m.rate.mode === 'tokens'
+    ? '百万输入 tokens'
+    : m.rate.mode === 'request'
+      ? '次'
+      : m.rate.mode === 'variants'
+        ? m.rate.unit === 'second'
+          ? '秒起'
+          : '张起'
+        : '免费'
+}
+export const brand = (name: string) => {
+  const key = name.toLowerCase()
+  if (/gpt|^o[1-9]|dall-e|whisper|openai/.test(key)) return 'openai'
+  if (/claude|anthropic/.test(key)) return 'claude'
+  if (/kimi|moonshot/.test(key)) return 'kimi'
+  if (/gemini|gemma/.test(key)) return 'gemini'
+  if (/llama/.test(key)) return 'meta'
+  return Object.keys(brandNames).find((k) => key.includes(k)) || 'mark'
+}
+export const describe = (m: RawModel): Model => {
+  const logo = brand(m.name),
+    { rate: r } = m
+  const info =
+    r.mode === 'tokens'
+      ? '输入 ' + fmt(r.input || 0) + '，输出 ' + fmt(r.output || 0) + ' / 百万 tokens'
+      : r.mode === 'request'
+        ? '每次调用 ' + fmt(r.each || 0)
+        : r.mode === 'variants'
+          ? Object.keys(r.values || {}).length + ' 种可用规格，按实际选择计费'
+          : '免收调用费用'
+  const context = ['chat', 'responses', 'completion'].includes(m.kind)
+    ? '最多输出 ' + number(m.maxOutput) + ' tokens'
+    : kinds[m.kind]
+  return {
+    ...m,
+    id: m.name,
+    logo,
+    vendor: brandNames[logo] || '自定义模型',
+    type: kinds[m.kind] || m.kind,
+    input: r.values ? Math.min(...Object.values(r.values).map(Number)) : Number(r.input || r.each || 0),
+    context,
+    info,
+  }
+}
+export function options(rows: { id: string; name: string }[]) {
+  return Object.fromEntries(rows.map((r) => [r.id, r.name]))
+}

@@ -1,0 +1,33 @@
+@layer theme, base, components, utilities;
+@import 'tailwindcss' source(none);
+@import 'tw-animate-css';
+@import '@heroui/styles/base' layer(base);
+@import '@heroui/styles/themes/default' layer(theme);
+@import '@heroui/styles/utilities';
+@import '@heroui/styles/variants';
+@import '@heroui/styles/components/button.css' layer(components);
+@import '@heroui/styles/components/switch.css' layer(components);
+@import '@heroui/styles/components/modal.css' layer(components);
+@import '@heroui/styles/components/tabs.css' layer(components);
+@import '@heroui/styles/components/popover.css' layer(components);
+@import '@heroui/styles/components/calendar.css' layer(components);
+@import '@heroui/styles/components/select.css' layer(components);
+@import '@heroui/styles/components/autocomplete.css' layer(components);
+@import '@heroui/styles/components/search-field.css' layer(components);
+@import '@heroui/styles/components/list-box.css' layer(components);
+@import '@heroui/styles/components/list-box-item.css' layer(components);
+@import '@heroui/styles/components/dropdown.css' layer(components);
+@import '@heroui/styles/components/menu.css' layer(components);
+@import '@heroui/styles/components/menu-item.css' layer(components);
+@import './node_modules/basecoat-css/dist/components/select.css';
+@import './node_modules/basecoat-css/dist/components/dropdown-menu.css';
+@import './node_modules/basecoat-css/dist/components/table.css';
+@import './node_modules/basecoat-css/dist/components/sidebar.css';
+@import './node_modules/basecoat-css/dist/components/button.css';
+@import './node_modules/basecoat-css/dist/components/button-group.css';
+@theme inline {
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--quiet);
+  --color-ring: var(--blue);
+  --color-destructive: var(--bad);
+}

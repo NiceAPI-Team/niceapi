@@ -1,0 +1,308 @@
+import { useState } from 'react'
+import {
+  ArrowRight,
+  ArrowUpRight,
+  ChevronRight,
+  Menu,
+  X,
+  Sparkles,
+  Code2,
+  BookOpen,
+  UsersRound,
+  Check,
+  Terminal,
+  MonitorCog,
+} from 'lucide-react'
+import { useSite } from './brain'
+import { AccountMenu } from './actions'
+import { unit, fmt, type Model, type Role } from './data'
+import { B, Brand, IconBtn, ThemeBtn, Avatar, cx, Label, Logo, Seg, LinkBtn, art } from './ui'
+import { Panorama, Crystal, tilt } from './visual'
+export const publicNav: Record<string, string> = {
+  '': '首页',
+  models: '模型广场',
+  plugins: '插件中心',
+  docs: '开发文档',
+  status: '服务状态',
+}
+export function PublicHeader() {
+  const { go, s, role, base, pop, access, workspace, navOpen, setNav, session } = useSite()
+  const pages = Object.entries(publicNav).filter(([k]) =>
+    k === 'status'
+      ? s.settings.showStatus
+      : k === 'plugins'
+        ? s.settings.enablePlugins
+        : k === 'models'
+          ? s.settings.publicModels
+          : true,
+  )
+  return (
+    <header className="site-nav">
+      <div className="wrap public-row">
+        <Brand />
+        <nav className={cx('site-links', navOpen && 'mobile-open')} aria-label="网站导航">
+          {pages.map(([path, title]) => (
+            <a
+              key={path}
+              aria-current={path === base ? 'page' : undefined}
+              href={'#/' + path}
+              onClick={(e) => {
+                e.preventDefault()
+                go(path)
+              }}
+            >
+              {title}
+            </a>
+          ))}
+        </nav>
+        <div className="top-tools">
+          <ThemeBtn />
+          <span className="sep" />
+          {role ? (
+            <>
+              <AccountMenu className="account-pill" label="账户菜单" right>
+                <Avatar name={s.user?.name || 'N'} tone={role === 'admin' ? 'violet' : 'sky'} size={32} />
+              </AccountMenu>
+              <B size="md" end={ArrowUpRight} onClick={() => workspace()}>
+                {role === 'admin' ? '管理后台' : '工作台'}
+              </B>
+            </>
+          ) : (
+            <>
+              <B variant="ghost" onClick={() => pop('login')}>
+                {session.setup ? '初始化' : '登录'}
+              </B>
+              <B end={ArrowUpRight} onClick={() => access('home')}>
+                {session.demo ? '体验工作台' : '进入控制台'}
+              </B>
+            </>
+          )}
+          <IconBtn
+            label={navOpen ? '收起导航' : '展开导航'}
+            icon={navOpen ? X : Menu}
+            className="mobile-toggle"
+            onClick={() => setNav(!navOpen)}
+          />
+        </div>
+      </div>
+    </header>
+  )
+}
+export function SiteFooter() {
+  const { go, s, pop } = useSite()
+  return (
+    <footer className="site-foot">
+      <div className="wrap">
+        <Brand />
+        <span>© 2026 NiceAPI</span>
+        <div className="foot-links">
+          <button onClick={() => go('docs')}>开发文档</button>
+          <button onClick={() => go('quota')}>密钥用量</button>
+          {s.settings.showStatus && <button onClick={() => go('status')}>服务状态</button>}
+          <button onClick={() => pop('about')}>关于本站</button>
+        </div>
+      </div>
+    </footer>
+  )
+}
+export function ModelTile({ m }: { m: Model }) {
+  const { pop, s, role } = useSite()
+  return (
+    <button className="public-model" onClick={() => pop('model', m.id)}>
+      <span className="model-row">
+        <Logo name={m.logo} size={38} />
+        <span>
+          <strong>{m.name}</strong>
+          <small>{m.vendor}</small>
+        </span>
+        <ArrowUpRight size={18} />
+      </span>
+      <p>{m.info}</p>
+      <div className="row justify-between">
+        <Label>{m.type}</Label>
+        <span className="price-text">
+          {s.settings.publicPrice || role ? (
+            <>
+              <b>{fmt(m.input)}</b> / {unit(m)}
+            </>
+          ) : (
+            '登录查看价格'
+          )}
+        </span>
+      </div>
+    </button>
+  )
+}
+export function Home() {
+  const { go, access, pop, s, role } = useSite()
+  const featured = s.models.filter((m) => m.enabled).slice(0, 4)
+  const [scene, choose] = useState<Role>('self')
+  const info = {
+    self: {
+      title: '从一次调用开始',
+      icon: Code2,
+      text: '先在线试用和比较回答，再选择模型、生成密钥，复制配置到你的应用。',
+      links: ['跨模型对比', '创建专属密钥', '按笔查账'],
+      cta: '体验个人工作台',
+    },
+    team: {
+      title: '让项目各有预算',
+      icon: UsersRound,
+      text: '把调用、密钥和费用归到具体项目，为不同成员分配权限，一起管理用量。',
+      links: ['独立项目额度', '精细成员授权', '团队统一账单'],
+      cta: '进入团队空间',
+    },
+    admin: {
+      title: '先看影响，再改策略',
+      icon: MonitorCog,
+      text: '查看每条线路的延迟与生成速度，预演故障切换，定价前先核对近期用量。',
+      links: ['智能线路调度', '定价影响预览', '敏感信息保护'],
+      cta: '体验管理后台',
+    },
+  }[scene]
+  return (
+    <main className="landing">
+      <section className="front-hero">
+        <div className="hero-message wrap">
+          <button className="announcement" onClick={() => (s.settings.notice ? pop('notice') : pop('tour'))}>
+            <span className="mini-spark">
+              <Sparkles size={13} />
+            </span>
+            {String(s.settings.notice || '智能路由，自动优选更快的线路')}
+            <ChevronRight size={14} />
+          </button>
+          <h1>
+            {['一个接口，连接主流大模型', '让每一次调用，都更好'].includes(String(s.settings.headline)) ? (
+              <>
+                让每一次调用，
+                <span>
+                  都<em>更好</em>
+                  <i />
+                </span>
+              </>
+            ) : (
+              <>
+                {String(s.settings.headline)}
+                <i />
+              </>
+            )}
+          </h1>
+          <p>
+            一个接口，接入 OpenAI、Claude、Gemini 与 DeepSeek。
+            <wbr />
+            自动优选线路，每笔费用清晰可查。
+          </p>
+          <div className="cta-row">
+            <B size="lg" end={ArrowRight} onClick={() => access('home')}>
+              {role ? '进入' + (role === 'admin' ? '管理后台' : '工作台') : '开始使用'}
+            </B>
+            <B variant="border" size="lg" icon={BookOpen} onClick={() => go('docs')}>
+              接入指南
+            </B>
+          </div>
+        </div>
+        <Panorama />
+      </section>
+      {s.settings.publicModels && featured.length > 0 ? (
+        <section className="wrap popular">
+          <div className="block-head">
+            <h2>热门模型</h2>
+            <LinkBtn onClick={() => go('models')}>全部模型</LinkBtn>
+          </div>
+          <div className="model-strip">
+            {featured.map((m) => (
+              <ModelTile m={m} key={m.id} />
+            ))}
+          </div>
+        </section>
+      ) : null}
+      <section className="wrap scene-show">
+        <div className="block-head">
+          <h2>适合你的工作方式</h2>
+          <Seg
+            name="工作场景"
+            value={scene}
+            options={{ self: '个人开发', team: '团队协作', admin: '平台运营' }}
+            onChange={choose}
+          />
+        </div>
+        <div className="scene-panel" key={scene}>
+          <div>
+            <span className="icon-tile">
+              <info.icon size={21} />
+            </span>
+            <h3>{info.title}</h3>
+            <p>{info.text}</p>
+            <div className="list-check">
+              {info.links.map((t) => (
+                <span key={t}>
+                  <Check size={14} />
+                  {t}
+                </span>
+              ))}
+            </div>
+            <B end={ArrowRight} onClick={() => access('home', scene)}>
+              {s.demo ? info.cta : role ? '前往控制台' : '开始使用'}
+            </B>
+          </div>
+          <div className="scene-graphic" {...tilt()}>
+            <img src={art[scene === 'admin' ? 'white-trace' : 'weave']} alt="" />
+            {scene === 'self' ? (
+              <div className="scene-code">
+                <b>
+                  <Terminal size={17} /> Python
+                </b>
+                <code>
+                  <span>from</span> openai <span>import</span> OpenAI
+                  <br />
+                  <br />
+                  client = OpenAI(
+                  <br />
+                  　base_url=<i>"{location.origin}/v1"</i>
+                  <br />)<br />
+                  client.chat.completions.create(
+                  <br />
+                  　model=<i>"{featured[0]?.id || 'model'}"</i>,<br />
+                  　messages=messages
+                  <br />)
+                </code>
+              </div>
+            ) : scene === 'team' ? (
+              <div className="scene-projects">
+                {[
+                  { id: 'web', name: '官网智能助手', used: 58, budget: 100 },
+                  { id: 'docs', name: '内容生产', used: 47, budget: 100 },
+                  { id: 'lab', name: '产品实验室', used: 33, budget: 100 },
+                ].map((p) => (
+                  <div key={p.id}>
+                    <b>{p.name}</b>
+                    <small>{Math.round((p.used / p.budget) * 100)}%</small>
+                    <div className="meter">
+                      <i style={{ width: Math.min(100, (p.used / p.budget) * 100) + '%' }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <button onClick={() => pop('tour')} className="scene-logo">
+                <Crystal />
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+      <section className="wrap site-prompt">
+        <div className="invite-pane">
+          <img alt="" src={art.ribbon} />
+          <div>
+            <h2>下一个想法，用 NiceAPI 试试。</h2>
+            <p>选一个模型，把第一条请求跑起来。</p>
+          </div>
+          <B onClick={() => access(role ? 'home' : 'start')} size="lg" variant="border" end={ArrowUpRight}>
+            开始使用
+          </B>
+        </div>
+      </section>
+    </main>
+  )
+}

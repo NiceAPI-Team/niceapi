@@ -1,10 +1,14 @@
 # Third-party notices
 
+## Rust and web distributions
+
+The native archives contain `NOTICES.txt` for the Rust dependencies, toolchain notices and web assets. See [Cargo.lock](Cargo.lock) and [web/package-lock.json](web/package-lock.json) for the locked versions. The web build includes React, HeroUI, Basecoat, Tailwind CSS, Lucide icons and selected provider marks from Lobe Icons. Provider names and marks identify compatible services. Their owners retain their respective rights.
+
 ## qrcode-generator 2.0.4
 
 [Source project](https://github.com/kazuhikoarase/qrcode-generator) · [npm version](https://www.npmjs.com/package/qrcode-generator/v/2.0.4)
 
-The optional authenticator setup dialog uses a local copy of `dist/qrcode.mjs` as `public/qrcode.js`. Only whitespace and the license notice were adjusted. Original distribution file SHA-256 is `ea91d7118a5395289170da848b7c6758b996163bfbccf312591ab65a4911b7c0`.
+The optional authenticator and invitation dialogs use a local copy of `dist/qrcode.mjs` as `public/qrcode.js`. Only whitespace and the license notice were adjusted. Original distribution file SHA-256 is `ea91d7118a5395289170da848b7c6758b996163bfbccf312591ab65a4911b7c0`.
 
 ### MIT License
 

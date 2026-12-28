@@ -1,6 +1,6 @@
 # 帮助改进 NiceAPI
 
-首个 Alpha 版本最希望验证的是一次完整操作。请告诉我们你当时想完成什么、实际发生了什么、哪一步让你不确定。
+Rust Alpha 版本最希望验证的是一次完整操作。请告诉我们你当时想完成什么、实际发生了什么、哪一步让你不确定。
 
 ## 提交反馈
 
@@ -18,18 +18,17 @@
 
 ## 本机验证
 
-在仓库根目录，使用 Node.js 24.14 或更新的 24.x。
+安装带 rustfmt 和 Clippy 的稳定版 Rust、原生 C/C++ 构建工具及 Node.js 24.14+ 的 24.x。在仓库根目录执行以下命令。脚本使用临时数据与模拟上游，无需供应商密钥。
 
 ```sh
-node scripts/demo.js
+npm ci --prefix web
+npm run check:rust
+./target/debug/niceapi --demo
 ```
 
-在另一个终端中运行以下命令。测试使用独立的本机上游，无需厂商密钥。
+`npm run check:rust -- --release` 测试优化构建。修改共用的 SQLite 或 OpenAPI 定义后，运行 `node scripts/rust-schema.mjs` 或 `node scripts/rust-openapi.mjs` 更新对应生成文件并检查差异。`npm test` 与 `npm run smoke` 验证保留的 Node 基线。性能对照见[复测说明](docs/rust.md#性能对照)。
 
-```sh
-npm test
-npm run smoke
-```
+可选的 `npm run test:ui:rust` 使用已安装的 Playwright 和 Chromium，自动创建临时演示实例，检查选择器、移动端、接口预估、上传时机、批处理和身份隔离。默认使用 debug 产物。设置 `NICEAPI_BIN` 可指定 release 可执行文件，设置 `NICEAPI_CHROMIUM` 可选择浏览器。可选工具请安装在独立的测试环境中。
 
 修改协议或账单逻辑时，覆盖正常返回、中断和重复操作。修改控制台时，请检查移动端、明暗主题、键盘焦点和空状态。可选验证方法见 [README](README.md#开发与验证)。
 

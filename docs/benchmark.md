@@ -1,5 +1,7 @@
 # 本机对照记录
 
+> 本页保留 Node 版本的历史测量。当前的 [Rust 与 Node 对照](rust.md#性能对照)使用新的独立协议，请勿直接混合两组数字。
+
 本页记录多次 Windows x64 单机测试。对照使用 [New API v1.0.0-rc.53](https://github.com/QuantumNous/new-api/releases/tag/v1.0.0-rc.53) 官方发行包，与[研究记录](research.md)阅读的 main 分支快照不同。测量使用内置 SQLite 和本机模拟上游，结果只适用于本次配置。
 
 ## 如何解读

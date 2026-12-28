@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       portable:
-        description: 'Check all portable packages on native runners'
+        description: 'Build and verify the six native Rust packages'
         required: false
         default: false
         type: boolean
@@ -14,7 +14,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,74 +23,85 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Node contracts and HTTP smoke
+      - name: Legacy Node contracts
         run: |
           npm test
           npm run smoke
-      - name: Validate container with a disposable database
+      - name: Verify Docker images and isolated storage
         run: |
           set -euo pipefail
           docker compose config --quiet
+          docker compose -f compose.node.yaml config --quiet
+          docker build --file Dockerfile.node --tag niceapi:legacy .
+          docker run --name niceapi-legacy --rm -d -p 127.0.0.1:4196:4198 --read-only --cap-drop ALL niceapi:legacy
+          curl --retry-all-errors --retry 12 --retry-delay 1 --max-time 4 -fsS http://127.0.0.1:4196/healthz
+          docker exec niceapi-legacy node scripts/check.js
+          docker stop niceapi-legacy
           docker build --tag niceapi:ci .
           docker run --name niceapi-check --rm -d -p 127.0.0.1:4198:4198 --read-only --cap-drop ALL niceapi:ci
           trap 'docker stop niceapi-check >/dev/null' EXIT
           curl --retry-all-errors --retry 12 --retry-delay 1 --max-time 4 -fsS http://127.0.0.1:4198/healthz
-          docker exec niceapi-check node scripts/check.js
+          docker exec niceapi-check niceapi --health
+          docker exec niceapi-check niceapi --check
           curl -fsS http://127.0.0.1:4198/ | grep -q 'NiceAPI'
-          docker exec niceapi-check node scripts/backup.js create /data/backups
-          docker exec niceapi-check node scripts/backup.js verify /data
-          docker exec niceapi-check sh -c 'node scripts/backup.js restore /data/backups/* /data/recovered /data/master.key'
-          docker exec niceapi-check node scripts/backup.js verify /data/recovered
+          docker exec niceapi-check niceapi --backup /data/backups/first
+          docker exec niceapi-check niceapi --verify /data/backups/first
+          docker exec niceapi-check niceapi --restore /data/backups/first /data/recovered /data/master.key
+          docker exec -e NICEAPI_DATA=/data/recovered niceapi-check niceapi --check
 
-  portable:
-    if: inputs.portable
+  native:
+    name: Rust · ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            target: linux-x64
-            archive: node-v24.19.0-linux-x64.tar.xz
-          - os: macos-latest
-            target: macos-arm64
-            archive: node-v24.19.0-darwin-arm64.tar.gz
-          - os: ubuntu-24.04-arm
-            target: linux-arm64
-            archive: node-v24.19.0-linux-arm64.tar.xz
-          - os: macos-15-intel
-            target: macos-x64
-            archive: node-v24.19.0-darwin-x64.tar.gz
-          - os: windows-latest
-            target: windows-x64
-            archive: win-x64/node.exe
-          - os: windows-11-arm
-            target: windows-arm64
-            archive: win-arm64/node.exe
+        include: ${{ fromJSON(inputs.portable && '[{"os":"ubuntu-latest","target":"linux-x64"},{"os":"macos-latest","target":"macos-arm64"},{"os":"ubuntu-24.04-arm","target":"linux-arm64"},{"os":"macos-15-intel","target":"macos-x64"},{"os":"windows-latest","target":"windows-x64"},{"os":"windows-11-arm","target":"windows-arm64"}]' || '[{"os":"ubuntu-latest","target":"linux-x64"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build and verify isolated portable runtime
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Use stable Rust with lint tools
         shell: bash
         env:
-          NODE_ARCHIVE: ${{ matrix.archive }}
-          NICE_TARGET: ${{ matrix.target }}
+          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          mkdir -p artifacts/cache artifacts/unpack
-          fetch() {
-            curl --fail --silent --show-error --location --proto '=https' --retry 2 --max-time 120 "$1" -o "$2"
-          }
-          fetch "https://nodejs.org/dist/v24.19.0/$NODE_ARCHIVE" "artifacts/cache/${NODE_ARCHIVE/\//-}"
-          if [[ "$NICE_TARGET" == windows-* ]]; then
-            fetch "https://raw.githubusercontent.com/nodejs/node/v24.19.0/LICENSE" artifacts/cache/LICENSE
-            python -X utf8 scripts/distribute.py --cache artifacts/cache --target "$NICE_TARGET"
-            python -X utf8 -m zipfile -e artifacts/dist/*.zip artifacts/unpack
-          else
-            python3 scripts/distribute.py --cache artifacts/cache --target "$NICE_TARGET"
-            tar -xzf artifacts/dist/*.tar.gz -C artifacts/unpack
+          toolchain=stable
+          if [[ "$TARGET" == windows-arm64 ]]; then toolchain=stable-aarch64-pc-windows-msvc; fi
+          rustup toolchain install "$toolchain" --profile minimal --component rustfmt,clippy --no-self-update
+          rustup override set "$toolchain"
+          rustc -vV
+      - name: Check the console, storage, live HTTP and release binary
+        shell: bash
+        env:
+          FULL: ${{ inputs.portable }}
+        run: |
+          set -euo pipefail
+          npm ci --prefix web --no-audit --no-fund
+          if [[ "$FULL" == true ]]; then npm run check:rust -- --release
+          else npm run check:rust
           fi
-          cd artifacts/unpack/NiceAPI
-          ./runtime/node ../../../scripts/verify-portable.cjs
+      - name: Verify unpacked binary, licenses and API
+        if: inputs.portable
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          PY=python3
+          if [[ "$TARGET" == windows-* ]]; then PY=python; fi
+          "$PY" -X utf8 scripts/rust/package.py --target "$TARGET"
+      - name: Retain only the tested native archive
+        if: inputs.portable
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: niceapi-${{ matrix.target }}
+          path: artifacts/rust-dist/NiceAPI-v*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

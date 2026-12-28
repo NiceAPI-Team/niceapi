@@ -1,0 +1,496 @@
+use crate::{
+    access,
+    auth::{self, Session},
+    catalog, commerce,
+    db::{Store, date, now},
+    error::{Error, Result, choice, flag, number, strings, text},
+    ledger, mfa,
+    money::{self, Usage},
+    network::header,
+    plans, rewards,
+    routing::{self, RouteQuery},
+    server::{App, Query},
+};
+use axum::{
+    Json,
+    http::HeaderMap,
+    response::{IntoResponse, Response},
+};
+use rusqlite::params;
+use serde_json::{Value as V, json};
+
+fn profile(db: &Store, user: &Session) -> Result<V> {
+    let mut v = json!({"version":0,"displayName":"","theme":"system","motion":true,"compact":false,"favorites":[],"project":"","start":"desk","budgetAlert":80,"expiryDays":7,"balanceAlert":"0","review":true,"planDays":3,"range":"7d","avatar":"iris","shortcuts":["keys","play","catalog","logs"],"hiddenNav":[]});
+    if let V::Object(data) = db.setting(&format!("profile:{}", user.id))? {
+        v.as_object_mut().unwrap().extend(data)
+    }
+    Ok(v)
+}
+fn set_profile(db: &Store, s: &Session, d: &V) -> Result<V> {
+    let mut next = profile(db, s)?;
+    catalog::revision(&next, d)?;
+    next["version"] = json!(next["version"].as_i64().unwrap_or(0) + 1);
+    for key in [
+        "displayName",
+        "avatar",
+        "start",
+        "range",
+        "project",
+        "defaultModel",
+        "balanceAlert",
+    ] {
+        if let Some(value) = d.get(key) {
+            let v = value
+                .as_str()
+                .filter(|t| {
+                    t.chars().count() <= if key == "displayName" { 48 } else { 160 }
+                        && !t.chars().any(char::is_control)
+                })
+                .ok_or_else(|| Error::invalid("偏好设置格式有误"))?;
+            if key == "project" && !v.is_empty() {
+                s.scope(v)?;
+                if !db.exists("SELECT 1 FROM projects WHERE id=?", [v])? {
+                    return Err(Error::missing());
+                }
+            }
+            if key == "balanceAlert" {
+                money::budget(value)?;
+            }
+            next[key] = json!(v)
+        }
+    }
+    if let Some(theme) = d["theme"].as_str() {
+        next["theme"] = json!(choice(theme, &["light", "dark", "system", "auto"])?)
+    }
+    for key in ["motion", "compact", "review", "hideBalance"] {
+        if d.get(key).is_some() {
+            next[key] = json!(flag(d, key, false)?)
+        }
+    }
+    for key in ["favorites", "hiddenNav", "shortcuts"] {
+        if d.get(key).is_some() {
+            next[key] = json!(strings(&d[key], 200)?)
+        }
+    }
+    for key in ["budgetAlert", "expiryDays", "planDays"] {
+        if d.get(key).is_some() {
+            next[key] = json!(number(d, key, 0, 0, 100)?)
+        }
+    }
+    db.set(&format!("profile:{}", s.id), &next)?;
+    db.audit(
+        &s.name,
+        "profile.update",
+        &s.id,
+        json!({"version":next["version"]}),
+    )?;
+    Ok(next)
+}
+fn homepage(db: &Store) -> Result<V> {
+    let v = db.setting("landingPage")?;
+    Ok(if v.is_null() {
+        json!({"version":0,"published":false,"name":"","intro":"","notice":"","models":[]})
+    } else {
+        v
+    })
+}
+fn set_home(db: &Store, s: &Session, d: &V) -> Result<V> {
+    let old = homepage(db)?;
+    catalog::revision(&old, d)?;
+    let names = strings(&d["models"], 36)?;
+    let mut v = json!({"published":flag(d,"published",false)?,"version":old["version"].as_i64().unwrap_or(0)+1,"models":names,"updated":now()});
+    for name in names {
+        if v["published"] == true
+            && !db.exists(
+                "SELECT 1 FROM models WHERE name=? AND enabled AND NOT archived",
+                [name],
+            )?
+        {
+            return Err(Error::invalid("仅允许展示已启用的模型"));
+        }
+    }
+    for (key, len) in [("name", 36), ("intro", 140), ("notice", 260)] {
+        let input = d[key].as_str().unwrap_or("").trim();
+        if input.chars().count() > len || input.chars().any(char::is_control) {
+            return Err(Error::invalid("首页文案过长或包含控制字符"));
+        }
+        v[key] = json!(crate::status::clean(input, len)?);
+    }
+    db.set("landingPage", &v)?;
+    db.audit(
+        &s.name,
+        "site.update",
+        "home",
+        json!({"published":v["published"]}),
+    )?;
+    Ok(v)
+}
+fn public_site(db: &Store) -> Result<V> {
+    let site = homepage(db)?;
+    let mut models = vec![];
+    if site["published"] != true {
+        return Ok(json!({"name":"","intro":"","notice":"","models":[]}));
+    }
+    for name in strings(&site["models"], 36)? {
+        if let Ok(m) = catalog::get(db, &name)
+            && m["enabled"] == true
+        {
+            let mut v = catalog::public_model(&m);
+            v["price"] = m["rate"].clone();
+            models.push(v)
+        }
+    }
+    Ok(json!({"name":site["name"],"notice":site["notice"],"intro":site["intro"],"models":models}))
+}
+fn state(db: &Store, app: &App, s: &Session) -> Result<V> {
+    let root = s.is_admin();
+    let rules = access::rules(db, s.project())?;
+    let mut catalog = vec![];
+    for mut m in catalog::models(db)? {
+        if root {
+            m["routingPreferences"] = json!(catalog::preferences(&m));
+            catalog.push(m)
+        } else if m["enabled"] == true
+            && access::includes(&rules["models"], m["name"].as_str().unwrap())
+        {
+            catalog.push(catalog::public_model(&m))
+        }
+    }
+    let scope = if root { None } else { s.project.as_deref() };
+    let mut v = json!({"clock":now(),"date":date(now(),db.zone),"zone":db.zone.name(),"demo":app.cfg.demo,"maxBody":app.cfg.limit,
+        "viewerId":s.id,"user":s.user(),"profile":profile(db,s)?,"projects":access::projects(db,s)?,"keys":access::keys(db,s)?,"models":catalog,
+        "rewards":rewards::state(db,s)?,"hasReview":db.exists("SELECT 1 FROM requests WHERE status='review' AND (?1 IS NULL OR project=?1)",[scope])?,
+        "hasRequests":db.exists("SELECT 1 FROM requests WHERE ?1 IS NULL OR project=?1",[scope])?,"desk":crate::reports::desk(db,scope)?});
+    if root {
+        v["channels"] = json!(catalog::channels(db)?);
+        v["health"] = app.routes.health();
+        v["users"]=json!(db.all("SELECT id,name,role,project,enabled AS 'enabled:bool',created FROM users ORDER BY created DESC",[])?);
+        v["openAlerts"]=json!(db.scalar("SELECT count(*) FROM incidents WHERE resolved IS NULL AND owner IS NULL AND muted IS NULL",[])?);
+        v["draftCount"] = json!(db.scalar("SELECT count(*) FROM model_drafts", [])?);
+        v["depositQueue"] = json!(db.scalar(
+            "SELECT count(*) FROM deposits WHERE status IN ('pending','review')",
+            []
+        )?);
+        v["site"] = homepage(db)?;
+    }
+    Ok(v)
+}
+fn read(db: &Store, app: &App, s: &Session, p: &str, q: &Query) -> Result<V> {
+    let project = q
+        .get("project")
+        .map(String::as_str)
+        .filter(|x| !x.is_empty())
+        .unwrap_or_else(|| s.project());
+    s.scope(project)?;
+    match p {
+        "state" => return state(db, app, s),
+        "profile" => return profile(db, s),
+        "security" => return mfa::info(db, s),
+        "projects" => return Ok(json!(access::projects(db, s)?)),
+        "keys" => return Ok(json!(access::keys(db, s)?)),
+        "rewards" => return rewards::state(db, s),
+        "desk" | "summary" | "usage" => {
+            return crate::reports::desk(
+                db,
+                if s.is_admin() && !q.contains_key("project") {
+                    None
+                } else {
+                    Some(project)
+                },
+            );
+        }
+        "commerce" | "wallet" => {
+            return commerce::detail(db, s, project, crate::checkout::mode(app));
+        }
+        "deposits" => return commerce::deposits(db, s),
+        "subscriptions" => return plans::timeline(db, s, project),
+        _ => {}
+    }
+    s.admin()?;
+    if let Some(id) = p.strip_prefix("alerts/") {
+        return crate::alerts::detail(db, id);
+    }
+    let count = |key: &str| {
+        q.get(key)
+            .and_then(|x| x.parse::<i64>().ok())
+            .unwrap_or(i64::MAX)
+    };
+    match p{
+        "pricing"=>crate::pricing::history(db,q),
+        _ if p.starts_with("pricing/")=>crate::pricing::detail(db,&p[8..]),
+        "status-page"=>crate::status::settings(db),
+        "monitor"=>crate::monitor::status(db,q.get("id")),
+        "audit"=>{
+            let subject=q.get("subject");
+            let search=q.get("q").map(|v|v.trim()).filter(|v|!v.is_empty());
+            if search.is_some_and(|x|x.len()>256){return Err(Error::invalid("搜索内容过长"))}
+            let mut rows=db.all("SELECT id,at,actor,action,subject,detail AS 'detail:json' FROM audit WHERE id<?1 AND (?2 IS NULL OR subject=?2) AND (?3 IS NULL OR instr(lower(actor||' '||action||' '||subject),lower(?3))) ORDER BY id DESC LIMIT 101",params![count("before"),subject,search])?;
+            let more=rows.len()>100;
+            rows.truncate(100);
+            Ok(json!({"rows":rows,"more":more}))
+        }
+        "channels"=>Ok(json!(catalog::channels(db)?)),
+        "models"=>Ok(json!(catalog::models(db)?)),
+        "models/versions"|"models/history"=>{
+            let name=q.get("name").ok_or_else(Error::missing)?;
+            let sql=if p=="models/history"{"SELECT id,model,rate AS 'rate:json',at,actor,reason FROM prices WHERE model=? ORDER BY id DESC LIMIT 100"}else{"SELECT model,revision,spec AS 'spec:json',at,actor,reason FROM model_versions WHERE model=? ORDER BY revision DESC LIMIT 100"};
+            Ok(json!(db.all(sql,[name])?))
+        },
+        "users"=>Ok(json!(db.all("SELECT id,name,role,project,enabled AS 'enabled:bool',created FROM users ORDER BY created DESC",[])?)),
+        "plans"=>Ok(json!(plans::list(db,false)?)),
+        "health"=>Ok(app.routes.health()),
+        "alerts"=>crate::alerts::history(db,app,q),
+        "imports"=>crate::imports::drafts(db),
+        "inventory"=>crate::inventory::detail(db,q.get("channel").ok_or_else(Error::missing)?),
+        "homepage"=>homepage(db),
+        "reward-program"=>rewards::program(db),
+        "invitations"=>Ok(json!(db.all("SELECT id,project,role,created,expires,used,member,revoked FROM invitations ORDER BY created DESC LIMIT 200",[])?)),
+        "vouchers"=>Ok(json!(db.all("SELECT id,prefix,amount,project,created,expires,claimed,claimant,target,revoked FROM vouchers ORDER BY created DESC LIMIT 200",[])?)),
+        "referrals"=>Ok(json!(db.all("SELECT r.id,r.created,r.gift,r.bonus,i.name inviter,n.name entrant,p.name project,p.budget,pr.models AS 'models:json' FROM referrals r JOIN users i ON i.id=r.inviter JOIN users n ON n.id=r.entrant JOIN projects p ON p.id=r.project JOIN project_rules pr ON pr.project=p.id WHERE status='pending' ORDER BY r.created LIMIT 100",[])?)),
+        _=>Err(Error::missing())
+    }
+}
+pub(crate) fn simulate(db: &Store, app: &App, d: &V) -> Result<V> {
+    let mut m = catalog::get(db, text(d, "model", 160)?)?;
+    if let Some(tuning) = d.get("tuning") {
+        m["tuning"] = catalog::tuning(tuning)?
+    }
+    let policy = choice(
+        d["policy"]
+            .as_str()
+            .or(m["policy"].as_str())
+            .unwrap_or("adaptive"),
+        &catalog::POLICIES,
+    )?;
+    let spec = d["spec"]
+        .as_str()
+        .or_else(|| {
+            m["rate"]["values"]
+                .as_object()?
+                .keys()
+                .next()
+                .map(String::as_str)
+        })
+        .unwrap_or("");
+    let qty = if m["rate"]["unit"] == "second" {
+        number(d, "quantity", 5, 4, 30)?
+    } else {
+        1
+    };
+    let lanes = routing::lanes(db, &m, None, spec, qty)?;
+    let tried = strings(&d["exclude"], 32)?.into_iter().collect();
+    let sample = if d["sample"].is_object() {
+        Usage::parse(&d["sample"])?
+    } else {
+        Usage {
+            input: 1000,
+            output: 300,
+            ..Usage::default()
+        }
+    };
+    app.routes.preview(&RouteQuery {
+        model: &m,
+        policy,
+        lanes: &lanes,
+        stream: flag(d, "stream", true)?,
+        sample,
+        tried: &tried,
+        seed: d["session"].as_str().unwrap_or(""),
+        exclusions: &Default::default(),
+        ceiling: None,
+    })
+}
+fn write(db: &Store, app: &App, s: &Session, p: &str, d: &V) -> Result<V> {
+    let parts = p.split('/').collect::<Vec<_>>();
+    let item = parts.get(1).copied();
+    let action = parts.get(2).copied();
+    if parts.len() > 3 || parts.contains(&"") {
+        return Err(Error::missing());
+    }
+    match p {
+        "profile" => return set_profile(db, s, d),
+        "redeem" => return commerce::redeem(db, s, d),
+        "deposits" => return commerce::deposit(db, s, d, None),
+        "deposits/decide" => return commerce::decide(db, s, d),
+        "purchase/preview" | "purchase/confirm" => {
+            return commerce::purchase(db, s, d, p.ends_with("preview"));
+        }
+        "rewards/daily" | "rewards/transfer" | "referrals/link" => {
+            return rewards::actions(db, s, p, d);
+        }
+        "quote" | "compare" => {
+            let model = catalog::get(db, text(d, "model", 160)?)?;
+            if !s.is_admin()
+                && (model["enabled"] != true
+                    || !access::includes(
+                        &access::rules(db, s.project())?["models"],
+                        text(d, "model", 160)?,
+                    ))
+            {
+                return Err(Error::missing());
+            }
+            let rate = money::selection(
+                &model["rate"],
+                d["spec"].as_str().unwrap_or(""),
+                d["quantity"].as_i64().unwrap_or(1),
+            )?;
+            let usage = Usage::parse(d.get("usage").unwrap_or(d))?;
+            return Ok(json!(money::invoice(&rate, usage)?));
+        }
+        _ => {}
+    }
+    if parts[0] == "keys" {
+        return access::save_key(db, s, item, action, d);
+    }
+    s.admin()?;
+    match p {
+        "inventory/configure" => crate::inventory::configure(db, &s.name, d),
+        "monitor/preview" | "monitor/configure" => {
+            crate::monitor::configure(db, app, &s.name, d, p.ends_with("preview"))
+        }
+        "monitor/pause" | "monitor/ack" => {
+            crate::monitor::pause(db, app, &s.name, d, p.ends_with("ack"))
+        }
+        "pricing/preview" | "pricing/submit" | "pricing/cancel" | "pricing/ack" => {
+            crate::pricing::write(db, &s.name, &p[8..], d)
+        }
+        "pools/preview" | "pools/provision" => {
+            crate::pools::provision(db, app, &s.name, d, p.ends_with("preview"))
+        }
+        "models/simulate" => simulate(db, app, d),
+        "alerts/change" => crate::alerts::change(db, app, &s.name, d),
+        "imports/preview" | "imports/stage" => {
+            crate::imports::stage(db, app, &s.name, d, p.ends_with("preview"))
+        }
+        "imports/discard" => crate::imports::discard(db, &s.name, d),
+        "protection/preview" => {
+            let mut results = Vec::new();
+            for value in [
+                "联系 test@example.com",
+                "密钥 sk-niceapi-sample-only-for-testing",
+                "请帮我概括本周的文档",
+            ] {
+                let mut body = json!({"text":value});
+                let ok = crate::protect::apply(d, "chat", &mut body).is_ok();
+                results.push(json!({"example":value,"blocked":!ok,"output":if ok{body["text"].clone()}else{V::Null}}))
+            }
+            Ok(json!(results))
+        }
+        "models/preview" | "models/publish" => {
+            catalog::batch(db, &s.name, d, p.ends_with("preview"))
+        }
+        "models/rollback" => catalog::restore(db, &s.name, d),
+        "models/archive" => catalog::archive(db, &s.name, d),
+        "commerce" => commerce::save_policy(db, s, d, crate::checkout::mode(app)),
+        "homepage" => set_home(db, s, d),
+        "status-page/preview" | "status-page/publish" => {
+            crate::status::change(db, app, &s.name, d, p.ends_with("preview"))
+        }
+        "adjust" => commerce::adjust(db, s, d),
+        "vouchers" | "invitations" => commerce::issue(db, s, d, p == "invitations"),
+        "reward-program" => rewards::configure(db, s, d),
+        "referrals/decide" => rewards::decide(db, s, d),
+        "subscriptions/preview" | "subscriptions/assign" | "subscriptions/stop" => {
+            plans::assign(db, &s.name, d, item.unwrap())
+        }
+        _ => match parts.as_slice() {
+            ["logs", id, "review"] => ledger::reconcile(db, &s.name, id, d),
+            ["logs", id, "refund"] => ledger::refund(db, &s.name, id, d),
+            ["channels", id, "archive"] => catalog::archive_channel(db, &s.name, id, d),
+            ["channels", id, "reset"] => {
+                db.audit(&s.name, "channel.reset", id, json!({}))?;
+                app.routes.reset(id);
+                Ok(json!({"ok":true}))
+            }
+            ["invitations" | "vouchers", id, "revoke"] => {
+                commerce::revoke(db, s, id, parts[0] == "invitations")
+            }
+            ["channels"] | ["channels", _] => {
+                if app.cfg.demo && d["apiKey"].as_str().is_some_and(|a| !a.is_empty()) {
+                    return Err(Error::invalid("演示环境请勿填写真实密钥"));
+                }
+                catalog::save_channel(db, &app.net, &s.name, item, d)
+            }
+            ["projects"] | ["projects", _] => access::save_project(db, &s.name, item, d),
+            ["plans"] | ["plans", _] => plans::save(db, &s.name, item, d),
+            _ => Err(Error::missing()),
+        },
+    }
+}
+pub async fn handle(
+    app: &App,
+    h: &HeaderMap,
+    path: &str,
+    q: Query,
+    d: V,
+    get: bool,
+) -> Result<Response> {
+    let a = app.clone();
+    let key = auth::cookie(h);
+    let csrf = header(h, "x-csrf-token").unwrap_or_default().to_owned();
+    if get && crate::reports::handles(path) {
+        let p = path.to_owned();
+        return app
+            .db
+            .report(move |db| {
+                let s = auth::require(db, &key, None)?;
+                crate::reports::handle(db, &s, &p, &q)
+            })
+            .await;
+    }
+    if !get && matches!(path, "checkout/start" | "checkout/sync") {
+        let job = tokio::spawn(crate::checkout::resolve(
+            a,
+            key,
+            csrf,
+            d,
+            path == "checkout/start",
+        ));
+        return Ok(Json(job.await.map_err(|_| Error::internal())??).into_response());
+    }
+    if !get && path == "monitor/run" {
+        let job = tokio::spawn(crate::monitor::run(a, key, csrf, d));
+        return Ok(Json(job.await.map_err(|_| Error::internal())??).into_response());
+    }
+    if !get
+        && (path == "inventory/check"
+            || path.starts_with("channels/") && path.ends_with("/discover"))
+    {
+        return Ok(Json(crate::inventory::run(app, key, csrf, path, d).await?).into_response());
+    }
+    let p = path.to_owned();
+    let out = if get {
+        app.db
+            .call(move |db| {
+                if p == "site" {
+                    return public_site(db);
+                }
+                if p == "status" {
+                    return crate::status::public(db, &a);
+                }
+                let s = auth::require(db, &key, None)?;
+                read(db, &a, &s, &p, &q)
+            })
+            .await?
+    } else {
+        app.db
+            .write(move |db| {
+                let s = auth::require(db, &key, Some(&csrf))?;
+                let out = write(db, &a, &s, &p, &d)?;
+                if p == "models/publish" || p == "pools/provision" {
+                    for m in d["models"].as_array().into_iter().flatten() {
+                        if let Some(name) = m["name"].as_str().or(m.as_str()) {
+                            a.routes.forget_checks(name, "")
+                        }
+                    }
+                } else if matches!(p.as_str(), "models/rollback" | "models/archive")
+                    && let Some(name) = d["name"].as_str()
+                {
+                    a.routes.forget_checks(name, "")
+                }
+                Ok(out)
+            })
+            .await?
+    };
+    Ok(Json(out).into_response())
+}

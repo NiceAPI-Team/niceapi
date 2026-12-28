@@ -1,0 +1,108 @@
+.batch-enter {
+  max-width: 570px;
+  margin: 38px auto;
+}
+.batch-enter .box-title {
+  padding-top: 24px;
+}
+.batch-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 18px;
+  align-items: start;
+}
+.batch-access {
+  padding: 4px 20px;
+}
+.batch-source {
+  height: auto !important;
+  min-height: 132px;
+  resize: vertical;
+  line-height: 1.7 !important;
+  padding-block: 10px !important;
+  font-family: inherit !important;
+}
+.batch-grid .batch-count {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.batch-grid small,
+.batch-enter small {
+  color: var(--quiet);
+  line-height: 1.6;
+  font-size: 12px;
+}
+.batch-grid .batch-item,
+.batch-grid .live-pad,
+.batch-enter .live-pad {
+  padding: 20px;
+}
+.batch-item {
+  display: grid;
+  gap: 10px;
+  border-bottom: 1px solid var(--stroke);
+  overflow-wrap: anywhere;
+}
+.batch-item:last-child {
+  border: 0;
+}
+.batch-item .live-inline {
+  flex-wrap: wrap;
+}
+.batch-item progress {
+  width: 100%;
+  height: 7px;
+  accent-color: var(--blue);
+}
+.batch-money {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 16px;
+  background: linear-gradient(115deg, #363bd7, #7167eb 70%, #ae86ef);
+  color: white;
+  display: grid;
+  gap: 6px;
+  padding: 20px;
+}
+.batch-money b {
+  font-size: 29px;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.batch-money small {
+  color: #ffffffdb;
+}
+.batch-money:after {
+  content: '';
+  position: absolute;
+  inset: -54px -104px -112px auto;
+  width: 270px;
+  transform: rotate(-32deg);
+  background: repeating-radial-gradient(ellipse at center, transparent 0 7px, #ffffff47 7.5px 8px);
+  z-index: -1;
+}
+@media (max-width: 1060px) {
+  .batch-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 620px) {
+  .batch-enter {
+    margin: 12px auto;
+  }
+  .batch-grid .batch-item,
+  .batch-grid .live-pad,
+  .batch-enter .live-pad {
+    padding: 15px;
+  }
+  .batch-access {
+    padding: 4px 15px;
+  }
+  .batch-grid .live-inline {
+    flex-wrap: wrap;
+  }
+}

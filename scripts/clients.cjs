@@ -7,7 +7,13 @@ async function verify(){
   const {seed}=await import('./demo-data.js');
   const {saveKey}=await import('../src/access.js');
   const upstream=await fixture({capture:true});
-  const app=createApp({memory:true,demo:true,allow:[upstream.url]});
+  const rust=process.argv.includes('--rust');
+  const pending=[];
+  const cleanup={after:fn=>pending.push(fn)};
+  const runner=rust?await import('./rust/lab.mjs'):null;
+  const dir=runner?.scratch(cleanup);
+  const app=createApp({memory:!rust,dir,demo:true,allow:[upstream.url]});
+  let closed=false;
   const native=global.fetch;
   const paths=[];
   try{
@@ -18,7 +24,14 @@ async function verify(){
       lanes:[{channel,upstream:'chat-model',dialect}]}));
     batch(app.ctx.db,'Lin',{models});
     const apiKey=saveKey(app.ctx.db,{name:'Lin',role:'admin'},{name:'sdk-test',project:'default'}).token;
-    const origin=await app.listen();
+    let origin;
+    if (rust) {
+      await app.close();
+      closed=true;
+      origin=(await runner.launch(cleanup,dir,{NICEAPI_ALLOW_ORIGINS:upstream.url})).url;
+    }else{
+      origin=await app.listen();
+    }
     global.fetch=(input,options)=>{
       const url=new URL(input.url||input);
       assert.equal(url.origin,origin);
@@ -123,6 +136,11 @@ async function verify(){
     console.error('SDK check failed near',paths.at(-1),e.status||'',String(e.message).slice(0,250).replace(/nk_[\w-]+/g,'[redacted]'));
     console.error(e.stack?.split('\n').filter(l=>l.includes('clients.cjs:')).slice(0,2));
     process.exitCode=1;
-  }finally{global.fetch=native;await app.close();await upstream.close();}
+  }finally{
+    global.fetch=native;
+    if(!closed)await app.close();
+    for(const task of pending.reverse())await task();
+    await upstream.close();
+  }
 }
 verify().catch(()=>{process.exitCode=1;});

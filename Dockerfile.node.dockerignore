@@ -1,0 +1,9 @@
+**
+!package.json
+!public/
+!public/**
+!src/
+!src/**
+!scripts/
+!scripts/backup.js
+!scripts/check.js

@@ -1,0 +1,490 @@
+import { useState } from 'react'
+import type { ModelDraft } from './imports'
+import { FileInput, Plus, Trash2, History, Coins, Route, ArrowUpRight, Star } from 'lucide-react'
+import { useSite, api, useAction } from './brain'
+import { Input } from './common'
+import {
+  PageTitle,
+  B,
+  Box,
+  Hint,
+  Overlay,
+  Row,
+  Select,
+  Label,
+  Empty,
+  Field,
+  Logo,
+  SearchBox,
+  IconBtn,
+  Toggle,
+  CopyButton,
+} from './ui'
+import { options, kinds, policies, type Lane, type Rate, type Tuning } from './data'
+import { Table, Choices } from './access'
+import { ModelTile } from './public'
+import { Publisher, RateValue, RateEditor, defaultRate, canTokens } from './prices'
+
+export function Catalog({ outside = false }: { outside?: boolean }) {
+  const { s, pop, profile, role, inAdmin, workspace } = useSite(),
+    admin = !outside && inAdmin
+  const [query, set] = useState(''),
+    [k, kind] = useState(''),
+    [filter, choose] = useState(''),
+    { busy, run } = useAction()
+  const choices = Object.fromEntries(s.models.map((m) => [m.kind, m.type]))
+  const list = s.models.filter(
+    (m) =>
+      (!k || m.kind === k) &&
+      (m.name + ' ' + m.vendor).toLowerCase().includes(query.toLowerCase()) &&
+      (!filter || (filter === 'fav' ? profile.favorites.includes(m.name) : m.enabled === (filter === 'on'))),
+  )
+  const favorite = (id: string) =>
+    run(async () => {
+      await api('profile', {
+        version: profile.version,
+        favorites: profile.favorites.includes(id)
+          ? profile.favorites.filter((n) => n !== id)
+          : [...profile.favorites, id],
+      })
+    })
+  return (
+    <>
+      {!outside && (
+        <PageTitle
+          title={admin ? '模型管理' : '模型广场'}
+          sub={
+            admin
+              ? '每个公开名称可以连接多个上游。调整线路时，用户的调用地址和模型名保持不变。'
+              : '浏览项目可用的模型，了解价格、能力和使用方式。'
+          }
+          action={
+            admin ? (
+              <>
+                <B icon={FileInput} variant="border" onClick={() => pop('imports')}>
+                  {s.draftCount ? '待核对 · ' + s.draftCount : '迁入模型'}
+                </B>
+                <B icon={Plus} onClick={() => (s.channels.length ? pop('editModel') : pop('channel'))}>
+                  {s.channels.length ? '接入模型' : '添加上游渠道'}
+                </B>
+              </>
+            ) : null
+          }
+        />
+      )}
+      <div className="live-filters">
+        <SearchBox placeholder="搜索模型或厂商" value={query} onChange={set} />
+        <Select label="模型能力" value={k} options={{ '': '全部能力', ...choices }} onChange={kind} />
+        {admin ? (
+          <Select
+            label="发布状态"
+            value={filter}
+            options={{ '': '全部状态', on: '已启用', off: '已暂停' }}
+            onChange={choose}
+          />
+        ) : (
+          !outside && (
+            <B icon={Star} variant={filter ? 'soft' : 'border'} onClick={() => choose(filter ? '' : 'fav')}>
+              我的收藏
+            </B>
+          )
+        )}
+      </div>
+      {!list.length ? (
+        <Empty
+          title={s.models.length ? '暂无匹配的模型' : '还没有可用的模型'}
+          action={
+            s.models.length ? (
+              <B
+                variant="border"
+                onClick={() => {
+                  set('')
+                  choose('')
+                  kind('')
+                }}
+              >
+                重置筛选
+              </B>
+            ) : null
+          }
+        />
+      ) : admin ? (
+        <Box>
+          <Table columns={['模型名称', '状态', '线路', '路由策略', '销售价', '管理']}>
+            {list.map((m) => (
+              <tr key={m.name}>
+                <td>
+                  <div className="row gap-3">
+                    <Logo name={m.logo} />
+                    <div>
+                      <strong>{m.name}</strong>
+                      <small>
+                        {m.type} · v{m.version}
+                      </small>
+                    </div>
+                    <CopyButton text={m.name} />
+                  </div>
+                </td>
+                <td>
+                  <Label tone={m.enabled ? 'green' : 'muted'}>{m.enabled ? '已启用' : '已暂停'}</Label>
+                </td>
+                <td>
+                  {m.lanes?.length} 条
+                  <small>{m.attempts === 1 ? '不重试' : '最多尝试 ' + m.attempts + ' 次'}</small>
+                </td>
+                <td>
+                  <button
+                    className="route-link"
+                    onClick={() => workspace('routing/' + encodeURIComponent(m.name))}
+                  >
+                    {policies[m.policy || 'adaptive']}
+                    <ArrowUpRight size={13} />
+                  </button>
+                </td>
+                <td>
+                  <RateValue rate={m.rate} />
+                </td>
+                <td>
+                  <div className="row justify-end gap-1">
+                    <IconBtn icon={Coins} label={'调价 ' + m.name} onClick={() => pop('price', m.name)} />
+                    <IconBtn
+                      icon={History}
+                      label={'历史 ' + m.name}
+                      onClick={() => pop('versions', m.name)}
+                    />
+                    <B size="sm" variant="border" onClick={() => pop('editModel', m.name)}>
+                      编辑
+                    </B>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </Table>
+        </Box>
+      ) : (
+        <div className="live-grid">
+          {list.map((m) => (
+            <div className="model-cell" key={m.name}>
+              <ModelTile m={m} />
+              {role && !outside && (
+                <button
+                  className="model-star"
+                  aria-pressed={profile.favorites.includes(m.name)}
+                  aria-label={'收藏 ' + m.name}
+                  disabled={busy}
+                  onClick={() => favorite(m.name)}
+                >
+                  <Star size={16} />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+function LaneForm({
+  lane: l,
+  update,
+  remove,
+  index,
+  kind,
+  used,
+}: {
+  lane: Lane
+  update: (v: Lane) => void
+  remove: () => void
+  index: number
+  kind: string
+  used: string[]
+}) {
+  const { s } = useSite(),
+    c = s.channels.find((c) => c.id === l.channel)
+  const patch = (v: Partial<Lane>) => update({ ...l, ...v })
+  const constraints = l.constraints || {}
+  return (
+    <div className="lane-form">
+      <div className="row justify-between">
+        <div className="row gap-2">
+          <Route size={15} /> 路线 {index + 1}
+          {!c?.enabled && <Label tone="orange">渠道已停用</Label>}
+        </div>
+        <IconBtn icon={Trash2} label={'移除路线 ' + (index + 1)} onClick={remove} />
+      </div>
+      <div className="live-fields">
+        <Field label="上游渠道">
+          <Select
+            label="上游渠道"
+            value={l.channel}
+            onChange={(channel) => patch({ channel, dialect: 'native' })}
+            options={options(s.channels.filter((ch) => ch.id === l.channel || !used.includes(ch.id)))}
+          />
+        </Field>
+        <Input
+          label="上游模型 ID"
+          required
+          v={l.upstream}
+          maxLength={160}
+          change={(upstream) => patch({ upstream })}
+        />
+        <Input
+          label="优先级"
+          v={l.priority}
+          change={(v) => patch({ priority: Number(v) })}
+          type="number"
+          min={1}
+          max={1000}
+          hint="数字越大越优先。"
+        />
+        <Input
+          label="权重"
+          v={l.weight}
+          change={(v) => patch({ weight: Number(v) })}
+          type="number"
+          min={0}
+          max={10000}
+          hint="填 0 暂停这条线路。"
+        />
+      </div>
+      <details className="live-detail">
+        <summary>兼容性与容量限制</summary>
+        <div className="stack">
+          {kind === 'chat' && c?.provider === 'openai' && (
+            <Field label="上游接口">
+              <Select
+                label="上游接口"
+                options={{
+                  native: '原生协议',
+                  chat: '转换为 Chat Completions',
+                  responses: '转换为 Responses',
+                }}
+                value={l.dialect || 'native'}
+                onChange={(dialect) => patch({ dialect })}
+              />
+            </Field>
+          )}
+          {canTokens(kind) && (
+            <div className="live-fields">
+              {(['context', 'output'] as const).map((key) => (
+                <Input
+                  key={key}
+                  label={key === 'context' ? '上下文上限' : '输出上限'}
+                  placeholder="不限制"
+                  type="number"
+                  min={0}
+                  max={100000000}
+                  v={constraints[key] ?? ''}
+                  change={(v) =>
+                    patch({ constraints: { ...constraints, [key]: v === '' ? undefined : Number(v) } })
+                  }
+                />
+              ))}
+            </div>
+          )}
+          <Field label="线路不支持的能力" hint="请求需要其中一项能力时，自动跳过此线路。">
+            <Choices
+              label="不支持"
+              all="不排除"
+              selected={constraints.exclude || []}
+              change={(exclude) => patch({ constraints: { ...constraints, exclude } })}
+              options={{
+                stream: '流式输出',
+                structured: '结构化输出',
+                tools: '工具调用',
+                vision: '图像理解',
+                audio: '音频输入',
+              }}
+            />
+          </Field>
+        </div>
+      </details>
+      <Row
+        name="设置采购成本"
+        desc={l.cost ? <RateValue rate={l.cost} /> : '用于毛利核对及成本路由'}
+        side={
+          <Toggle
+            label={'采购成本 ' + (index + 1)}
+            on={!!l.cost}
+            change={(on) => patch({ cost: on ? defaultRate(kind) : null })}
+          />
+        }
+      />
+      {l.cost && <RateEditor kind={kind} value={l.cost} wholesale change={(cost) => patch({ cost })} />}
+    </div>
+  )
+}
+const newLane = (channel: string, upstream: string): Lane => ({
+  channel,
+  upstream,
+  priority: 1,
+  weight: 100,
+  dialect: 'native',
+  constraints: {},
+})
+export function EditModel() {
+  const { s, popup } = useSite(),
+    m = s.models.find((x) => x.name === popup?.id)
+  const prefill = popup?.value
+    ? (JSON.parse(popup.value) as { channel?: string; name?: string; draft?: ModelDraft })
+    : null
+  const draft = prefill?.draft
+  const [name, rename] = useState(m?.name || draft?.name || prefill?.name || ''),
+    [kind, setKind] = useState(m?.kind || draft?.spec.kind || 'chat'),
+    [max, setMax] = useState(m?.maxOutput || 4096)
+  const [rate, setRate] = useState<Rate>(
+      m?.rate ||
+        (draft?.spec.rate && (draft.spec.rate.mode !== 'tokens' || canTokens(kind))
+          ? draft.spec.rate
+          : defaultRate(kind)),
+    ),
+    [enabled, enable] = useState(m?.enabled ?? !draft)
+  const [tuning, tune] = useState<Tuning>(m?.tuning || {})
+  const [lanes, change] = useState<Lane[]>(
+    m?.lanes ||
+      draft?.spec.lanes.map((l) => ({ ...newLane(l.channel, l.upstream), ...l })) || [
+        newLane(prefill?.channel || s.channels[0]?.id || '', name),
+      ],
+  )
+  const remaining = s.channels.filter((c) => !lanes.some((l) => l.channel === c.id))
+  const selectKind = (k: string) => {
+    setKind(k)
+    setRate(defaultRate(k))
+    change(lanes.map((l) => ({ ...l, cost: null, dialect: 'native' })))
+  }
+  const conflict = !m && s.models.some((existing) => existing.name === name)
+  return (
+    <Overlay
+      title={m ? '编辑模型' : draft ? '核对迁入模型' : '接入模型'}
+      subtitle={m ? m.name + ' · 版本 ' + m.version : '设置一个稳定的名称供应用使用。'}
+      sheet
+      width={616}
+    >
+      <Publisher
+        models={[
+          {
+            name,
+            enabled,
+            lanes,
+            rate,
+            kind,
+            version: m?.version,
+            draftAt: draft?.at,
+            attempts: m?.attempts || 2,
+            maxOutput: max,
+            tuning,
+            policy: m?.policy || 'adaptive',
+          },
+        ]}
+        reason={m ? '修改模型配置' : '接入新模型'}
+        disabled={conflict || !name.trim() || (enabled && !lanes.some((l) => l.weight > 0))}
+      >
+        {draft && (
+          <Hint tone="orange">
+            来自 {draft.source} 分组。请复核试算价格、通道权重和上游模型名，确认渠道启用后再对外开放。
+          </Hint>
+        )}
+        <div className="live-fields">
+          <Input
+            label="调用名称"
+            required
+            readOnly={!!m || !!draft}
+            v={name}
+            change={(v) => {
+              rename(v)
+              if (!m) change(lanes.map((l) => (l.upstream === name ? { ...l, upstream: v } : l)))
+            }}
+            placeholder="例如 studio-chat"
+            maxLength={160}
+          />
+          {m ? (
+            <Input label="模型类型" v={kinds[m.kind]} readOnly />
+          ) : (
+            <Field label="模型类型">
+              <Select label="模型类型" options={kinds} value={kind} onChange={selectKind} />
+            </Field>
+          )}
+        </div>
+        {conflict && <Hint tone="orange">该名称已存在。如需增加备用线路，请在已有模型中编辑。</Hint>}
+        {['chat', 'responses', 'completion'].includes(kind) && (
+          <Input
+            label="最大输出 tokens"
+            v={max}
+            type="number"
+            min={1}
+            max={1000000}
+            change={(v) => setMax(Number(v))}
+          />
+        )}
+        {kind === 'embedding' && (
+          <Input
+            label="向量维度"
+            hint="0 表示使用上游默认值。"
+            v={tuning.vectorSize || 0}
+            type="number"
+            min={0}
+            max={131072}
+            change={(v) => tune({ ...tuning, vectorSize: Number(v) })}
+          />
+        )}
+        {['chat', 'responses'].includes(kind) && (
+          <details className="live-detail">
+            <summary>计数与多轮续接</summary>
+            <Row
+              name="允许原生 Token 计数"
+              desc="向支持该接口的上游提交计数请求。"
+              side={
+                <Toggle
+                  label="允许原生计数"
+                  on={!!tuning.allowCount}
+                  change={(allowCount) => tune({ ...tuning, allowCount })}
+                />
+              }
+            />
+            <Input
+              label="Responses 续接标识保留时长 · 小时"
+              type="number"
+              min={0}
+              max={720}
+              v={tuning.continuationHours ?? 0}
+              change={(v) => tune({ ...tuning, continuationHours: Number(v) })}
+            />
+          </details>
+        )}
+        <Row
+          name="对外开放"
+          desc="暂停后保留历史账单和配置。"
+          side={<Toggle label="对外开放" on={enabled} change={enable} />}
+        />
+        <div className="row justify-between">
+          <strong>上游线路</strong>
+          <B
+            icon={Plus}
+            size="sm"
+            variant="border"
+            disabled={!remaining.length || lanes.length >= 32}
+            onClick={() => change([...lanes, newLane(remaining[0].id, name)])}
+          >
+            添加线路
+          </B>
+        </div>
+        {lanes.map((lane, i) => (
+          <LaneForm
+            key={lane.channel}
+            lane={lane}
+            kind={kind}
+            index={i}
+            used={lanes.map((l) => l.channel)}
+            update={(v) => change(lanes.map((l, j) => (i === j ? v : l)))}
+            remove={() => change(lanes.filter((_, j) => i !== j))}
+          />
+        ))}
+        {enabled && !lanes.some((l) => l.weight > 0) && (
+          <Hint tone="orange">请至少启用一条线路，或先暂停模型。</Hint>
+        )}
+        <strong>统一销售价格</strong>
+        <RateEditor value={rate} change={setRate} kind={kind} />
+      </Publisher>
+    </Overlay>
+  )
+}

@@ -1,0 +1,34 @@
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.node
+    image: niceapi:node-alpha.2
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4198:4198"
+    environment:
+      NICEAPI_ORIGIN: ${NICEAPI_ORIGIN:-http://127.0.0.1:4198}
+      NICEAPI_TIMEZONE: ${NICEAPI_TIMEZONE:-Asia/Shanghai}
+      NICEAPI_ALLOW_ORIGINS: ${NICEAPI_ALLOW_ORIGINS:-}
+      NICEAPI_TRUSTED_PROXIES: ${NICEAPI_TRUSTED_PROXIES:-}
+      NICEAPI_MAX_BODY_MB: ${NICEAPI_MAX_BODY_MB:-8}
+      NICEAPI_METRICS_TOKEN: ${NICEAPI_METRICS_TOKEN:-}
+      NICEAPI_ALERT_URL: ${NICEAPI_ALERT_URL:-}
+      NICEAPI_ALERT_SECRET: ${NICEAPI_ALERT_SECRET:-}
+      NICEAPI_STRIPE_MODE: ${NICEAPI_STRIPE_MODE:-}
+      NICEAPI_STRIPE_KEY: ${NICEAPI_STRIPE_KEY:-}
+      NICEAPI_STRIPE_WEBHOOK_SECRET: ${NICEAPI_STRIPE_WEBHOOK_SECRET:-}
+      NICEAPI_SETUP_TOKEN: ${NICEAPI_SETUP_TOKEN:-}
+      NICEAPI_MASTER_KEY: ${NICEAPI_MASTER_KEY:-}
+    volumes:
+      - niceapi-data:/data
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 40s
+volumes:
+  niceapi-data:

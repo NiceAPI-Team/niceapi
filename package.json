@@ -15,6 +15,9 @@
   "type": "module",
   "engines": { "node": ">=24.14" },
   "scripts": {
+    "check:rust": "node scripts/rust/check.mjs",
+    "bench:rust": "node scripts/rust/compare.mjs",
+    "build:rust": "npm run check --prefix web && cargo build --release --locked",
     "start": "node src/main.js",
     "dev": "node --watch src/main.js",
     "demo": "node scripts/demo.js",
@@ -22,6 +25,8 @@
     "smoke": "node scripts/smoke.js",
     "test:ui": "node scripts/ui-test.cjs && node scripts/portal-ui.cjs",
     "test:clients": "node scripts/clients.cjs",
+    "test:ui:rust": "node --test --test-reporter=spec scripts/rust/console.mjs",
+    "clients:rust": "node scripts/clients.cjs --rust",
     "bench": "node scripts/bench.js",
     "compare": "node scripts/compare.js",
     "backup": "node scripts/backup.js",

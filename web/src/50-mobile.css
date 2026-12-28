@@ -1,0 +1,296 @@
+@media (max-width: 725px) {
+  .console .nice-table:is(.prices-table, .channel-grid, .line-grid, .coverage-grid, .rank-grid),
+  .nice-table:is(.prices-table, .channel-grid, .line-grid, .coverage-grid, .rank-grid) > tbody {
+    display: block;
+    min-width: 0;
+    width: 100%;
+  }
+  .console .nice-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .console .nice-table tbody tr {
+    display: grid;
+    gap: 9px 12px;
+    padding: 14px 16px;
+    border: 0;
+    border-top: 1px solid var(--stroke);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: center;
+    white-space: normal;
+    min-width: 0;
+    position: relative;
+  }
+  .console .nice-table tbody tr > td {
+    display: block;
+    text-align: left;
+    border: none;
+    padding: 0;
+    min-width: 0;
+    font-size: 13px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+  .console .nice-table tbody tr > td:before {
+    display: block;
+    font-size: 11px;
+    line-height: 1.7;
+    color: var(--quiet);
+    font-weight: 450;
+  }
+  .console .nice-table .meta b {
+    font-size: 14px;
+  }
+  .console .nice-table .meta {
+    gap: 9px;
+  }
+  .prices-table tr > td:nth-child(1) {
+    position: absolute;
+    left: 14px;
+    top: 24px;
+  }
+  .console .prices-table tbody tr > td:nth-child(2) {
+    grid-column: 1/3;
+    padding-left: 25px;
+  }
+  .console .prices-table tbody tr > td:nth-child(3) {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
+    font-size: 11px;
+    color: var(--quiet);
+  }
+  .prices-table tr > td:nth-child(4):before {
+    content: '输入或单次';
+  }
+  .prices-table tr > td:nth-child(5):before {
+    content: '输出';
+  }
+  .prices-table tr > td:nth-child(6):before {
+    content: '缓存读取';
+  }
+  .prices-table tr > td:nth-child(7) button:before {
+    content: '可用渠道 ';
+    font-size: 11px;
+    color: var(--quiet);
+  }
+  .prices-table tr > td:nth-child(8) {
+    justify-self: center;
+  }
+  .prices-table tr > td:nth-child(8):after {
+    content: '上架';
+    margin-left: 5px;
+    color: var(--quiet);
+    font-size: 11px;
+  }
+  .prices-table tr > td:nth-child(9) {
+    justify-self: end;
+  }
+  .prices-table tr > td:nth-child(9) .act {
+    min-width: 69px;
+  }
+  .channel-grid tr > td:first-child {
+    grid-column: 1/3;
+  }
+  .channel-grid tr > td:nth-child(2) {
+    justify-self: end;
+  }
+  .channel-grid tr > td:nth-child(2):after {
+    content: '模型';
+    font-size: 11px;
+    color: var(--quiet);
+  }
+  .channel-grid tr > td:nth-child(3):before,
+  .line-grid tr > td:nth-child(3):before,
+  .rank-grid tr > td:nth-child(3):before {
+    content: '首字耗时';
+  }
+  .channel-grid tr > td:nth-child(4):before,
+  .line-grid tr > td:nth-child(4):before,
+  .rank-grid tr > td:nth-child(4):before {
+    content: '输出速度';
+  }
+  .channel-grid tr > td:nth-child(5):before,
+  .line-grid tr > td:nth-child(5):before,
+  .rank-grid tr > td:nth-child(6):before {
+    content: '可用率';
+  }
+  .console .channel-grid tr > td:nth-child(6) {
+    display: none;
+  }
+  .channel-grid tr > td:nth-child(8) {
+    justify-self: center;
+  }
+  .channel-grid tr > td:nth-child(9) {
+    justify-self: end;
+  }
+  .line-grid tr > td:first-child {
+    grid-area: 1/1;
+  }
+  .line-grid tr > td:nth-child(2) {
+    grid-area: 1/2;
+  }
+  .line-grid tr > td:nth-child(6) {
+    grid-area: 1/3;
+    justify-self: end;
+  }
+  .console .line-grid tbody tr > td:last-child {
+    display: none;
+  }
+  .coverage-grid tr > td:first-child {
+    grid-area: 1/1/2/3;
+    font-weight: 600;
+  }
+  .coverage-grid tr > td:nth-child(2):before {
+    content: '首选';
+  }
+  .coverage-grid tr > td:nth-child(3):before {
+    content: '备用';
+  }
+  .coverage-grid tr > td:nth-child(4):before {
+    content: '达标';
+  }
+  .coverage-grid tr > td:last-child {
+    grid-area: 1/3;
+    justify-self: end;
+  }
+  .rank-grid tr > td:first-child {
+    position: absolute;
+    left: 16px;
+    top: 13px;
+    background: var(--wash);
+    width: 22px;
+    text-align: center !important;
+    border-radius: 6px;
+  }
+  .console .rank-grid tbody tr > td:nth-child(2) {
+    grid-area: 1/1/2/3;
+    padding-left: 29px;
+  }
+  .rank-grid tr > td:nth-child(5):before {
+    content: '采购价';
+  }
+  .rank-grid tr > td:nth-child(7):before {
+    content: '权重';
+  }
+  .rank-grid tr > td:last-child {
+    grid-area: 1/3;
+    justify-self: end;
+  }
+  .console .nice-table :is(.tag, button) {
+    white-space: nowrap;
+  }
+  .console .nice-table button.meta {
+    white-space: normal;
+  }
+}
+@media (max-width: 379px) {
+  .console .nice-table tbody tr {
+    gap: 9px 6px;
+    padding-inline: 12px;
+  }
+  .prices-table tr > td:nth-child(1) {
+    left: 11px;
+  }
+  .channel-grid .act {
+    padding-inline: 8px;
+  }
+  .channel-grid td:first-child .tile {
+    display: none;
+  }
+  .console .nice-table tbody tr td {
+    font-size: 12px;
+  }
+  .console .prices-table tr > td:nth-child(8):after {
+    display: none;
+  }
+}
+
+.replay {
+  padding: 16px 18px;
+  border-radius: 13px;
+  background: var(--blue-low);
+  border: 1px solid var(--blue-br);
+}
+.replay-sum {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin: 9px 0;
+  flex-wrap: wrap;
+  color: var(--quiet);
+  font: 600 17px/1.45 var(--head);
+}
+.replay-sum b {
+  font-size: 22px;
+  color: var(--blue-ink);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.brand-link strong {
+  max-width: 170px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rail-top .brand-link strong {
+  max-width: 115px;
+  font-size: 17px;
+}
+.page-heading h1,
+.account-head h2,
+.model-info p,
+.plug-promo h2,
+.choice-row b,
+.hero-message h1,
+.public-intro h1,
+.member-rows b,
+.meta p,
+.hint > div,
+.desk-content h1,
+.setting-diff p {
+  overflow-wrap: anywhere;
+}
+.page-heading > div:first-child,
+.account-head > div {
+  min-width: 0;
+}
+.announcement {
+  overflow: hidden;
+  max-width: min(570px, 100%);
+}
+.announcement svg {
+  flex: none;
+}
+@media (max-width: 725px) {
+  .console .prices-table tbody tr > td:nth-child(8) {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .brand-link strong {
+    max-width: 87px;
+    font-size: 17px;
+  }
+}
+
+.nice-switch .switch__content {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  min-width: 38px;
+  cursor: pointer;
+  padding: 0;
+}
+.nice-switch[data-disabled='true'] .switch__content {
+  cursor: not-allowed;
+}
+.nice-switch .switch__content:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
