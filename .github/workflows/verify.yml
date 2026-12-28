@@ -33,8 +33,9 @@ jobs:
           docker compose config --quiet
           docker compose -f compose.node.yaml config --quiet
           docker build --file Dockerfile.node --tag niceapi:legacy .
-          docker run --name niceapi-legacy --rm -d -p 127.0.0.1:4196:4198 --read-only --cap-drop ALL niceapi:legacy
-          curl --retry-all-errors --retry 12 --retry-delay 1 --max-time 4 -fsS http://127.0.0.1:4196/healthz
+          # Both isolated services validate Host against their origin. Run them in sequence.
+          docker run --name niceapi-legacy --rm -d -p 127.0.0.1:4198:4198 --read-only --cap-drop ALL niceapi:legacy
+          curl --retry-all-errors --retry 12 --retry-delay 1 --max-time 4 -fsS http://127.0.0.1:4198/healthz
           docker exec niceapi-legacy node scripts/check.js
           docker stop niceapi-legacy
           docker build --tag niceapi:ci .
