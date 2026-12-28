@@ -7,7 +7,7 @@
 - 新库在内网完成初始化后才开放服务。管理员负责发布免费模型并创建受限项目、普通用户及一把体验密钥。密钥原文不会写入日志，外部客户端需要在“访问密钥”里单独创建。
 - 初始余额为 5 美元等值的测试额度，签到可得 0.10 测试额度。没有真实支付和邀请注册。免费模型只记录用量，不扣费。请勿输入敏感数据。
 - 默认使用临时文件系统。免费实例重新启动、休眠或重新部署后，新建的密钥、个人修改、密码变更和用量记录可能清空，初始账号会按部署环境重新配置。只适合试用。更换初始凭据时请同时更新宿主机的机密配置。
-- 通用对话使用 [Liquid AI LFM2.5-350M](https://huggingface.co/LiquidAI/LFM2.5-350M)，模型名 `lfm2.5-350m`。采用官方 [Q4_K_M 权重](https://huggingface.co/LiquidAI/LFM2.5-350M-GGUF/tree/657e078c94084481950a2d555a941481f715536b)，由 [llama.cpp b13758](https://github.com/ggml-org/llama.cpp/releases/tag/b13758) 在 CPU 上执行。通用线路限单并发，部署上下文为 2048 tokens，每次最多生成 256 tokens，支持流式和非流式文本对话。适合短问答、改写和提炼信息，重要结论请自行核对。
+- 通用对话使用 [Liquid AI LFM2.5-350M](https://huggingface.co/LiquidAI/LFM2.5-350M)，模型名 `lfm2.5-350m`。采用官方 [Q4_K_M 权重](https://huggingface.co/LiquidAI/LFM2.5-350M-GGUF/tree/657e078c94084481950a2d555a941481f715536b)，由 [llama.cpp b13758](https://github.com/ggml-org/llama.cpp/releases/tag/b13758) 在 CPU 上执行。通用线路最多同时接入两个请求，推理引擎逐个处理，部署上下文为 2048 tokens，每次最多生成 256 tokens，支持流式和非流式文本对话。适合短问答、改写和提炼信息，重要结论请自行核对。
 - 所有模型推理在实例内完成。构建时按指定的 SHA-256 校验运行时和权重。本仓库不再分发这两份文件。模型的使用与分发遵循 [LFM Open License v1.0](https://huggingface.co/LiquidAI/LFM2.5-350M/blob/main/LICENSE)，llama.cpp 使用 [MIT 许可](https://github.com/ggml-org/llama.cpp/blob/b13758/LICENSE)。
 - `nice-mini-zh` 是一个专注 NiceAPI 操作问答的小型中文模型。字符特征编码器选择话题，条件神经网络按前两个字符、话题和位置逐字解码。约 20 万参数，权重采用 int8。简单四则运算由独立的受限运算器处理。语料范围有限，模型可能误解复杂请求。输入上限 4096 字符，单次最多输出 256 字符。
 

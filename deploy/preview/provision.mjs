@@ -40,7 +40,7 @@ export async function provision(url,upstream,setup,secrets,cloud,includeGeneral,
   const models=[id]
   if(includeGeneral) {
     const llm=await admin('channels',{name:'Liquid AI · 内部推理',url:upstream+'/general/v1',provider:'openai',
-      noKey:true,parallel:1,timeout:220,limits:{rpm:10,tpm:16000}})
+      noKey:true,parallel:2,timeout:220,limits:{rpm:15,tpm:24000}})
     await admin('models/publish',{models:[{
       name:general,kind:'chat',rate:{mode:'free'},maxOutput:limit,attempts:1,policy:'adaptive',
       tuning:{allowPreference:true,context:2048,firstContentMs:120000,explore:0},
