@@ -64,12 +64,12 @@ export async function provision(url,upstream,setup,secrets,cloud,includeGeneral,
   for(const spec of specs) ids.push((await admin('keys',spec)).id)
   await admin('homepage',{version:0,published:true,models,name:'NiceAPI',intro:'让每一次调用，都更好',
     description:'在一个工作台接入模型、对比表现、核对用量。让个人开发和团队协作更简单。',
-    links:{help:'https://github.com/NiceAPI-Team/niceapi/blob/v0.3.0-alpha.2/docs/api.md',support:'https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.2'},
+    links:{help:'https://github.com/NiceAPI-Team/niceapi/blob/v0.3.0-alpha.3/docs/api.md',support:'https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.3'},
     notices:[
       {scope:'all',title:includeGeneral?'两款文本模型免费试用':'NiceAPI 体验站',action:'help',
-       text:(includeGeneral?'在模型广场复制接入信息，或在模型体验并排比较回答。':'使用 NiceMini 试试中文问答和简单算术。')+' 测试站休眠后可能回到升级快照，原访问密钥可能失效。请勿输入敏感内容。'},
+       text:(includeGeneral?'在模型广场复制接入信息、对比回答。首页的密钥用量可查七天请求和 Tokens。':'使用 NiceMini 试试中文问答和简单算术。')+' 测试站休眠后可能回到升级快照，原访问密钥可能失效。请勿输入敏感内容。'},
       {scope:'admin',title:'新功能 · 路由预演与报价核对',action:'support',
-       text:'打开智能路由，调整输出长度看预计耗时。本站每个模型各有一条线路，自动切换需同一模型有多条可用线路。在定价中心可先比较公开报价，退出预览不会改动原价。'}
+       text:'打开智能路由，调整输出长度看预计耗时。本站每个模型各有一条线路，自动切换需同一模型有多条可用线路。定价中心可比较公开报价、换算单价和毛利率。退出预览不会改动原价。'}
     ]})
   await admin('logout',{})
   return ids
