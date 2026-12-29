@@ -93,6 +93,9 @@ fn cells(rate: &V) -> BTreeMap<String, V> {
                 }
             }
         }
+        Some("metered") => {
+            result.insert("单位价".into(), rate["each"].clone());
+        }
         Some("request") => {
             result.insert("单次请求".into(), rate["each"].clone());
         }
@@ -177,6 +180,9 @@ fn prepare(db: &Store, d: &V) -> Result<(V, String, bool)> {
             || from["mode"] != to["mode"]
             || from["mode"] == "variants" && before.keys().ne(after.keys())
             || from["unit"] != to["unit"]
+            || ["step", "minQuantity", "maxQuantity"]
+                .iter()
+                .any(|k| from[*k] != to[*k])
         {
             return Err(Error::invalid(
                 "更换计费方式或在售规格时，请在模型编辑器中操作",
@@ -196,6 +202,8 @@ fn prepare(db: &Store, d: &V) -> Result<(V, String, bool)> {
             Some("tokens") => "百万 tokens",
             Some("request") => "次",
             _ if to["unit"] == "second" => "秒",
+            _ if to["unit"] == "audioSecond" => "分钟",
+            _ if to["unit"] == "character" => "百万字符",
             _ => "张",
         };
         let mut changes = vec![];
@@ -217,6 +225,11 @@ fn prepare(db: &Store, d: &V) -> Result<(V, String, bool)> {
                 changes.push(json!({"label":label,"unit":"次","before":from["fees"][k],"after":to["fees"][k]}))
             }
         }
+        for k in ["priority", "fast", "flex", "scale", "batch"] {
+            if from["serviceBps"][k] != to["serviceBps"][k] {
+                changes.push(json!({"label":format!("服务档位 · {k}"),"unit":"基点","before":from["serviceBps"][k].as_i64().unwrap_or(10000).to_string(),"after":to["serviceBps"][k].as_i64().unwrap_or(10000).to_string()}));
+            }
+        }
         let mut losses = HashSet::new();
         let mut unknown = 0;
         for lane in m["lanes"]
@@ -232,6 +245,7 @@ fn prepare(db: &Store, d: &V) -> Result<(V, String, bool)> {
             if cost["mode"] != to["mode"]
                 || crate::tariff::limits(cost) != crate::tariff::limits(&to)
                 || cost["unit"] != to["unit"]
+                || ["step", "minQuantity"].iter().any(|k| cost[*k] != to[*k])
             {
                 unknown += 1;
                 continue;
@@ -264,10 +278,26 @@ fn prepare(db: &Store, d: &V) -> Result<(V, String, bool)> {
             let bps = to["batch"]["bps"].as_i64().unwrap_or(10000) as i128;
             for (key, value) in &sale {
                 if let Some(v) = wholesale.get(key) {
-                    if units(v)? > units(value)? {
+                    let purchase = units(v)?;
+                    let sell = units(value)?;
+                    if purchase > sell {
                         losses.insert(key.clone());
-                    } else if units(v)? * 10000 > units(value)? * bps {
+                    } else if purchase * 10000 > sell * bps {
                         losses.insert(format!("批处理 · {key}"));
+                    }
+                    for tier in ["priority", "fast", "scale", "flex", "batch"] {
+                        if cost["serviceBps"][tier].is_null() && to["serviceBps"][tier].is_null() {
+                            continue;
+                        }
+                        let source = purchase
+                            * i128::from(cost["serviceBps"][tier].as_i64().unwrap_or(10000));
+                        let target =
+                            sell * i128::from(to["serviceBps"][tier].as_i64().unwrap_or(10000));
+                        if source > target {
+                            losses.insert(format!("{tier} · {key}"));
+                        } else if source * 10000 > target * bps {
+                            losses.insert(format!("{tier} + 批处理 · {key}"));
+                        }
                     }
                 } else {
                     unknown += 1;
@@ -297,7 +327,7 @@ fn example(rate: &V, usage: crate::money::Usage, batch: bool) -> Result<V> {
     let mut result = json!({"base":standard.amount,"threshold":standard.threshold,"batch":batch,"lines":standard.lines});
     if rate["schedule"].is_object() {
         let mut peak = rate["schedule"]["peak"].clone();
-        for k in ["fees", "batch"] {
+        for k in ["fees", "batch", "serviceBps"] {
             if !rate[k].is_null() {
                 peak[k] = rate[k].clone()
             }
@@ -312,6 +342,18 @@ fn example(rate: &V, usage: crate::money::Usage, batch: bool) -> Result<V> {
 /// The same price normalizer and invoice code run during admission and settlement.
 pub fn simulate(d: &V) -> Result<V> {
     let rate = price(&d["rate"])?;
+    if rate["mode"] == "metered" || rate["mode"] == "variants" {
+        let qty = crate::error::number(
+            d,
+            "quantity",
+            if rate["unit"] == "second" { 5 } else { 1 },
+            1,
+            1_000_000,
+        )?;
+        let selected = crate::money::selection(&rate, d["spec"].as_str().unwrap_or(""), qty)?;
+        let invoice = crate::money::invoice(&selected, crate::money::Usage::default())?;
+        return Ok(json!({"base":invoice.amount,"batch":false,"lines":invoice.lines}));
+    }
     if !matches!(rate["mode"].as_str(), Some("tokens" | "request")) {
         return Err(Error::invalid("独立试算支持按用量或按次计费"));
     }

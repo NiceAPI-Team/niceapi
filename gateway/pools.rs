@@ -15,6 +15,11 @@ pub fn provision(db: &Store, app: &App, actor: &str, d: &V, preview: bool) -> Re
     let cid = text(d, "source", 128)?;
     let source=db.one("SELECT id,name,url,provider,version,timeout,parallel,limits AS 'limits:json',COALESCE((SELECT root FROM pool_members WHERE channel=c.id),c.id) root FROM channels c WHERE c.id=? AND archived=0",[cid])?;
     catalog::revision(&source, d)?;
+    if source["limits"]["profile"] == "ollama" {
+        return Err(Error::invalid(
+            "本地 Ollama 无需多密钥池，请为独立实例分别添加渠道",
+        ));
+    }
     let root = text(&source, "root", 128)?;
     let amount = number(d, "amount", 1, 1, 15)?;
     let mode = choice(text(d, "mode", 18)?, &["split", "standby", "separate"])?;

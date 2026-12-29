@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Clock3, Sunrise, Moon } from 'lucide-react'
-import { batchLabel, extras, fees, tiers, type Extra, type Fee } from './rate-options'
+import { batchLabel, extras, fees, tiers, tierText, type Extra, type Fee } from './rate-options'
 import { fmt, type Rate, type Schedule, type PriceWindow } from './data'
 
 export const days = ['一', '二', '三', '四', '五', '六', '日']
@@ -120,7 +120,7 @@ export function OtherRates({ rate: r }: { rate: Rate }) {
           <b>{fmt(v.extra![k] || 0)}</b>
         </p>
       ))
-  if (!r.fees && !r.batch && (!r.extra || r.schedule) && (!r.tier || r.schedule)) return null
+  if (!r.fees && !r.batch && !r.serviceBps && (!r.extra || r.schedule) && (!r.tier || r.schedule)) return null
   return (
     <div className="rate-details">
       {!r.schedule && details(r)}
@@ -151,6 +151,17 @@ export function OtherRates({ rate: r }: { rate: Rate }) {
             <b>{fmt(r.fees![k] || 0)} / 次</b>
           </p>
         ))}
+      {r.serviceBps && (
+        <>
+          {Object.entries(r.serviceBps).map(([tier, value]) => (
+            <p key={tier}>
+              <span>{tierText(tier)}</span>
+              <b>标准 Token 价格的 {value / 100}%</b>
+            </p>
+          ))}
+          <small>按上游实际服务档位结算，未回报时使用标准价。预留按最高倍率计算，结算后释放差额。</small>
+        </>
+      )}
       {r.batch && (
         <p>
           <span>批处理</span>

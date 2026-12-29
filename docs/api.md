@@ -27,8 +27,9 @@ async function post(path, body) {
 }
 const preview = await post('/estimate', { request })
 console.log(preview)
-if (preview.route_available && preview.budget_ok) {
+if (preview.route_available && preview.budget_ok && preview.capacity_ok && preview.price_ok && preview.limit_ok) {
   headers['X-NiceAPI-Price-Version'] = String(preview.price_version)
+  headers['X-NiceAPI-Agreement-Version'] = String(preview.agreement_version)
   if (preview.price_window) headers['X-NiceAPI-Price-Window'] = preview.price_window
   headers['X-NiceAPI-Max-USD'] = preview.reserve
   console.log(await post('/chat/completions', request))
@@ -47,34 +48,37 @@ if (preview.route_available && preview.budget_ok) {
 
 | 路径 | 支持的渠道 | 说明 |
 | --- | --- | --- |
-| `GET /v1/models` | 全部 | 当前授权模型、类型、输出上限、价表版本和费率 |
+| `GET /v1/models` | 全部 | 当前授权模型、可用接口 `endpoints`、能力限制、输出上限、价表版本、费率和适用的项目协议 |
 | `GET /v1beta/models` | Gemini | 只列出绑定了启用的 Gemini 线路的别名 |
 | `GET /v1/models/{alias}` 或 `GET /v1beta/models/{alias}` | 授权范围内 | 单个模型详情。无权查看与不存在均返回 404 |
-| `GET /v1/usage` | 本机 | 当前密钥的主周期、各周期限额、支出、预留、剩余预算和模型子预算，金额是美元十进制字符串 |
+| `GET /v1/usage` | 本机 | 当前密钥的主周期、各周期限额、支出、预留、剩余预算、模型子预算和容量 `capacity`，金额是美元十进制字符串 |
 | `GET /v1/requests` | 本机 | 当前逻辑密钥的请求记录，按时间倒序，支持按模型和状态筛选 |
 | `GET /v1/requests/{id}` | 本机 | 原请求的状态、计费明细、资金来源与退款 |
 | `GET /v1/requests/by-idempotency-key` | 本机 | 在请求头提供原始 `Idempotency-Key`，查询同一操作 |
 | `GET /v1/refunds` | 本机 | 当前密钥的逐笔退款、按到账时间过滤的总额和条数 |
 | `POST /v1/estimate` | 本机 | 传入 `{ "endpoint": "chat", "request": { ... } }`。可用线路与预算仅为当前快照，无扣费或占用，也不会验证供应商账号 |
 | `POST /v1/chat/completions` | OpenAI 兼容、Anthropic、Gemini | 文本、流式 SSE、部分图像输入、函数工具调用。一次只生成一个回答 |
-| `POST /v1/messages` | Anthropic | 原生消息和 SSE，接受 `x-api-key` |
+| `POST /v1/messages` | Anthropic、可选 OpenAI 兼容 | 原生消息和 SSE，接受 `x-api-key`。支持按线路启用 [Messages 转 Chat](#messages-转-chat) |
 | `POST /v1beta/models/{alias}:generateContent` | Gemini | 接受 `x-goog-api-key`，流式使用 `:streamGenerateContent?alt=sse` |
 | `POST /v1/responses` | OpenAI 兼容 | 原生 Responses 和 SSE。对话模型也可逐线路配置[双向转换](#chat-与-responses-双向转换) |
+| `GET /v1/responses` 升级连接 | OpenAI 兼容 | [Responses WebSocket](#responses-websocket)，支持多流、取消与本连接续接 |
 | `POST /v1/embeddings` | OpenAI 兼容、Gemini | 文本向量，按输入用量、按次或免费，支持指定维度、float 和 base64 |
 | `POST /v1beta/models/{alias}:embedContent` | Gemini | 单条向量，可带文本或上游支持的媒体片段 |
 | `POST /v1beta/models/{alias}:batchEmbedContents` | Gemini | 同步批量向量，一批 1 至 100 条 |
 | `POST /v1/rerank` | OpenAI 兼容路径 | `query` 与 `documents`，要求上游返回 `results` |
-| `POST /v1/images/generations` | OpenAI 兼容 | 单张生成，可按次、规格或免费 |
+| `POST /v1/images/generations` | OpenAI 兼容 | 按张、规格、按次或免费。支持多张的模型可传 `n` |
 | `POST /v1/video/tasks` | 火山方舟 | [视频任务与规格计费](tasks.md)，GET 读取列表，GET 追加任务编号获取状态和结果 |
-| `POST /v1/audio/speech` | OpenAI 兼容 | 返回二进制音频，按次或免费，不超过 32 MiB |
+| `POST /v1/audio/speech` | OpenAI 兼容 | 返回二进制音频，按字符、按次或免费，不超过 32 MiB |
 | `POST /v1/completions` | OpenAI 兼容 | [旧版文本补全](https://developers.openai.com/api/reference/resources/completions/methods/create)，支持 SSE，`best_of` 和 `n` 只接受 1 |
 | `POST /v1/moderations` | OpenAI 兼容 | [内容审核](https://developers.openai.com/api/reference/resources/moderations/methods/create)，要求显式指定对外模型，按次或免费 |
-| `POST /v1/images/edits` | OpenAI 兼容 | [图片编辑](https://developers.openai.com/api/reference/resources/images/methods/edit)，`image` 或多份 `image[]`，可选 PNG 蒙版，单张输出 |
+| `POST /v1/images/edits` | OpenAI 兼容 | [图片编辑](https://developers.openai.com/api/reference/resources/images/methods/edit)，`image` 或多份 `image[]`，可选 PNG 蒙版。输出张数按已发布的模型上限 |
 | `POST /v1/audio/transcriptions` | OpenAI 兼容 | [音频转写](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create)，使用 `file` 文件字段 |
 | `POST /v1/audio/translations` | OpenAI 兼容 | [音频翻译](https://developers.openai.com/api/reference/resources/audio/subresources/translations/methods/create)，使用 `file` 文件字段 |
 | `POST /v1/messages/count_tokens` | Anthropic | [Messages 输入计数](https://platform.claude.com/docs/en/api/messages/count_tokens) |
 | `POST /v1/responses/input_tokens` | OpenAI 兼容 | [Responses 输入计数](https://developers.openai.com/api/reference/resources/responses/subresources/input_tokens/methods/count) |
 | `POST /v1beta/models/{alias}:countTokens` | Gemini | [Gemini 输入计数](https://ai.google.dev/api/tokens)，支持 `contents` 或 `generateContentRequest` |
+
+路径中的模型别名作为一个整体编码。例如 `org/gem+fast` 查询时用 `/v1/models/org%2Fgem%2Bfast`，JSON 正文中的模型名保留原文。
 
 推荐统一使用 `Authorization: Bearer nk_…`。也可使用上表的密钥请求头。密钥禁止写入 URL。原生协议保留其内部消息结构，外层模型名映射为指定的上游标识。不要把「兼容 Chat」理解为支持每个第三方扩展，特别是实时双工、内置工具、跨会话资源句柄和厂商私有字段。请先用测试项目验证所需功能。
 
@@ -94,15 +98,25 @@ curl http://127.0.0.1:4198/v1/audio/transcriptions \
 
 `/v1/estimate` 不连接上游。`endpoint` 可填 `chat`、`responses`、`messages`、`generate`、`completion`、`embedding`、`embedContent`、`batchEmbedContents`、`rerank`、`moderation`、`speech`、`image`、`imageEdit`、`transcription`、`translation`、`countMessages`、`countResponses` 或 `countGenerate`。上传类预检仅需 JSON 表单参数，不检查文件和上游实际解码。Gemini 可用顶层 `model` 指定别名。
 
+按张或按图片规格计费的模型可在 `maxQuantity` 内请求多张，缺省一张。转写和翻译按时长计费时，`response_format` 可省略或使用 `json`、`verbose_json`、`diarized_json`。预检返回的 `selection` 显示本次计量或规格，音频时长按配置上限预留。详见[实际数量与计费单位](pricing.md#按实际数量计费)。
+
 ### Chat 与 Responses 双向转换
 
-在「模型与定价」编辑**对话**模型，给每条 OpenAI 兼容线路指定上游对话接口。默认保持客户端协议。如果上游仅开放 Chat Completions，可选择「仅 Chat Completions」供 Responses 请求使用。反向转换选择「仅 Responses」。原生请求仍走原生接口。管理员可以在同一模型的不同线路中混合设置。独立的 Responses 类型仍然只开放自己的原生接口。
+在「模型管理」编辑**对话**模型，给每条 OpenAI 兼容线路指定上游对话接口。默认保持客户端协议。如果上游仅开放 Chat Completions，可选择「转换为 Chat Completions」供 Responses 请求使用。反向转换选择「转换为 Responses」。原生请求仍走原生接口。管理员可以在同一模型的不同线路中混合设置。独立的 Responses 类型仍然只开放自己的原生接口。
 
 支持单轮或完整历史、系统指令、文本和用户图片、函数型工具和调用结果、JSON 输出约束、推理强度、普通及流式返回。工具参数保留原始字符串，响应中的增量和结束快照按项目标识合并。未指定参数的函数仍会生成空对象参数定义。明文推理摘要与 `reasoning_content` 之间的映射取决于上游实现。无法转换的参数会在预留前跳过对应线路，保留支持它们的原生线路。加密推理状态、服务端续接、内置搜索、音频、部分高级选项需要原生协议。转换流的累计正文、工具参数等采用 8 MiB 保护上限。
 
 预检 `POST /v1/estimate` 返回可用线路涉及的 OpenAI 协议转换目标 `conversions`。若全部不兼容，`conversion_issue` 可说明阻塞字段。实际调用前重新校验。某些模型即使接受相同格式，其工具执行和严格模式的语义也可能不同。正式使用前用同一组业务样本验证。`GET /v1/requests/{id}` 的 `converted_to` 给出最后一次尝试的 OpenAI 转换目标，未进行这种转换时为 `null`。计费使用对外模型的单份价格快照与真实上游用量，缺失用量仍遵循待核对规则。
 
-三种厂商计数会把请求实际发往上游，需管理员为对话或 Responses 模型勾选「开放厂商 Token 计数」。该选项默认关闭。计数仍校验授权、限流和并发，按单独的免费记录记账，计数结果不会重复累加到推理用量中。请先确认上游价格和支持情况。独立计数时的采购成本记为未知。体验台多轮对话只在当前表单内暂存，每个模型最近 6 轮，最多 12 个模型。切换密钥、清空、刷新、切换体验模式或离开页面会清空上下文。重新发送的上下文会计入下一次费用。
+三种厂商计数会把请求实际发往上游，需管理员为对话或 Responses 模型勾选「开放厂商 Token 计数」。该选项默认关闭。计数仍校验授权、限流和并发，按单独的免费记录记账，计数结果不会重复累加到推理用量中。请先确认上游价格和支持情况。独立计数时的采购成本记为未知。[体验台](workspace.md#工作台和个人中心)默认带入最近 8 轮，可在 0 至 30 轮内调整。重新发送的上下文会计入下一次费用。
+
+### Messages 转 Chat
+
+在「模型管理 → 对话模型 → 兼容性与容量限制」为支持 Chat Completions 的 OpenAI 兼容线路启用「也接收 Messages 请求」。对应配置为 `lanes[].constraints.messagesViaChat=true`，默认关闭。仅可配合 `dialect=native` 或 `chat`。客户端仍向 `/v1/messages` 提交 Messages 请求，支持普通返回和 SSE。
+
+- 可转换系统文本、用户文本和图片、函数定义、并行工具调用和匹配的文本结果。图片来源为支持的 Base64 图片或无登录信息的 HTTPS 地址。
+- 缓存控制、扩展思考、服务端工具等需要原生 Messages。遇到不能完整转换的选项，网关在预留前排除此线路，仍可选择符合条件的 Anthropic 原生线路。只有转换线路时，预检可能给出 `route_available:false` 和 `conversion_issue`，正式请求返回 `400 unsupported_conversion`。请改用原生线路或明确调整请求。
+- `/v1/messages/count_tokens` 只走启用计数的 Anthropic 线路。查看 `GET /v1/models/{alias}` 的 `endpoints` 区分 `messages` 和 `countMessages`。以 `endpoint:"messages"` 预检，`conversions` 中的 `chat` 表示可能转换，收据 `converted_to` 表示实际采用的转换目标。
 
 ### Responses 会话续接
 
@@ -120,6 +134,27 @@ await post('/responses/forget', {id:first.id})
 
 `history_estimate` 是预留费用时额外计入的历史 Token 估计，优先按上一轮报告的输入加输出计，缺失时沿用保守上限。实际结算仍依据上游用量。`POST /v1/responses/forget` 仅移除本地续接关联，不向上游发起删除。Responses 后台任务、外部 Conversation、存储模板、直接引用上游文件、向量库或其他未绑定资源暂不开放。
 
+### Responses WebSocket
+
+用能设置握手请求头的服务端客户端连接 `wss://你的域名/v1/responses`，反向代理需允许 WebSocket 升级。推荐用 `Authorization: Bearer nk_…` 认证。握手拒绝查询串、子协议、重复认证和连接级 `Idempotency-Key`。一条连接共用同一密钥和握手中的费用保护头。每轮重新检查授权，建议为实际调用逐轮设置不同的 `idempotency_key`，最多 128 字节。
+
+每次发送一条 JSON 文本消息。仅支持前台流式请求，省略 `stream` 和 `background` 即可。
+
+```json
+{"type":"response.create","stream_id":"main","model":"my-chat","input":"接下来都用一句话回答。","store":false,"idempotency_key":"demo-turn-1"}
+```
+
+收到 `response.completed` 后，用事件里的 `response.id` 替换示例值。续接时需要相同的模型别名。
+
+```json
+{"type":"response.create","stream_id":"main","model":"my-chat","previous_response_id":"resp_ws_…","input":"什么是缓存？","idempotency_key":"demo-turn-2"}
+```
+
+- **分流与取消。** 省略 `stream_id` 使用默认流。具名流使用 1 至 256 个英文字母、数字、`_`、`-` 或 `.`。同流串行，跨流事件可交错，按返回的 `stream_id` 分发。同流不会自动拼接历史。`{"type":"response.cancel","stream_id":"main"}` 只停止该流正在执行的一轮，可另带 `response_id` 校验目标。排队项继续。中断后仍需[查收据](#断线后查收据)。
+- **本连接续接。** 默认 `store:false`。每个流在内存中保留最近一份可重放的文本及函数调用历史，单流 128 KiB，全连接共 512 KiB，超过总量时淘汰最早的记录。可从同一连接另一流的有效标识分叉。媒体、隐藏推理、托管资源等无法重放。重连或记录被替换后，收到 `previous_response_not_found` 请重发必要上下文。历史作为新输入重新预检和计费。每轮显式提供所需的 `instructions` 等参数。
+- **持久续接与预热。** `store:true` 创建的 `resp_nice_…` 按上节的授权和有效期跨连接使用，要求原生线路。`generate:false` 仅为短文本或函数调用建立本连接预热上下文，返回空输出，不调用模型、不产生用量。预热不能保证下一轮的预算、容量或可用性。
+- **边界。** 单连接最多 32 个具名流、4 轮同时执行、16 轮排队。整台网关最多 32 个连接。每条入站消息及补齐历史后的请求上限为 512 KiB 与站点请求体限制中的较小值。空闲 120 秒或连接满 1 小时后断开。请处理 `error`、`response.incomplete` 和 `response.completed`，保存实际生成结束事件中的 `niceapi_request_id`。
+
 ### 密钥切换与数据保护
 
 过渡期的旧密钥会收到 `X-NiceAPI-Key-Retire-At` UTC 截止时间。`GET /v1/usage` 的 `rotated` 为 true 时应更新应用配置。新旧密钥共享相同的权限、账单、并发与幂等标识。 批处理文件与队列不接受过渡期旧密钥。
@@ -128,17 +163,20 @@ await post('/responses/forget', {id:first.id})
 
 `POST /v1/estimate`、批次预检和预算不足的 402 响应分别在 `constraint` 或 `error.constraint` 标识当前可用金额最少的来源。`scope` 可为 `project`、`project_key`、`key`、`model`、`subscription`、`plan`、`plan_wallet`、`wallet` 或 `expired`。例如 `{"scope":"project_key","period":"week","reset_ms":1803830400000}` 表示项目为这把密钥设置的周上限。无金额上限时预检中的 `constraint` 为 `null`。周期结束后仍需检查其他上限，应用应重新预检。详见[多个周期如何同时生效](subscriptions.md)。
 
-管理员可以按项目限制来源网段和上游渠道。文本保护启用后，预检的 `redactions` 仅包含匹配类型与替换数量，调用时 `X-NiceAPI-Redactions` 表示替换总数。`source_denied`、`sensitive_input`、`stateless_required` 和 `uninspectable_input` 均表示请求已在本地被拒绝，不能通过重试切换渠道。
+`capacity.key` 和 `capacity.project` 返回各自的配置用量，未设置时为 `null`。`calls` 按日、周、月或累计统计已受理请求，含免费和失败记录。`tpm` 按滚动 60 秒统计，在途按输入预留量加输出上限占用。`/v1/estimate` 的 `capacity_ok`、`capacity_reason` 反映这些次数和 Token 限额。预检本身不占用次数。来源和开放时段限制也会影响查询，违反时直接返回 403。
+
+管理员可以按项目限制来源网段和上游渠道。可选的[请求规则](extensions.md)先于文本保护和计价应用，预检通过 `request_rules` 返回匹配信息。文本保护启用后，预检的 `redactions` 仅包含匹配类型与替换数量，调用时 `X-NiceAPI-Redactions` 表示替换总数。`source_denied`、`sensitive_input`、`stateless_required` 和 `uninspectable_input` 均表示请求已在本地被拒绝，不能通过重试切换渠道。
 
 ### 费用保护和请求能力
 
-在 `POST /v1/estimate` 和推理调用时可选用以下三个请求头。预检只返回是否符合约束。实际调用会在请求入账和转发前重新检查，账号预算与可用余额仍同时生效。
+在 `POST /v1/estimate` 和推理调用时可选用以下四个请求头。预检只返回是否符合约束。实际调用会在请求入账和转发前重新检查，账号预算与可用余额仍同时生效。
 
 - `X-NiceAPI-Price-Version` 指定预检返回的 `price_version`。价表更新后预检的 `price_ok` 为 false，实际请求返回 409 和 `price_changed`。仅调整线路且售价不变时继续生效。
 - `X-NiceAPI-Price-Window` 指定预检返回的 `price_window`（`peak` 或 `off_peak`）。统一价请省略。即使价表版本相同，在高低峰交界时也会校验。时段不匹配返回 409，请重新预检。
+- `X-NiceAPI-Agreement-Version` 指定预检返回的 `agreement_version`，包括没有适用协议时的 `0`。协议修改、撤销、到期或新增可能导致 `price_ok:false`，正式请求返回 `409 price_changed`。请重新预检并核对。网关响应头会回传采用的协议版本。
 - `X-NiceAPI-Max-USD` 使用最多九位小数的美元字符串。预计预留高于该值时，`limit_ok` 为 false，实际请求返回 402 和 `request_limit_exceeded`。0 仅允许无预留请求。
 
-`GET /v1/models` 中分时模型的 `pricing.current_window` 和 `pricing.effective` 显示当前结果，`pricing.schedule` 提供完整时段。`billing.price_window`、`billing.time_zone` 和 `billing.input_above` 用于还原收据。详见[定价规则](pricing.md)。
+`GET /v1/models` 中分时模型的 `pricing.current_window` 和 `pricing.effective` 显示当前结果，`pricing.schedule` 提供完整时段。`pricing.agreement` 仅在协议适用时出现。服务档位倍率按实际响应结算，预检用 `service_reserve_bps` 表示预留倍率。`billing.price_window`、`billing.time_zone` 和 `billing.input_above` 用于还原收据。详见[定价规则](pricing.md)。
 
 `required` 列出网关识别出的工具、图像、音频、结构化输出和流式需求。管理员可以在对应模型的线路中勾选不支持的能力，并设定长度上限。上下文按输入估计加最大输出检查。未声明的厂商限制无法从模型名可靠推断。需要协议转换时，网关还会先检查能否保留参数。跳过不兼容的线路不消耗尝试次数。
 
@@ -192,6 +230,8 @@ curl -sS "$NICEAPI_ORIGIN/v1/requests/$REQUEST_ID" -H "Authorization: Bearer $NI
 
 列表接受 `model`、`status`、`limit`（默认 20，最大 100）和 `before`。将 `next_before` 作为下一页的 `before`，保持过滤条件一致。明细只允许同一逻辑密钥在同一项目内读取，轮换后保留历史，其他密钥和不存在的编号均返回 404。只有已创建预留记录的请求可以查到。查不到时请检查受理时间、凭据和幂等标识，不能据此断定上游已经终止。查询不返回内部备注、原始提示、实际回答或采购成本。
 
+项目协议命中时，`billing.agreement` 记录当时的条款，`billing.savings` 反映协议节省额。服务档位见 `billing.service_tier` 和 `billing.service_bps`。这些数据可与[计费规则](pricing.md)核对。
+
 旧版只记录实付总额时，明细中的 `billing.legacy_total_only` 为真，`lines` 为空。原价表和 Token 不会用来推测历史分项。
 
 ### 按退款时间对账
@@ -210,11 +250,11 @@ curl -sS "$NICEAPI_ORIGIN/v1/refunds?limit=25&from_ms=1704067200000&to_ms=173568
 | HTTP | 含义 | 处理方式 |
 | --- | --- | --- |
 | 400 / 415 | 格式、模型类型或协议转换不支持 | 核对接口、输出上限、Content-Type 和工具字段 |
-| 401 / 403 | 密钥不可用、项目失效或权限不足 | 检查密钥有效期、项目和状态 |
+| 401 / 403 | 密钥不可用、项目失效、来源或开放时段不符 | 检查有效期、项目和密钥的网段与访问时段 |
 | 402 | 单次上限、预算或预付可用余额不足 | 核对错误代码和可用余额，必要时降低 `max_tokens` |
 | 404 | 模型不可用或未授权 | 先查询 `/v1/models` |
-| 409 | 同一幂等标识已经使用或价表改变 | 用原编号核对状态，或重新预检价格 |
-| 429 | 当前密钥或项目过载 | 减少并发并退避，检查 RPM |
+| 409 | 同一幂等标识已经使用，或价表、时段、协议有变 | 用原编号核对状态，或重新预检价格 |
+| 429 | 当前密钥或项目受限 | 区分并发、RPM、`*_token_limit` 与 `*_call_limit`。周期次数耗尽时等待重置或调整限额 |
 | 502 / 503 / 504 | 上游失败、没有合适线路或超时 | 用请求编号查询路径及核对状态，避免无条件重发 |
 
 ## 向量接口
@@ -239,17 +279,21 @@ OpenAI 文本输入可转换为 Gemini 的单条或批量请求。Token ID、用
 
 ## 控制台接口
 
-控制台使用独立的 HttpOnly 会话。`GET /api/session` 返回初始化状态、已登录角色和 CSRF 令牌。变更请求使用 `POST`、`application/json`、`X-NiceAPI: 1` 与登录后返回的 `X-CSRF-Token`，并由服务端核对来源。管理员可通过 `POST /api/pricing/simulate` 传入 `rate`、`sample` 和可选 `batch`，独立试算未发布的按量或按次价表。`sample.input` 只填未命中且不含写入的输入量，`read`、`write`、`write1h` 另填。`base` 和可选 `peak` 以纳美元返回。模型批量预览和发布分别使用 `/api/models/preview` 和 `/api/models/publish`，旧版本的提交返回 409。普通转发密钥不能访问管理接口。
+控制台使用独立的 HttpOnly 会话。`GET /api/session` 返回初始化状态、已登录角色和 CSRF 令牌。变更请求使用 `POST`、`application/json`、`X-NiceAPI: 1` 与登录后返回的 `X-CSRF-Token`，并由服务端核对来源。管理员可通过 `POST /api/pricing/simulate` 传入 `rate`、`sample` 和可选 `batch`，独立试算未发布的按量或按次价表。`sample.detail.serviceTier` 可模拟服务档位。按实际数量计量的价表传 `rate` 与 `quantity`，按规格还需要 `spec`。`sample.input` 只填未命中且不含写入的输入量，`read`、`write`、`write1h` 另填。`base` 和可选 `peak` 以纳美元返回。模型批量预览和发布分别使用 `/api/models/preview` 和 `/api/models/publish`，旧版本的提交返回 409。普通转发密钥不能访问管理接口。
 
 控制台内使用以下路由。它们随界面一起升级，应用集成请使用上文列出的网关接口。
 
 | 用途 | 读取 | 提交 |
 | --- | --- | --- |
-| 访客首页 | `/api/site` 仅返回已公开的纯文本、模型别名和基础价格 | 管理员在 `/api/homepage` 获取版本并发布 |
-| 个人中心与工作台 | `/api/profile`、`/api/desk?project=…` | `/api/profile` 按当前用户、字段白名单和版本保存 |
+| [站点与公告](site.md) | `/api/site` 获取公开首页，`/api/site/news` 获取当前账号消息 | 管理员在 `/api/homepage` 获取版本并发布。成员以 `/api/site/news` 标记消息 |
+| 模型对比 | `/api/state` 提供登录后的授权目录 | `/api/site/compare` 仅比较公开模型，`/api/market/compare` 对登录账号按授权试算，最多 4 款 |
+| [密钥与容量](workspace.md#访问密钥与容量) | `/api/projects`、`/api/keys` | `/api/keys/bulk` 批量创建、启用、暂停或撤销 |
+| [项目协议价](pricing.md#项目协议价) | `/api/pricing/agreements?project=…` | `/api/pricing/agreements/preview`、`/api/pricing/agreements/publish` |
+| [运行诊断](diagnostics.md)与[请求规则](extensions.md) | `/api/diagnostics`、`/api/extensions`、`/api/extensions/channels` | `/api/extensions/preview`、`/api/extensions/publish`、`/api/extensions/rollback` |
+| 个人中心与工作台 | `/api/profile`、`/api/desk?project=…` | `/api/profile` 按当前用户、字段白名单和版本保存。`/api/profile/reminders` 保存[项目提醒](site-reminders.md) |
 | 钱包 | `/api/commerce?project=…`、`/api/deposits?project=…`。`/api/movements` 和 `/api/movements.csv` 共享项目、类型与日期筛选 | `/api/commerce` 配置项目，`/api/deposits` 申请，`/api/deposits/decide` 审批或撤销 |
 | 套餐自购 | 通过项目钱包获取可售模板 | `/api/purchase/preview`、`/api/purchase/confirm` 复核金额、各项版本、排期和订单标识 |
 | 好友推荐及签到 | `/api/rewards`、管理员的 `/api/referrals` 和 `/api/reward-program` | `/api/referrals/link`、`/api/enroll`、`/api/referrals/decide`、`/api/rewards/daily`、`/api/rewards/transfer` |
-| 可选托管支付 | 充值记录返回本站订单号与状态 | `/api/checkout/start`、`/api/checkout/sync`。`POST /webhooks/stripe` 仅接受支付服务端的签名通知 |
+| 可选托管支付 | 充值记录返回本站订单号与状态 | `/api/checkout/start`、`/api/checkout/sync`。另有 [Creem 固定档充值](finance.md#creem-固定档充值)。`/webhooks/stripe` 与 `/webhooks/creem` 接收相应支付服务端的签名通知 |
 
 项目成员邀请使用 `/api/join`，好友推荐使用 `/api/enroll`。两者在未登录时凭相应链接办理，不能混用。站点设置、权限、订单状态与使用边界见[工作区与钱包](workspace.md)。

@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowRight, CalendarClock, History, TriangleAlert } from 'lucide-react'
 import { api, useSite, useAction, useLoad } from './brain'
 import { B, Box, Field, Hint, Row, Select, Label, Overlay, Toggle, Pair, Empty } from './ui'
 import { Input, Form, LoadState } from './common'
 import { Choices } from './access'
-import { batchLabel } from './rate-options'
+import { batchLabel, extras, fees } from './rate-options'
+import { planBulk } from './price-bulk'
+import { BulkFields } from './price-bulk-fields'
 import { scheduleLabel } from './rate-windows'
 import { RateEditor, RateValue } from './prices'
 import { money, options, stamp, type Rate } from './data'
@@ -101,7 +103,7 @@ function adjust(rate: Rate, basis: number): Rate {
   if (rate.extraTiers)
     output.extraTiers = rate.extraTiers.map((t) => ({ ...adjust(t, basis), above: t.above }))
   if (rate.schedule) output.schedule = { ...rate.schedule, peak: adjust(rate.schedule.peak, basis) }
-  if (rate.mode === 'request') return { ...output, each: change(rate.each) }
+  if (rate.mode === 'request' || rate.mode === 'metered') return { ...output, each: change(rate.each) }
   for (const key of ['input', 'output', 'read', 'write', 'write1h'] as const) output[key] = change(rate[key])
   if (rate.tier) output.tier = { ...adjust(rate.tier, basis), above: rate.tier.above }
   return output
@@ -177,12 +179,12 @@ function Changes({ items }: { items: Item[] }) {
           {row.changes.map((c, i) => (
             <Pair
               key={i}
-              k={c.label + ' · USD / ' + c.unit}
+              k={c.unit === '基点' ? c.label : c.label + ' · USD / ' + c.unit}
               v={
                 <span className="row gap-2 tariff-delta">
-                  {c.before ?? '未单独设置'}
+                  {c.unit === '基点' ? Number(c.before) / 100 + '%' : (c.before ?? '未单独设置')}
                   <ArrowRight size={14} />
-                  <b>{c.after ?? '未单独设置'}</b>
+                  <b>{c.unit === '基点' ? Number(c.after) / 100 + '%' : (c.after ?? '未单独设置')}</b>
                 </span>
               }
             />
@@ -255,7 +257,9 @@ export function PriceForm() {
   const [selected, select] = useState<string[]>(source ? [source.name] : []),
     [mode, choose] = useState(popup?.id ? 'absolute' : 'relative')
   const [rate, set] = useState<Rate>(source?.rate || { mode: 'free' }),
-    [percent, scale] = useState('5')
+    [percent, scale] = useState('5'),
+    [markup, setMarkup] = useState(''),
+    [sheet, setSheet] = useState('')
   const [reason, update] = useState('调整销售价格'),
     [time, schedule] = useState(''),
     [review, show] = useState<Verified | null>(null)
@@ -270,7 +274,15 @@ export function PriceForm() {
     webSearch: '0',
   })
   const [batch, asBatch] = useState(false)
-  const list = s.models.filter((m) => selected.includes(m.id))
+  const list = useMemo(() => s.models.filter((m) => selected.includes(m.id)), [s.models, selected])
+  const bulkValue = mode === 'sheet' ? sheet : markup
+  const bulk = useMemo(
+    () =>
+      mode === 'sheet' || mode === 'purchase'
+        ? planBulk(list, s.channels || [], mode, bulkValue, { extras, fees })
+        : null,
+    [list, s.channels, mode, bulkValue],
+  )
   if (!source)
     return (
       <Overlay title="调整销售价格">
@@ -280,11 +292,13 @@ export function PriceForm() {
   const submit = () =>
     run(
       async () => {
-        const entries = list.map((m) => ({
-          name: m.name,
-          version: m.version,
-          rate: mode === 'relative' ? adjust(m.rate, Math.round(Number(percent) * 100)) : rate,
-        }))
+        const entries =
+          bulk?.entries ??
+          list.map((m) => ({
+            name: m.name,
+            version: m.version,
+            rate: mode === 'relative' ? adjust(m.rate, Math.round(Number(percent) * 100)) : rate,
+          }))
         const input = {
           entries,
           reason,
@@ -312,12 +326,14 @@ export function PriceForm() {
         popup?.id
           ? popup.id +
             ' · ' +
-            { tokens: '按用量', request: '按次', variants: '按规格', free: '免费' }[source.rate.mode]
+            { tokens: '按用量', request: '按次', variants: '按规格', metered: '按实际数量', free: '免费' }[
+              source.rate.mode
+            ]
           : '批量变更将作为同一批次生效，支持整批撤回。'
       }
       sheet
       step={review ? 'review' : 'edit'}
-      width={578}
+      width={bulk && !review ? 650 : 578}
     >
       {review ? (
         <Review {...review} back={() => show(null)} />
@@ -332,7 +348,12 @@ export function PriceForm() {
           <B onClick={() => pop('editModel', source.id)}>编辑模型</B>
         </div>
       ) : (
-        <Form onSubmit={submit} busy={busy} submit="预览影响" disabled={!list.length}>
+        <Form
+          onSubmit={submit}
+          busy={busy}
+          submit="预览影响"
+          disabled={!list.length || (bulk !== null && !bulk.entries.length)}
+        >
           {!popup?.id && (
             <>
               <Field
@@ -367,7 +388,12 @@ export function PriceForm() {
                   label="调价方式"
                   value={mode}
                   onChange={choose}
-                  options={{ relative: '按各自原价调整比例', absolute: '统一设置单价' }}
+                  options={{
+                    relative: '按各自原价调整比例',
+                    absolute: '统一设置单价',
+                    purchase: '按采购价',
+                    sheet: '表格调价',
+                  }}
                 />
               </Field>
             </>
@@ -399,6 +425,8 @@ export function PriceForm() {
                 />
               ))}
             </>
+          ) : bulk ? (
+            <BulkFields plan={bulk} value={bulkValue} change={mode === 'sheet' ? setSheet : setMarkup} />
           ) : (
             <>
               <RateEditor kind={list[0]?.kind || source.kind} value={rate} change={set} priceOnly />
@@ -414,7 +442,7 @@ export function PriceForm() {
               </small>
             </>
           )}
-          {(mode === 'relative' ? list.some((m) => m.rate.mode === 'tokens') : rate.mode === 'tokens') && (
+          {(mode !== 'absolute' ? list.some((m) => m.rate.mode === 'tokens') : rate.mode === 'tokens') && (
             <details className="live-detail">
               <summary>试算一笔费用</summary>
               <div className="stack">

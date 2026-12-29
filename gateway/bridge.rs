@@ -14,13 +14,14 @@ pub enum Mode {
     Google,
     ToResponses,
     ToChat,
+    MessagesViaChat,
     Vector,
 }
 impl Mode {
     pub fn converted(self) -> Option<&'static str> {
         match self {
             Self::ToResponses => Some("responses"),
-            Self::ToChat => Some("chat"),
+            Self::ToChat | Self::MessagesViaChat => Some("chat"),
             _ => None,
         }
     }
@@ -28,6 +29,7 @@ impl Mode {
         match self {
             Self::Native => Ok(()),
             Self::ToChat => from_responses(r).map(drop),
+            Self::MessagesViaChat => crate::messages::from_messages(r).map(drop),
             Self::Vector => {
                 let input = &r.body["input"];
                 if input.is_string() || input.as_array().is_some_and(|a| a.iter().all(V::is_string))
@@ -43,6 +45,11 @@ impl Mode {
 }
 pub fn mode(r: &Input, l: &Lane) -> Mode {
     match (r.endpoint.as_str(), l.provider.as_str(), l.dialect.as_str()) {
+        ("messages", "openai", dialect)
+            if dialect != "responses" && l.constraints["messagesViaChat"] == true =>
+        {
+            Mode::MessagesViaChat
+        }
         ("chat", "anthropic", _) => Mode::Claude,
         ("chat", "gemini", _) => Mode::Google,
         ("embedding", "gemini", _) => Mode::Vector,

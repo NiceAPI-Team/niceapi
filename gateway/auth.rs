@@ -21,14 +21,23 @@ use std::{
 use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
 
+#[path = "automation.rs"]
+mod automation;
+pub(crate) use automation::invalidate as invalidate_management;
+pub use automation::read_api as automation_read;
+#[path = "identity_github.rs"]
+mod github;
+pub use github::callback as github_callback;
 const TTL: i64 = 43_200_000;
 pub struct Auth {
+    github: github::Flows,
     attempts: Mutex<HashMap<IpAddr, (i64, u32)>>,
     workers: Arc<Semaphore>,
 }
 impl Auth {
     pub fn new() -> Self {
         Self {
+            github: github::Flows::default(),
             attempts: Mutex::new(HashMap::new()),
             workers: Arc::new(Semaphore::new(2)),
         }
@@ -164,7 +173,7 @@ fn issue(db: &Store, uid: &str, device: &str, demo: bool) -> Result<(V, String)>
     )?;
     db.execute("DELETE FROM sessions WHERE hash IN(SELECT hash FROM sessions WHERE user=? ORDER BY expires DESC,rowid DESC LIMIT -1 OFFSET 10)",[uid])?;
     let s = require(db, &hash, None)?;
-    db.audit(&s.name, "session.login", uid, json!({}))?;
+    db.audit(&s.name, "session.login", uid, json!({"device":device}))?;
     Ok((who(db, Some(&s), demo)?, raw))
 }
 fn with_cookie(app: &App, (data, token): (V, String)) -> Result<Response> {
@@ -329,10 +338,13 @@ pub async fn account(app: &App, h: &HeaderMap, path: &str, d: V, addr: IpAddr) -
     let mfa_action = path.strip_prefix("security/").map(str::to_string);
     let target = path.strip_prefix("users/").map(str::to_string);
     let admin = !change && mfa_action.is_none();
+    let admin_password =
+        admin && target.is_some() && d["password"].as_str().is_some_and(|s| !s.is_empty());
     let check = change
+        || admin_password
         || mfa_action
             .as_deref()
-            .is_some_and(|a| !matches!(a, "confirm" | "logout"));
+            .is_some_and(|a| !matches!(a, "confirm" | "logout" | "logout-others"));
     if check || mfa_action.as_deref() == Some("confirm") {
         app.auth.attempt(addr)?
     }
@@ -385,6 +397,8 @@ pub async fn account(app: &App, h: &HeaderMap, path: &str, d: V, addr: IpAddr) -
         if let Some(action)=mfa_action{return Ok((mfa::change(db,&s,&action,&d)?,None))}
         if change{
             mfa::verify(db,&s.id,&d)?;
+            crate::identity::cancel_reset(db,&s.id)?;
+            automation::invalidate(db,&s.id,"password")?;
             db.execute("UPDATE users SET password=? WHERE id=?",params![new_password,s.id])?;
             db.execute("DELETE FROM sessions WHERE user=?",[&s.id])?;
             db.audit(&s.name,"user.password",&s.id,json!({}))?;
@@ -396,6 +410,14 @@ pub async fn account(app: &App, h: &HeaderMap, path: &str, d: V, addr: IpAddr) -
         let project=if role=="admin"{None}else{Some(text(&d,"project",100)?)};
         let enabled=flag(&d,"enabled",true)?;
         let who=if let Some(id)=target{
+            if admin_password{
+                if role=="admin"||db.exists("SELECT 1 FROM users WHERE id=? AND role='admin'",[&id])?{return Err(Error::forbidden())}
+                mfa::verify(db,&s.id,&d)?;
+            }
+            crate::identity::cancel_reset(db,&id)?;
+            if admin_password || db.exists("SELECT 1 FROM users WHERE id=? AND (role<>? OR project IS NOT ? OR enabled<>?)",params![id,role,project,enabled])?{
+                automation::invalidate(db,&id,"account")?;
+            }
             if db.execute("UPDATE users SET role=?,project=?,enabled=?,password=COALESCE(?,password) WHERE id=?",params![role,project,enabled,new_password,id])?!=1{return Err(Error::missing())}
             db.execute("DELETE FROM sessions WHERE user=?",[&id])?;
             id
@@ -412,4 +434,158 @@ pub async fn account(app: &App, h: &HeaderMap, path: &str, d: V, addr: IpAddr) -
     } else {
         Ok(Json(out).into_response())
     }
+}
+
+async fn reauth(app: &App, hash: &str, csrf: &str, d: &V, admin: bool) -> Result<String> {
+    let (hash, csrf) = (hash.to_owned(), csrf.to_owned());
+    let old: String = app
+        .db
+        .call(move |db| {
+            let s = require(db, &hash, Some(&csrf))?;
+            if admin {
+                s.admin()?;
+            }
+            Ok(
+                db.query_row("SELECT password FROM users WHERE id=?", [s.id], |row| {
+                    row.get(0)
+                })?,
+            )
+        })
+        .await?;
+    let derived = app
+        .auth
+        .derive(d["current"].as_str().unwrap_or_default(), Some(&old))
+        .await?;
+    if !same(&derived, &old) {
+        return Err(denied());
+    }
+    Ok(old)
+}
+fn check_proof(db: &Store, s: &Session, old: &str, d: &V) -> Result<()> {
+    if !db.exists(
+        "SELECT 1 FROM users WHERE id=? AND password=?",
+        params![s.id, old],
+    )? {
+        return Err(Error::conflict());
+    }
+    mfa::verify(db, &s.id, d)?;
+    Ok(())
+}
+
+// All mutations use the gateway's same-origin X-NiceAPI guard. Administrative
+// decisions also require a current admin session and its per-session CSRF value.
+pub async fn identity(
+    app: &App,
+    remote: IpAddr,
+    h: &HeaderMap,
+    p: &str,
+    d: V,
+    read: bool,
+) -> Result<Response> {
+    use crate::identity as ops;
+    let path = p
+        .strip_prefix("identity/")
+        .ok_or_else(Error::missing)?
+        .to_owned();
+    if let Some(action) = path.strip_prefix("automation/") {
+        return automation::manage(app, remote, h, action, d, read).await;
+    }
+    if let Some(action) = path.strip_prefix("github/") {
+        return github::handle(app, remote, h, action, d, read).await;
+    }
+    let hash = cookie(h);
+    if read {
+        // No additional provider request on a standard login page.
+        let github = path == "options" && github::enabled(app);
+        return Ok(Json(
+            app.db
+                .call(move |db| {
+                    if path == "options" {
+                        let mut options = ops::public(db)?;
+                        if github {
+                            options["github"] = V::Bool(true);
+                        }
+                        return Ok(options);
+                    }
+                    let s = require(db, &hash, None)?;
+                    ops::read(db, &s, &path)
+                })
+                .await?,
+        )
+        .into_response());
+    }
+    if !d.is_object() || d.to_string().len() > 32 * 1024 {
+        return Err(Error::invalid("身份请求格式错误或过长"));
+    }
+    let dev = device(h);
+    let demo = app.cfg.demo;
+    if ops::anon_route(&path) {
+        app.auth.attempt(remote)?;
+        let signed = || Error::new(409, "already_signed_in", "请先退出当前账号");
+        if matches!(path.as_str(), "apply" | "withdraw" | "status") {
+            let data = app
+                .db
+                .write(move |db| {
+                    if session(db, &hash)?.is_some() {
+                        return Err(signed());
+                    }
+                    ops::guest(db, remote, &path, &d)
+                })
+                .await?;
+            return Ok(Json(data).into_response());
+        }
+        let pre = d.clone();
+        let guest = hash.clone();
+        let route = path.clone();
+        app.db
+            .call(move |db| {
+                if session(db, &guest)?.is_some() {
+                    return Err(signed());
+                }
+                ops::start(db, remote, &route, &pre)
+            })
+            .await?;
+        let password = app
+            .auth
+            .derive(d["password"].as_str().unwrap_or_default(), None)
+            .await?;
+        let issued = app
+            .db
+            .write(move |db| {
+                if session(db, &hash)?.is_some() {
+                    return Err(signed());
+                }
+                if let Some(uid) = ops::finish(db, remote, &path, &d, &password)? {
+                    return issue(db, &uid, &dev, demo).map(Some);
+                }
+                Ok(None)
+            })
+            .await?;
+        return match issued {
+            Some(new) => with_cookie(app, new),
+            None => Ok(Json(json!({"ok":true})).into_response()),
+        };
+    }
+    let csrf = header(h, "x-csrf-token").unwrap_or_default().to_owned();
+    let proof = if ops::requires_password(&path) {
+        if demo {
+            return Err(Error::new(403, "demo_restricted", "演示环境不签发找回码"));
+        }
+        app.auth.attempt(remote)?;
+        Some(reauth(app, &hash, &csrf, &d, true).await?)
+    } else {
+        None
+    };
+    let result = app
+        .db
+        .write(move |db| {
+            let s = require(db, &hash, Some(&csrf))?;
+            s.admin()?;
+            if let Some(old) = proof {
+                check_proof(db, &s, &old, &d)?;
+            }
+            ops::write(db, &s, &path, &d)
+        })
+        .await?;
+    Ok(Json(result).into_response())
 }

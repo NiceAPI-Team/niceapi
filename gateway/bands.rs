@@ -163,7 +163,7 @@ pub fn at(rate: &V, ts: i64) -> Result<V> {
         .ok_or_else(Error::internal)?
         .remove("schedule");
     if peak {
-        for k in ["fees", "batch"] {
+        for k in ["fees", "batch", "serviceBps"] {
             if !rate[k].is_null() {
                 pick[k] = rate[k].clone();
             }

@@ -42,6 +42,7 @@ pub fn rules(db: &Store, project: &str) -> Result<V> {
     let mut r=db.find("SELECT models AS 'models:json',rpm,parallel,expires,prepaid AS 'prepaid:bool',windows AS 'windows:json',perKey AS 'perKey:json' FROM project_rules WHERE project=?",[project])?
         .unwrap_or_else(||json!({"models":[],"rpm":0,"parallel":0,"expires":null,"prepaid":false,"windows":{},"perKey":{}}));
     r["protection"] = db.setting(&format!("policy:{project}"))?;
+    r["capacity"] = crate::capacity::load(db, project, true)?;
     r["billing"] = crate::commerce::policy(db, project)?["billing"].clone();
     Ok(r)
 }
@@ -50,7 +51,7 @@ pub fn includes(values: &V, needle: &str) -> bool {
         .as_array()
         .is_none_or(|v| v.is_empty() || v.iter().any(|s| s == needle))
 }
-fn network(s: &str) -> Result<IpNet> {
+pub(crate) fn network(s: &str) -> Result<IpNet> {
     s.parse::<IpNet>()
         .or_else(|_| s.parse::<IpAddr>().map(IpNet::from))
         .map_err(|_| Error::invalid("IP 地址或 CIDR 网段格式错误"))
@@ -89,6 +90,7 @@ pub fn projects(db: &Store, s: &Session) -> Result<Vec<V>> {
         let inactive = p["enabled"] != true || r["expires"].as_i64().is_some_and(|end| end <= ts);
         p["allowance"] = json!({"remaining":if inactive{Some(0)}else{f.available()},"constraint":if inactive{json!({"scope":"inactive"})}else{f.constraint},"limits":f.limits,"wallet":f.funds.wallet,"paused":inactive||f.funds.paused});
         p["rules"] = r;
+        crate::capacity::attach(db, p, true)?;
         p["usage"]=db.one("SELECT COALESCE(sum(charged),0) spent,COALESCE(sum(hold),0) held FROM usage_daily WHERE project=? AND accountDay>=?",params![id,boundary(ts,db.zone,"month")])?;
         p["wallet"] = json!({"balance":p["balance"],"held":p["held"],"available":p["balance"].as_i64().unwrap()-p["held"].as_i64().unwrap(),"version":p["walletVersion"]});
         p["subscription"] = f.funds.sub;
@@ -154,6 +156,7 @@ pub fn save_project(db: &Store, actor: &str, pid: Option<&str>, d: &V) -> Result
         db.execute("DELETE FROM response_links WHERE project=?", [&pid])?;
     }
     db.set(&format!("policy:{pid}"), &protect)?;
+    crate::capacity::save(db, &pid, true, d)?;
     db.audit(
         actor,
         "project.save",
@@ -169,6 +172,7 @@ pub fn keys(db: &Store, s: &Session) -> Result<Vec<V>> {
         let usage=db.one("SELECT COALESCE(sum(charged),0) spent,COALESCE(sum(hold),0) held FROM usage_daily WHERE key=? AND accountDay>=?",params![k["id"].as_str(),start])?;
         k["spent"] = usage["spent"].clone();
         k["held"] = usage["held"].clone();
+        crate::capacity::attach(db, k, false)?;
     }
     Ok(rows)
 }
@@ -307,6 +311,7 @@ pub fn save_key(
     };
     db.execute("INSERT INTO keys(id,name,project,hash,prefix,models,budget,period,modelCaps,windows,rpm,parallel,expires,enabled,version,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,models=excluded.models,budget=excluded.budget,period=excluded.period,modelCaps=excluded.modelCaps,windows=excluded.windows,rpm=excluded.rpm,parallel=excluded.parallel,expires=excluded.expires,enabled=excluded.enabled,version=keys.version+1",
         params![key,name,project,sha(&plain),&plain[..10],json!(models).to_string(),budget,period,V::Object(caps).to_string(),extra.to_string(),rpm,parallel,expires,enabled,ts])?;
+    crate::capacity::save(db, &key, false, d)?;
     db.audit(
         &s.name,
         if kid.is_none() {
@@ -381,6 +386,8 @@ pub fn authorize(db: &Store, identity: &Identity, addr: IpAddr) -> Result<Access
     }
     let project = row["project"].as_str().unwrap().to_owned();
     let r = rules(db, &project)?;
+    row["capacity"] = crate::capacity::load(db, &kid, false)?;
+    crate::capacity::authorize(&r, &row, addr)?;
     let nets = strings(&r["protection"]["networks"], 80)?;
     if !nets.is_empty()
         && !nets

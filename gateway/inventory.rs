@@ -2,9 +2,10 @@
 use crate::{
     adapter, auth, catalog,
     db::{Store, now},
-    error::{Error, Result, number, strings, text},
+    error::{Error, Result, flag, number, strings, text},
     server::App,
 };
+use futures_util::{StreamExt, stream};
 use rusqlite::params;
 use serde_json::{Value as V, json};
 use std::{
@@ -28,14 +29,17 @@ fn names(v: &V) -> BTreeSet<&str> {
 }
 pub fn detail(db: &Store, id: &str) -> Result<V> {
     let c = db.one(
-        "SELECT name,version FROM channels WHERE id=? AND archived=0",
+        "SELECT name,version,json_extract(limits,'$.profile') profile FROM channels WHERE id=? AND archived=0",
         [id],
     )?;
     let row = state(db, id)?;
     let linked=db.all("SELECT DISTINCT json_extract(l.value,'$.upstream') model FROM models m,json_each(m.lanes) l WHERE json_extract(l.value,'$.channel')=? AND m.enabled=1 AND m.archived=0 AND json_extract(l.value,'$.weight')>0",[id])?;
     let latest = names(&row["latest"]);
     let base = names(&row["confirmed"]);
-    let missing = if row["latest"].is_null() {
+    // Azure lists models, not deployments. A deployment alias missing from
+    // this result does not imply that the deployment disappeared.
+    let deployments = matches!(c["profile"].as_str(), Some("azure" | "azure-entra"));
+    let missing = if deployments || row["latest"].is_null() {
         vec![]
     } else {
         linked
@@ -78,12 +82,14 @@ struct Source {
     id: String,
     version: i64,
     provider: String,
+    profile: String,
+    quota_project: String,
     base: String,
     key: Zeroizing<String>,
 }
 fn load(db: &Store, id: &str, version: i64) -> Result<Source> {
     let ch = db.one(
-        "SELECT version,provider,url,secret FROM channels WHERE id=? AND archived=0",
+        "SELECT version,provider,url,secret,limits AS 'limits:json' FROM channels WHERE id=? AND archived=0",
         [id],
     )?;
     if ch["version"] != version {
@@ -97,18 +103,34 @@ fn load(db: &Store, id: &str, version: i64) -> Result<Source> {
         id: id.into(),
         version,
         provider: text(&ch, "provider", 32)?.into(),
+        profile: ch["limits"]["profile"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        quota_project: ch["limits"]["quotaProject"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
         base: text(&ch, "url", 500)?.into(),
         key,
     })
 }
 async fn fetch(app: &App, src: &Source) -> Result<BTreeSet<String>> {
+    let endpoint = adapter::endpoint::Endpoint::bind(
+        &app.net,
+        &src.provider,
+        &src.base,
+        &src.profile,
+        &src.quota_project,
+    )?;
     let mut list = BTreeSet::new();
     let mut next = String::new();
+    let mut seen_pages = BTreeSet::new();
     for _ in 0..6 {
         let mut req = app
             .net
             .client(&src.base)?
-            .get(format!("{}/models", src.base))
+            .get(endpoint.catalog_url())
             .timeout(Duration::from_secs(10));
         if src.provider == "gemini" {
             req = req.query(&[("pageSize", "500")]);
@@ -122,7 +144,8 @@ async fn fetch(app: &App, src: &Source) -> Result<BTreeSet<String>> {
                 req = req.query(&[("after_id", &next)])
             }
         }
-        let res = adapter::authorized(req, &src.provider, &src.key)
+        let res = endpoint
+            .authorize(req, &src.key)?
             .send()
             .await
             .map_err(adapter::transport)?;
@@ -141,6 +164,11 @@ async fn fetch(app: &App, src: &Source) -> Result<BTreeSet<String>> {
                 .as_str()
                 .or_else(|| row["id"].as_str())
                 .or_else(|| row["name"].as_str())
+                .or_else(|| {
+                    (src.profile == "ollama")
+                        .then(|| row["model"].as_str())
+                        .flatten()
+                })
             else {
                 continue;
             };
@@ -167,14 +195,20 @@ async fn fetch(app: &App, src: &Source) -> Result<BTreeSet<String>> {
             }
         }
         let token = match src.provider.as_str() {
-            "gemini" => v["nextPageToken"].as_str(),
-            "anthropic" if v["has_more"] == true => v["last_id"].as_str(),
-            _ => None,
+            "gemini" if !v["nextPageToken"].is_null() => {
+                v["nextPageToken"].as_str().ok_or_else(adapter::invalid)?
+            }
+            "anthropic" if v["has_more"] == true => v["last_id"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(adapter::invalid)?,
+            _ => return Ok(list),
         };
-        let Some(token) = token.filter(|s| !s.is_empty() && s.len() <= 2048) else {
+        if token.is_empty() {
             return Ok(list);
-        };
-        if token == next {
+        }
+        // An incomplete catalog must not be presented as a mass removal.
+        if token.len() > 2048 || !seen_pages.insert(token.to_owned()) {
             return Err(adapter::invalid());
         }
         next = token.to_owned()
@@ -252,6 +286,7 @@ pub async fn run(app: &App, hash: String, csrf: String, path: &str, d: V) -> Res
         .and_then(|v| v.strip_suffix("/discover"))
         .map(str::to_owned);
     let batch = single.is_none();
+    let compact = batch && flag(&d, "compact", false)?;
     let (actor, sources) = app
         .db
         .call(move |db| {
@@ -266,6 +301,9 @@ pub async fn run(app: &App, hash: String, csrf: String, path: &str, d: V) -> Res
                         "SELECT version FROM channels WHERE id=? AND archived=0",
                         [&id],
                     )?;
+                    if d.get("versions").is_some() && d["versions"][&id] != v {
+                        return Err(Error::conflict());
+                    }
                     sources.push(load(db, &id, v)?);
                 }
                 if sources.is_empty() {
@@ -275,18 +313,31 @@ pub async fn run(app: &App, hash: String, csrf: String, path: &str, d: V) -> Res
             Ok((s.name, sources))
         })
         .await?;
-    let mut results = vec![];
-    for source in sources {
-        let id = source.id.clone();
-        let out = check(app, actor.clone(), source).await;
-        if !batch {
-            return out;
-        }
-        results.push(match out {
-            Ok(v) => v,
-            Err(e) => json!({"channel":id,"error":e.code}),
-        })
+    if !batch {
+        let source = sources.into_iter().next().ok_or_else(Error::internal)?;
+        return check(app, actor, source).await;
     }
+    // Bounded fan-out keeps large provider responses from multiplying memory,
+    // preserves selection order, and lets independent slow providers overlap.
+    let results = stream::iter(sources)
+        .map(|source| {
+            let actor = actor.clone();
+            async move {
+                let id = source.id.clone();
+                match check(app, actor, source).await {
+                    Ok(v) if compact => {
+                        let count = |k: &str| v[k].as_array().map_or(0, Vec::len);
+                        json!({"channel":id,"items":count("models"),"addedCount":count("added"),
+                              "removedCount":count("removed"),"missingCount":count("missing")})
+                    }
+                    Ok(v) => v,
+                    Err(e) => json!({"channel":id,"error":e.code}),
+                }
+            }
+        })
+        .buffered(3)
+        .collect::<Vec<_>>()
+        .await;
     Ok(json!({"results":results}))
 }
 pub async fn due(app: &App) -> Result<()> {

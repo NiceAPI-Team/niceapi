@@ -1,0 +1,312 @@
+.cap-edit summary .label {
+  margin-left: auto;
+  margin-right: 10px;
+}
+.cap-edit > .stack {
+  padding-bottom: 4px;
+}
+.cap-edit .hint,
+.key-control .hint {
+  font-size: 12px;
+}
+.cap-samples,
+.key-sel,
+.key-privacy,
+.key-batch-list > div,
+.key-flag {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cap-samples {
+  flex-wrap: wrap;
+}
+.cap-week {
+  background: var(--page);
+  border: 1px solid var(--stroke);
+  padding: 15px 18px 15px 12px;
+  border-radius: 14px;
+  font: 11px/1.1 var(--mono, monospace);
+  color: var(--quiet);
+}
+.cap-week > div {
+  display: grid;
+  grid-template-columns: 21px 1fr;
+  align-items: center;
+  min-height: 17px;
+}
+.cap-week > div:first-child div {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 -7px 6px;
+}
+.cap-week > div:not(:first-child) > div {
+  position: relative;
+  height: 9px;
+  border-radius: 4px;
+  background: var(--stroke);
+  isolation: isolate;
+  overflow: hidden;
+}
+.cap-week > div:not(:first-child) > div:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0, transparent calc(25% - 1px), var(--paper) 25%);
+  opacity: 0.45;
+}
+.cap-week i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--blue);
+  transition:
+    left var(--tap),
+    width var(--tap);
+  border-radius: 4px;
+}
+.cap-slot {
+  padding: 12px;
+  border: 1px solid var(--stroke);
+  border-radius: 13px;
+  display: grid;
+  gap: 12px;
+}
+.cap-days,
+.cap-times {
+  display: grid;
+  gap: 5px;
+  align-items: center;
+}
+.cap-days {
+  grid-template-columns: repeat(7, minmax(0, 1fr)) 32px;
+}
+.cap-days button[aria-pressed] {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--quiet);
+  font-size: 12px;
+  transition:
+    background var(--tap),
+    color var(--tap);
+}
+.cap-days button[aria-pressed='true'] {
+  background: var(--blue-low);
+  color: var(--blue-ink);
+  font-weight: 600;
+}
+.cap-times {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 12px;
+  color: var(--quiet);
+  font-size: 13px;
+}
+.cap-slot small {
+  color: var(--orange-ink);
+}
+.key-privacy,
+.key-sel {
+  border: 1px solid color-mix(in srgb, var(--blue) 21%, transparent);
+  background: var(--blue-low);
+  color: var(--blue-ink);
+  border-radius: 14px;
+  padding: 12px 16px;
+  font-size: 13px;
+}
+.key-sel {
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.key-sel > div {
+  flex: 1;
+}
+.key-batch-list > div {
+  padding: 11px 0;
+  border-bottom: 1px solid var(--stroke);
+  gap: 12px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.key-batch-list strong {
+  min-width: 76px;
+  flex: 1;
+}
+.key-batch-list code {
+  max-width: 55%;
+  user-select: all;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.key-controls-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.key-controls-heading b {
+  font-size: 14px;
+  font-weight: 630;
+}
+.key-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.key-label input {
+  appearance: auto;
+  accent-color: var(--blue);
+  height: 16px;
+  width: 16px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.key-label input:disabled {
+  cursor: default;
+}
+.key-control-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+}
+.key-control-fields > div {
+  min-width: 0;
+}
+.key-control-fields > div:first-child {
+  padding-right: 24px;
+}
+.key-control-fields > div:last-child {
+  padding-left: 24px;
+  border-left: 1px solid var(--stroke);
+}
+.key-control textarea.entry {
+  height: auto;
+  resize: vertical;
+  min-height: 115px;
+  line-height: 1.6;
+  padding: 10px 12px;
+}
+.key-control .live-detail {
+  margin: 0;
+  padding-block: 12px;
+}
+.key-control .live-detail summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+}
+.key-control .live-detail summary::after {
+  display: block;
+  content: '';
+  margin-left: auto;
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--quiet);
+  border-bottom: 1.5px solid var(--quiet);
+  transform: rotate(45deg);
+  margin-inline-end: 6px;
+  transition: transform var(--tap);
+}
+.key-control .live-detail[open] summary::after {
+  transform: rotate(-135deg);
+}
+.key-control .live-detail summary .label {
+  margin-left: 4px;
+}
+.key-control .modal-scroll {
+  padding-bottom: 0;
+  scroll-padding-bottom: 88px;
+}
+.key-control .live-submit {
+  position: sticky;
+  bottom: -2px;
+  background: var(--float);
+  z-index: 5;
+  padding: 14px 0 17px;
+  border-top: 1px solid var(--stroke);
+  box-shadow: 0 -12px 21px -18px #27338555;
+}
+.key-control .stack.key-control-fields,
+.key-control-fields .stack {
+  gap: 13px;
+}
+.key-control-fields .cap-slot .cap-times .entry {
+  font-size: 14px;
+}
+@media (min-width: 851px) {
+  .key-control-fields > div:first-child {
+    position: sticky;
+    top: 0;
+    align-self: start;
+  }
+}
+
+.key-control .live-fields {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.key-control .cap-edit summary {
+  font-size: 14px;
+}
+.key-flag {
+  color: var(--quiet);
+  font-size: 12px;
+}
+.key-flag svg {
+  color: var(--blue);
+}
+.key-control .key-bulk-hint {
+  margin-top: 5px;
+}
+.live-table[data-layout='key'] tr:has(.key-label input:checked) {
+  background: var(--blue-low);
+}
+.live-table[data-layout='key'] td:first-child strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.live-table[data-layout='key'] td .key-label .icon-control {
+  opacity: 0;
+}
+.live-table[data-layout='key'] tr:hover .icon-control,
+.live-table[data-layout='key'] td .key-label:focus-within .icon-control {
+  opacity: 1;
+}
+@media (max-width: 850px) {
+  .key-control-fields {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  .key-control-fields > div:first-child {
+    padding: 0;
+  }
+  .key-control-fields > div:last-child {
+    padding: 0;
+    border: 0;
+  }
+  .live-table[data-layout='key'] td .key-label .icon-control {
+    opacity: 1;
+  }
+  .key-batch-list > div {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+}
+@media (max-width: 470px) {
+  .key-control .live-fields {
+    grid-template-columns: 1fr;
+  }
+  .cap-slot {
+    padding: 7px;
+  }
+  .cap-times {
+    gap: 7px;
+  }
+  .cap-times input[type='time'] {
+    padding: 4px;
+    min-width: 0;
+  }
+  .cap-days {
+    gap: 2px;
+  }
+}

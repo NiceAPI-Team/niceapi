@@ -31,8 +31,18 @@ pub fn movements(db: &Store, s: &Session, q: &Query, export: bool) -> Result<V> 
         choice(
             k,
             &[
-                "credit", "debit", "voucher", "usage", "refund", "reward", "purchase", "deposit",
-                "payment", "redeem", "adjust",
+                "credit",
+                "debit",
+                "voucher",
+                "usage",
+                "refund",
+                "reward",
+                "purchase",
+                "deposit",
+                "payment",
+                "redeem",
+                "adjust",
+                "plan_return",
             ],
         )?;
     }
@@ -62,7 +72,7 @@ pub fn movements(db: &Store, s: &Session, q: &Query, export: bool) -> Result<V> 
     if export {
         rows.reverse()
     }
-    let totals=db.one("SELECT count(*) n,coalesce(sum(max(amount,0)),0) incoming,coalesce(sum(max(-amount,0)),0) outgoing,coalesce(sum(amount),0) net FROM movements WHERE project=?1 AND at>=?2 AND at<?3 AND (?4 IS NULL OR kind=?4)",params![pid,p.start,p.end,kind])?;
+    let totals = crate::finance::totals(db, pid, p.start, p.end, kind)?;
     Ok(
         json!({"wallet":commerce::wallet(db,pid)?,"totals":totals,"rows":rows,"more":more,"from":p.start,"to":p.end}),
     )

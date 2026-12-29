@@ -27,11 +27,8 @@ type Issued = {
   expires: number
   revoked?: number
   created: number
-  amount?: number
-  claimed?: number
   used?: number
   role?: string
-  prefix?: string
 }
 type RewardPolicy = {
   version: number
@@ -94,106 +91,60 @@ function link(kind: string, token: string) {
   return location.origin + '/#/' + kind + '/' + encodeURIComponent(token)
 }
 export function IssueCode() {
-  const { s, pop, popup, epoch } = useSite(),
-    invite = popup?.kind === 'invite'
-  const resource = invite ? 'invitations' : 'vouchers'
+  const { s, pop, epoch } = useSite()
+  const resource = 'invitations'
   const { data, error, reload } = useLoad<Issued[]>(resource, epoch),
     { busy, run } = useAction()
   const [project, select] = useState(s.project),
     [role, set] = useState('member')
   return (
-    <Overlay title={invite ? '邀请项目成员' : '发行兑换码'} sheet width={546}>
+    <Overlay title="邀请项目成员" sheet width={546}>
       <Form
-        submit={invite ? '生成一次性邀请' : '生成兑换码'}
+        submit="生成一次性邀请"
         busy={busy}
         onSubmit={(d) =>
           run(async () => {
-            if (invite) {
-              const v = await api<{ token: string }>('invitations', {
-                project,
-                role,
-                hours: Number(d.get('hours')),
-              })
-              pop('secret', link('join', v.token), '项目邀请链接')
-            } else {
-              const v = await api<{ codes: { token: string }[] }>('vouchers', {
-                project: project || null,
-                count: Number(d.get('count')),
-                amount: d.get('amount'),
-                days: Number(d.get('days')),
-              })
-              pop('secret', v.codes.map((x) => x.token).join('\n'), '已生成 ' + v.codes.length + ' 个兑换码')
-            }
+            const v = await api<{ token: string }>('invitations', {
+              project,
+              role,
+              hours: Number(d.get('hours')),
+            })
+            pop('secret', link('join', v.token), '项目邀请链接')
           })
         }
       >
         <Field label="指定项目">
+          <Select label="指定项目" options={options(s.projects)} value={project} onChange={select} />
+        </Field>
+        <Field label="分配角色">
           <Select
-            label="指定项目"
-            options={
-              invite
-                ? options(s.projects)
-                : { '': '任意预付费项目', ...options(s.projects.filter((p) => p.rules.prepaid)) }
-            }
-            value={project}
-            onChange={select}
+            label="分配角色"
+            value={role}
+            options={{ member: '项目成员', viewer: '只读成员' }}
+            onChange={set}
           />
         </Field>
-        {invite ? (
-          <>
-            <Field label="分配角色">
-              <Select
-                label="分配角色"
-                value={role}
-                options={{ member: '项目成员', viewer: '只读成员' }}
-                onChange={set}
-              />
-            </Field>
-            <Input
-              name="hours"
-              label="有效期 · 小时"
-              type="number"
-              defaultValue={48}
-              min={1}
-              max={168}
-              required
-            />
-            <Hint>受邀人注册后会直接进入该项目，并共享项目的预算和权限。每个链接只能使用一次。</Hint>
-          </>
-        ) : (
-          <>
-            <Input label="每个兑换金额 · USD" name="amount" required inputMode="decimal" />
-            <div className="live-fields">
-              <Input label="数量" name="count" type="number" defaultValue={1} min={1} max={100} required />
-              <Input
-                label="有效期 · 天"
-                name="days"
-                type="number"
-                defaultValue={30}
-                min={1}
-                max={365}
-                required
-              />
-            </div>
-          </>
-        )}
+        <Input
+          name="hours"
+          label="有效期 · 小时"
+          type="number"
+          defaultValue={48}
+          min={1}
+          max={168}
+          required
+        />
+        <Hint>受邀人注册后会直接进入该项目，并共享项目的预算和权限。每个链接只能使用一次。</Hint>
       </Form>
       <div className="live-detail">
         <h3>最近生成</h3>
         {data ? (
           data.length ? (
             data.map((x) => {
-              const state = x.revoked
-                ? '已撤销'
-                : x.used || x.claimed
-                  ? '已使用'
-                  : x.expires <= s.clock
-                    ? '已过期'
-                    : ''
+              const state = x.revoked ? '已撤销' : x.used ? '已使用' : x.expires <= s.clock ? '已过期' : ''
               return (
                 <div key={x.id} className="live-row">
                   <div>
-                    <b>{invite ? roles[x.role || ''] : x.prefix + '… · ' + money(x.amount)}</b>
+                    <b>{roles[x.role || '']}</b>
                     <small>
                       {s.projects.find((p) => p.id === x.project)?.name || '不限项目'} ·{' '}
                       {stamp(x.expires, true)} 到期

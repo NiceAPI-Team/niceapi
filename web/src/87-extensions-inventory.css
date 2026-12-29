@@ -1,0 +1,144 @@
+.ec-detail-check,
+.ec-pages,
+.ec-upstream,
+.ec-catalog-filter,
+.ec-history > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.ec-detail-check,
+.ec-history {
+  background: var(--wash);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--copy);
+  border-radius: 13px;
+  padding: 13px 16px;
+}
+.ec-detail-check {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.ec-error {
+  color: var(--warm);
+}
+.ec-drift {
+  display: block;
+  font-size: 11px;
+  margin-top: 4px;
+  color: var(--blue-ink);
+  line-height: 1.5;
+}
+.ec-drift[data-warning='true'] {
+  color: var(--warm);
+}
+.ec-drift:hover {
+  text-decoration: underline;
+}
+.ec-history > div:first-child {
+  justify-content: space-between;
+  font-weight: 500;
+}
+.ec-history p {
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.62;
+  margin-top: 9px;
+}
+.ec-history .ec-bars {
+  height: 44px;
+  gap: 0;
+  margin-top: 10px;
+  border-bottom: 1px solid var(--stroke);
+}
+.ec-bars button {
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  height: 100%;
+  max-width: 30px;
+  padding: 0 2px;
+}
+.ec-bars button i {
+  display: block;
+  border-radius: 4px 4px 0 0;
+  width: 100%;
+  background: var(--blue);
+  opacity: 0.47;
+  transition: opacity var(--tap);
+}
+.ec-bars button[data-failed='true'] i {
+  background: var(--bad);
+}
+.ec-bars button[aria-pressed='true'] i {
+  opacity: 1;
+}
+.ec-catalog-filter {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ec-catalog-filter button {
+  border-radius: 9px;
+  padding: 6px 9px;
+  color: var(--copy);
+  font-size: 12px;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  transition: background var(--tap);
+}
+.ec-catalog-filter button span {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.ec-catalog-filter button:hover {
+  background: var(--wash);
+}
+.ec-catalog-filter button[aria-pressed='true'] {
+  background: var(--blue-low);
+  color: var(--blue-ink);
+}
+.ec-upstream {
+  font: 13px/1.55 var(--font);
+  padding-block: 11px;
+  border-bottom: 1px solid var(--line);
+}
+.ec-upstream > div {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.ec-upstream > button,
+.ec-upstream > .tag {
+  flex-shrink: 0;
+}
+.ec-upstream strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.ec-upstream small {
+  display: block;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.ec-pages {
+  gap: 5px;
+  justify-content: flex-end;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.ec-pages > span {
+  margin-right: auto;
+}
+@media (max-width: 500px) {
+  .ec-upstream {
+    gap: 5px;
+  }
+  .ec-upstream .act {
+    padding-inline: 9px;
+  }
+  .ec-upstream .act svg {
+    display: none;
+  }
+}

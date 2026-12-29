@@ -1,4 +1,15 @@
 import type { Rate } from './data'
+export const serviceTiers: Record<string, string> = {
+  priority: '优先 · Priority',
+  fast: '快速 · Fast',
+  flex: '弹性 · Flex',
+  scale: '规模 · Scale',
+  batch: '上游批次 · Batch',
+}
+export const tierText = (code: string) =>
+  serviceTiers[code] ||
+  ({ unreported: '未回报，采用标准价', standard: '标准' } as Record<string, string>)[code] ||
+  code
 export const extras = {
   reasoning: '推理输出',
   write30m: '30 分钟写入',

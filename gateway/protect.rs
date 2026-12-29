@@ -16,7 +16,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         (
             "secrets",
             "key",
-            r"\b(?:nk_|sk-|rk-|gh[pousr]_|github_pat_|AIza)[a-zA-Z0-9_.-]{16,}",
+            r"(?:(?-u:\b)(?:nk_|sk-|rk-|gh[pousr]_|github_pat_|AIza)[a-zA-Z0-9_.-]{16,}|(?:nmg_[A-Za-z0-9_-]{16}\.|(?:recover|join|reg)_)[A-Za-z0-9_-]{43})",
             "[KEY]",
         ),
         (
@@ -223,6 +223,19 @@ pub fn apply(policy: &V, endpoint: &str, body: &mut V) -> Result<V> {
     };
     scan.walk(body, "", 0, false)?;
     Ok(scan.result)
+}
+#[test]
+fn account_credentials_in_text() {
+    for prefix in ["nmg_0123456789abcdef.", "recover_", "join_", "reg_"] {
+        let raw = format!("这里是{prefix}{}", "x".repeat(43));
+        let mut value = json!({"messages":[{"role":"user","content":raw}]});
+        assert!(apply(&json!({"secrets":"block"}), "chat", &mut value).is_err());
+        assert_eq!(
+            apply(&json!({"secrets":"mask"}), "chat", &mut value).unwrap()["key"],
+            1
+        );
+        assert_eq!(value["messages"][0]["content"], "这里是[KEY]");
+    }
 }
 #[test]
 fn mask_text_only() {

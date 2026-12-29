@@ -23,6 +23,11 @@ async function connect(client: AccessClient) {
 }
 type LabClient = Awaited<ReturnType<typeof connect>>
 type Quote = {
+  agreement?: import('./data').Agreement | null
+  agreement_version: number
+  capacity_reason?: string | null
+  capacity_ok?: boolean
+  conversions?: string[]
   budget_ok: boolean
   route_available: boolean
   price_window?: string
@@ -162,7 +167,8 @@ function Desk({ access, leave }: { access: LabClient; leave: () => void }) {
     upload(undefined)
     layer(undefined)
   }
-  const ready = !!quote?.budget_ok && quote.route_available && !quote.conversion_issue
+  const ready =
+    !!quote?.budget_ok && quote.capacity_ok !== false && quote.route_available && !quote.conversion_issue
   const act = (mode: 'preview' | 'send' | 'task' | 'receipt') =>
     run(
       async () => {
@@ -201,6 +207,7 @@ function Desk({ access, leave }: { access: LabClient; leave: () => void }) {
             data,
             idem,
             version: quote.price_version,
+            agreement: quote.agreement_version,
             window: quote.price_window,
             reserve: quote.reserve,
             signal,
@@ -397,6 +404,20 @@ function Desk({ access, leave }: { access: LabClient; leave: () => void }) {
                       (quote.price_window === 'peak' ? ' · 高峰' : quote.price_window ? ' · 低峰' : '')
                     }
                   />
+                  {quote.agreement && (
+                    <Pair
+                      k="项目协议价"
+                      v={quote.agreement.label + ' · 收取 ' + quote.agreement.bps / 100 + '%'}
+                    />
+                  )}
+                  {!!quote.conversions?.length && (
+                    <Pair
+                      k="可能的上游转换"
+                      v={quote.conversions
+                        .map((x) => (x === 'chat' ? 'Chat Completions' : x === 'responses' ? 'Responses' : x))
+                        .join('、')}
+                    />
+                  )}
                   <Pair k="可用线路" v={quote.route_available ? '可用' : '暂无'} />
                   <Pair k="当前可用" v={quote.available == null ? '不限' : '$' + quote.available} />
                   <div className="batch-estimate lab-amount">
@@ -406,6 +427,7 @@ function Desk({ access, leave }: { access: LabClient; leave: () => void }) {
                   {!ready ? (
                     <Hint tone="orange">
                       {quote.conversion_issue ||
+                        quote.capacity_reason ||
                         (!quote.budget_ok
                           ? '当前可用预算不足。'
                           : quote.route_reason || '暂时没有支持这项请求的线路。')}

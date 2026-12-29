@@ -1,6 +1,6 @@
 [package]
 name = "niceapi"
-version = "0.2.0-alpha.2"
+version = "0.3.0-alpha.1"
 edition = "2024"
 rust-version = "1.90"
 publish = false
@@ -14,7 +14,7 @@ path = "gateway/main.rs"
 [dependencies]
 aes-gcm = "0.10"
 anyhow = "1"
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query", "ws"] }
 base64 = "0.22"
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

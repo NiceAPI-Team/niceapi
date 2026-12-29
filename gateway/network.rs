@@ -129,6 +129,9 @@ impl Network {
         }
         Ok(url.as_str().trim_end_matches('/').to_owned())
     }
+    pub fn approved_origin(&self, url: &Url) -> bool {
+        self.allowed.contains(&url.origin().ascii_serialization())
+    }
     pub fn public_client(&self) -> &Client {
         &self.public
     }

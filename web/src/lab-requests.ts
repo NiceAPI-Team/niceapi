@@ -5,6 +5,7 @@ export type CatalogEntry = {
   kind: string
   max_output_tokens: number
   native_count?: boolean
+  endpoints?: string[]
 }
 
 const paths: Record<string, string> = {
@@ -45,7 +46,9 @@ export function endpoints(m: CatalogEntry) {
       Object.assign(list, { countMessages: 'Messages 输入计数', countGenerate: 'Gemini 输入计数' })
     if (m.kind === 'chat' || m.kind === 'responses') list.countResponses = 'Responses 输入计数'
   }
-  return list
+  return m.endpoints?.length
+    ? Object.fromEntries(Object.entries(list).filter(([k]) => m.endpoints!.includes(k)))
+    : list
 }
 export const endpointPath = (name: string, kind: string) =>
   paths[kind].replace('{model}', encodeURIComponent(name))

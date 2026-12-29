@@ -55,6 +55,12 @@ pub fn handles(p: &str) -> bool {
     matches!(
         p,
         "logs"
+            | "market"
+            | "pulse"
+            | "finance/summary"
+            | "finance/adjustments"
+            | "finance/vouchers"
+            | "finance/orders"
             | "reports"
             | "requests"
             | "logs.csv"
@@ -70,6 +76,11 @@ pub fn handles(p: &str) -> bool {
 pub fn handle(db: &Store, s: &Session, p: &str, q: &Query) -> Result<Response> {
     let export = p.ends_with(".csv");
     let data = match p {
+        "finance/summary" | "finance/adjustments" | "finance/vouchers" | "finance/orders" => {
+            crate::finance::read(db, s, p, q)?
+        }
+        "market" => crate::market::performance(db, s, q)?,
+        "pulse" => crate::pulse::overview(db, s, q)?,
         "insights" | "overview" => crate::insights::summary(db, s, q)?,
         "movements" | "movements.csv" => crate::statements::movements(db, s, q, export)?,
         "refunds" | "refunds.csv" => crate::statements::refunds(db, s, q, export)?,
@@ -195,6 +206,10 @@ fn receipt(r: &V, detail: bool) -> V {
         }
         billing["legacy_total_only"] = json!(bill["legacy"] == true);
         billing["rate"] = r["rate"].clone();
+        if bill["agreement"].is_object() {
+            billing["agreement"] = bill["agreement"].clone();
+            billing["savings"] = json!(money(bill, "savings"))
+        }
         if !r["rate"]["priceWindow"].is_null() {
             billing["price_window"] = r["rate"]["priceWindow"].clone();
             billing["priced_at_ms"] = r["rate"]["pricedAt"].clone();
@@ -203,6 +218,10 @@ fn receipt(r: &V, detail: bool) -> V {
         billing["long_context"] = bill["tier"].clone();
         if bill["threshold"].is_number() {
             billing["input_above"] = bill["threshold"].clone();
+        }
+        if bill["serviceTier"].is_string() {
+            billing["service_tier"] = bill["serviceTier"].clone();
+            billing["service_bps"] = bill["serviceBps"].clone();
         }
         if bill["batchApplied"] == true {
             billing["batch_bps"] = bill["factorBps"].clone();

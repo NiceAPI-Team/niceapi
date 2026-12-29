@@ -11,12 +11,41 @@ const schemas = spec.components.schemas
 const band = { type: 'string', enum: ['off_peak', 'peak'] }
 const maybeBand = { anyOf: [band, { type: 'null' }] }
 const bps = { type: 'integer', minimum: 1, maximum: 10000 }
+const serviceBps = { type: 'integer', minimum: 1, maximum: 1000000 }
 const maybeFactor = { anyOf: [bps, { type: 'null' }] }
 const dollars = schemas.EstimateResult.properties.reserve
 const text = { type: 'string' }
 const count = { type: 'integer', minimum: 0 }
 const maybeText = { type: ['string', 'null'] }
 const rate = schemas.Model.properties.pricing
+const agreement = {
+  type: 'object',
+  description: '当前项目适用的协议价。模型单价仍为站点原价，试算预留和回单已经应用协议。',
+  properties: {
+    version: count,
+    label: text,
+    bps: {
+      ...bps,
+      maximum: 9999,
+      description:
+        '在时段、批量与服务档位调整后收取的比例，8000 表示按 80% 收取。附加费、工具和最低消费除外。',
+    },
+    expires: { type: ['integer', 'null'], description: '失效时刻，Unix 毫秒。空值表示长期。' },
+  },
+  required: ['version', 'label', 'bps', 'expires'],
+}
+const versionGuard = {
+  ...count,
+  description: '当前协议价版本，0 表示无协议。版本不一致时返回 409，避免按变更后的价格执行。',
+}
+const terms = { agreement: { anyOf: [agreement, { type: 'null' }] }, agreement_version: versionGuard }
+schemas.Model.properties.endpoints = {
+  type: 'array',
+  items: text,
+  uniqueItems: true,
+  description:
+    '当前授权且存在启用线路的接入方式。使用这些名称作为 estimate 的 endpoint，实际可用性还需校验请求参数。',
+}
 const extra = {
   type: 'object',
   properties: Object.fromEntries(
@@ -70,7 +99,14 @@ const rule = {
   },
   required: ['zone', 'days', 'periods', 'peak'],
 }
+rate.properties.mode.enum.push('metered')
+const quantity = { type: 'integer', minimum: 1, maximum: 1000000 }
 Object.assign(rate.properties, {
+  agreement,
+  step: quantity,
+  minQuantity: quantity,
+  maxQuantity: quantity,
+  basis: { ...quantity, description: '单价涵盖的数量。音频每分钟 60 秒，文本每百万字符，图片每张。' },
   schedule: rule,
   current_window: band,
   priceWindow: band,
@@ -92,26 +128,65 @@ Object.assign(rate.properties, {
   },
   batch: { type: 'object', properties: { bps, cache: { enum: ['input', 'normal'] } } },
   batchApplied: { type: 'boolean' },
+  serviceBps: {
+    type: 'object',
+    description: '按上游实际服务档位调整 Token 金额。未回报时按标准价，10000 基点为原价。',
+    properties: Object.fromEntries(
+      ['priority', 'fast', 'flex', 'scale', 'batch'].map((k) => [k, serviceBps]),
+    ),
+  },
 })
 const billing = schemas.Request.properties.billing.properties
 Object.assign(billing, {
+  agreement,
+  savings: dollars,
   price_window: band,
   time_zone: text,
   priced_at_ms: count,
   batch_bps: bps,
+  service_bps: serviceBps,
+  service_tier: text,
   input_above: count,
 })
-billing.lines.items.properties.factorBps = bps
+billing.lines.items.properties.factorBps = { type: ['number', 'null'], exclusiveMinimum: 0, maximum: 1000000 }
+Object.assign(billing.lines.items.properties, {
+  observed: count,
+  basis: quantity,
+  minimum: count,
+  step: quantity,
+})
+schemas.Image.properties.n = {
+  type: 'integer',
+  minimum: 1,
+  maximum: 10,
+  description: '默认 1。请以模型定价 maxQuantity 为准。按张计费时只扣已交付的有效图片。',
+}
 const consumption = schemas.Request.properties.usage.anyOf.find((v) => v.type === 'object')
 consumption.properties.detail = {
   type: 'object',
-  description: '细分用量在原有 Token 总数之内。webSearch 和 webFetch 单位为次。',
+  description: '细分 Token 不重复计数。工具按次，音频时长、图片张数和合成字符独立记录。',
+  properties: {
+    serviceTier: text,
+    images: count,
+    characters: count,
+    audioSeconds: count,
+    webSearch: count,
+    webFetch: count,
+  },
 }
 Object.assign(schemas.EstimateResult.properties, {
+  ...terms,
   price_window: maybeBand,
   time_zone: maybeText,
   route_reason: maybeText,
   reservation_input: { ...count, description: '预留和限流使用的保守输入量' },
+  service_reserve_bps: { anyOf: [serviceBps, { type: 'null' }] },
+  capacity_ok: { type: 'boolean' },
+  capacity_reason: maybeText,
+  request_rules: {
+    type: ['object', 'null'],
+    properties: { version: count, matched: count, fields: { type: 'array', items: text } },
+  },
   batch_bps: maybeFactor,
 })
 schemas.EstimateResult.properties.input_estimate = {
@@ -119,9 +194,22 @@ schemas.EstimateResult.properties.input_estimate = {
   description: '用于上下文检查的近似输入 Token 数，不用于最终扣费',
 }
 schemas.BatchCreate.properties.price_window = maybeBand
-Object.assign(schemas.BatchPreview.properties, { price_window: maybeBand, batch_bps: maybeFactor })
+schemas.BatchCreate.properties.agreement_version = versionGuard
+Object.assign(schemas.BatchPreview.properties, { ...terms, price_window: maybeBand, batch_bps: maybeFactor })
 for (const path of Object.values(spec.paths)) {
   const params = path.post?.parameters
+  if (
+    params?.some((v) => v.name === 'X-NiceAPI-Price-Version') &&
+    !params.some((v) => v.name === 'X-NiceAPI-Agreement-Version')
+  ) {
+    params.push({
+      name: 'X-NiceAPI-Agreement-Version',
+      in: 'header',
+      required: false,
+      schema: versionGuard,
+      description: versionGuard.description,
+    })
+  }
   if (
     params?.some((v) => v.name === 'X-NiceAPI-Price-Version') &&
     !params.some((v) => v.name === 'X-NiceAPI-Price-Window')
@@ -134,6 +222,25 @@ for (const path of Object.values(spec.paths)) {
       description: '与预估的计价时段不一致时阻止转发。',
     })
   }
+}
+spec.paths['/v1/responses'].get = {
+  operationId: 'connectResponseSocket',
+  summary: 'Responses WebSocket',
+  description:
+    'HTTP/1.1 Upgrade。使用 Authorization: Bearer 请求头鉴权。客户端发送 response.create 文本帧，按 stream_id 接收有序 JSON 事件。每轮都检查授权，独立结算。禁止在 URL 中传密钥。',
+  security: [{ bearer: [] }],
+  responses: {
+    101: { description: '握手成功。最多 32 个具名流、4 个同时执行的请求，空闲两分钟断开。' },
+    400: { description: '无效握手或包含查询参数' },
+    401: { description: '密钥无效' },
+    403: { description: '权限或来源受限' },
+    503: { description: '连接数已满' },
+  },
+  'x-websocket': {
+    clientEvents: ['response.create', 'response.cancel'],
+    example: { type: 'response.create', stream_id: 'main', model: 'your-model', store: false, input: '你好' },
+    terminalEvents: ['response.completed', 'response.incomplete', 'response.cancelled', 'error'],
+  },
 }
 const out = new URL('../gateway/openapi.json', import.meta.url)
 const body = JSON.stringify(spec) + '\n'

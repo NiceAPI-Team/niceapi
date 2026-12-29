@@ -17,7 +17,14 @@ export type Session = {
   csrf?: string
   statusPage?: boolean
 }
-export type SiteInfo = { clock?: number; name: string; notice: string; intro: string; models: RawModel[] }
+export type SiteInfo = {
+  bulletins?: import('./site-feed').BulletinFeed
+  clock?: number
+  name: string
+  notice: string
+  intro: string
+  models: RawModel[]
+}
 export type Profile = {
   version: number
   displayName: string
@@ -45,13 +52,16 @@ export type Schedule = {
   peak: Rate
 }
 export type PriceWindow = 'peak' | 'off_peak'
+export type Agreement = { version: number; label: string; bps: number; expires: number | null }
 export type Rate = {
+  agreement?: Agreement | null
+  serviceBps?: Record<string, number>
   extraTiers?: (Rate & { above: number })[]
   extra?: Partial<Record<import('./rate-options').Extra, string>>
   fees?: Partial<Record<import('./rate-options').Fee, string>> & { toolLimit?: number }
   batch?: { bps: number; cache: 'input' | 'normal' }
   schedule?: Schedule
-  mode: 'tokens' | 'free' | 'request' | 'variants'
+  mode: 'tokens' | 'free' | 'request' | 'variants' | 'metered'
   input?: string
   output?: string
   read?: string
@@ -59,10 +69,14 @@ export type Rate = {
   write1h?: string
   each?: string
   tier?: Rate & { above: number }
-  unit?: 'image' | 'second'
+  unit?: 'image' | 'second' | 'audioSecond' | 'character'
+  step?: number
+  minQuantity?: number
+  maxQuantity?: number
+  basis?: number
   values?: Record<string, string>
 }
-export type Constraints = { context?: number; output?: number; exclude?: string[] }
+export type Constraints = { context?: number; output?: number; exclude?: string[]; messagesViaChat?: boolean }
 export type Lane = {
   channel: string
   upstream: string
@@ -80,13 +94,28 @@ export type Tuning = {
   window?: number
   explore?: number
   firstContentMs?: number
+  emptyReply?: 'stop' | 'retry'
   allowPreference?: boolean
   allowCount?: boolean
   continuationHours?: number
   vectorSize?: number
   fallback?: string
 }
+export type ModelCard = {
+  tools?: boolean
+  vision?: boolean
+  version: number
+  vendor: string
+  description: string
+  logo: string
+  tags: string[]
+  featured: boolean
+  updated: number
+}
 export type RawModel = {
+  endpoints?: string[]
+  blocked?: string[]
+  card?: ModelCard
   available?: boolean
   contextLimit?: number | null
   name: string
@@ -121,7 +150,7 @@ export type Channel = {
   url: string
   parallel: number
   timeout: number
-  limits: { rpm: number; tpm: number }
+  limits: { rpm: number; tpm: number; profile?: string; quotaProject?: string }
   enabled: boolean
   configured: boolean
   version: number
@@ -152,7 +181,21 @@ export type Protection = {
   secrets: string
   contact: string
 }
+export type Capacity = {
+  tpm?: number
+  networks?: string[]
+  calls?: Windows
+  zone?: string
+  hours?: { days: number[]; start: string; end: string }[]
+}
+type CountUsage = { used: number; remaining: number; limit: number }
+export type CapacityUsage = {
+  open: boolean
+  tpm?: CountUsage
+  calls?: Partial<Record<keyof Windows, CountUsage>>
+}
 export type Project = {
+  capacityUsage?: CapacityUsage
   id: string
   name: string
   enabled: boolean
@@ -178,6 +221,7 @@ export type Project = {
     billing: string
     windows: Windows
     perKey: Windows
+    capacity?: Capacity | null
     parallel: number
     rpm: number
     expires: number | null
@@ -226,6 +270,8 @@ export function credit(p: Project | undefined) {
   }
 }
 export type Key = {
+  capacity?: Capacity | null
+  capacityUsage?: CapacityUsage
   id: string
   name: string
   prefix: string
@@ -359,6 +405,8 @@ export type SiteSettings = {
   models: string[]
 }
 export type RawState = {
+  reminders?: import('./site-reminders').MemberReminders
+  bulletins?: import('./site-feed').BulletinFeed
   clock: number
   date: string
   zone: string
@@ -383,6 +431,7 @@ export type RawState = {
   site?: SiteSettings
 }
 export type Settings = {
+  bulletins?: import('./site-feed').BulletinFeed
   headline: string
   site: string
   notice: string
@@ -544,8 +593,23 @@ export const money = (n?: number | null, digits = 4) =>
         maximumFractionDigits: Math.max(2, n !== 0 && Math.abs(n) < 1000000 ? 9 : digits),
       })
 export const fmt = (amount: number | string) =>
-  '$' + Number(amount).toLocaleString('en-US', { maximumFractionDigits: 6 })
+  '$' + Number(amount).toLocaleString('en-US', { maximumFractionDigits: 10 })
+// For per-unit display only. Quotes and settlement both use the gateway's integer calculator.
+export const agreementAmount = (rate: Rate, amount: string | number = 0) =>
+  Number(amount) * ((rate.agreement?.bps || 10000) / 10000)
+export const unitName = (r: Rate) =>
+  r.unit === 'character' ? '百万字符' : r.unit === 'audioSecond' ? '分钟' : r.unit === 'second' ? '秒' : '张'
+export const qtyName = (r: Rate) =>
+  r.unit === 'character' ? '字符' : r.unit === 'audioSecond' ? '秒' : r.unit === 'second' ? '秒' : '张'
+export const unitDescription = (r: Rate) =>
+  fmt(agreementAmount(r, r.each)) +
+  ' / ' +
+  unitName(r) +
+  (r.unit !== 'image'
+    ? ' · ' + (r.minQuantity || 1) + qtyName(r) + '起，每 ' + (r.step || 1) + qtyName(r) + ' 进位'
+    : '')
 export function unit(m: RawModel) {
+  if (m.rate.mode === 'metered') return unitName(m.rate)
   return m.rate.mode === 'tokens'
     ? '百万输入 tokens'
     : m.rate.mode === 'request'
@@ -600,17 +664,25 @@ export function windowAt(schedule: Schedule, at: number): PriceWindow | undefine
   }
 }
 export const describe = (m: RawModel, at = Date.now()): Model => {
-  const logo = brand(m.name)
+  const logo = m.card?.logo || brand(m.name)
   const priceWindow = m.rate.schedule && windowAt(m.rate.schedule, at)
-  const r = priceWindow === 'peak' ? m.rate.schedule!.peak : m.rate
+  const base = priceWindow === 'peak' ? m.rate.schedule!.peak : m.rate
+  const deal = m.rate.agreement
+  const r = deal ? { ...base, agreement: deal.expires && deal.expires <= at ? null : deal } : base
   const info =
-    r.mode === 'tokens'
-      ? '输入 ' + fmt(r.input || 0) + '，输出 ' + fmt(r.output || 0) + ' / 百万 tokens'
-      : r.mode === 'request'
-        ? '每次调用 ' + fmt(r.each || 0)
-        : r.mode === 'variants'
-          ? Object.keys(r.values || {}).length + ' 种可用规格，按实际选择计费'
-          : '免收调用费用'
+    r.mode === 'metered'
+      ? unitDescription(r)
+      : r.mode === 'tokens'
+        ? '输入 ' +
+          fmt(agreementAmount(r, r.input)) +
+          '，输出 ' +
+          fmt(agreementAmount(r, r.output)) +
+          ' / 百万 tokens'
+        : r.mode === 'request'
+          ? '每次调用 ' + fmt(agreementAmount(r, r.each))
+          : r.mode === 'variants'
+            ? Object.keys(r.values || {}).length + ' 种可用规格，按实际选择计费'
+            : '免收调用费用'
   const context = ['chat', 'responses', 'completion'].includes(m.kind)
     ? (m.contextLimit ? '上下文 ' + number(m.contextLimit) + ' · ' : '') +
       '最多输出 ' +
@@ -623,9 +695,12 @@ export const describe = (m: RawModel, at = Date.now()): Model => {
     applied: r,
     priceWindow,
     logo,
-    vendor: brandNames[logo] || '自定义模型',
+    vendor: m.card?.vendor || brandNames[logo] || '自定义模型',
     type: kinds[m.kind] || m.kind,
-    input: r.values ? Math.min(...Object.values(r.values).map(Number)) : Number(r.input || r.each || 0),
+    input: agreementAmount(
+      r,
+      r.values ? Math.min(...Object.values(r.values).map(Number)) : Number(r.input || r.each || 0),
+    ),
     context,
     info,
   }

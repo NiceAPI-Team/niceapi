@@ -87,6 +87,23 @@ fn seed(db: &Store, url: &str, net: &Network) -> Result<()> {
         &json!({"models":models,"reason":"演示环境初始目录"}),
         false,
     )?;
+    for (i, (desc, tags)) in [
+        ("日常问答、提取信息与结构化写作", ["通用", "信息提取"]),
+        ("理解长文，协助编写和审阅代码", ["编程", "长文"]),
+        ("轻量对话与批量文档整理", ["轻量", "文档"]),
+        ("中文问答、润色和要点提炼", ["中文", "写作"]),
+        ("分类、摘要与多语言文本处理", ["多语言", "分类"]),
+        ("长篇创作与资料分析", ["长文", "分析"]),
+    ]
+    .iter()
+    .enumerate()
+    {
+        crate::market::publish(
+            db,
+            ACTOR,
+            &json!({"name":names[i],"description":desc,"tags":tags,"featured":i==3}),
+        )?;
+    }
     db.set("statusPage",&json!({"version":1,"enabled":true,"title":"NiceAPI","intro":"本机演示 · 服务表现由模拟调用生成。","support":"","timing":true,"services":[{"model":names[0],"label":"通用对话"},{"model":names[1],"label":"长文创作"},{"model":names[2],"label":"多模态理解"},{"model":names[3],"label":"推理服务"}],"notices":[],"updated":now()}))?;
     db.set("landingPage",&json!({"published":true,"models":names,"version":1,"name":"NiceAPI","intro":"让每一次调用，都更好","notice":""}))?;
     let mut projects = vec![];
@@ -177,8 +194,11 @@ fn seed(db: &Store, url: &str, net: &Network) -> Result<()> {
                 ts,
             )?;
             let failed = (n + i as i64 * 17) % 93 == 43;
-            let first = [178, 326, 548][ci] + (n * 29) % 130;
-            let elapsed = first + u.output * 1000 / ([49, 93, 63][ci] + (n * 13) % 12);
+            // Give the synthetic models different startup and decode profiles.
+            // Short and long answers should not always favor the same route.
+            let first = [178, 326, 548][ci] + (n * 29) % 130 + [90, 0, 200, 325, 65, 125][idx];
+            let rate = [49, 93, 63][ci] + (n * 13) % 12 + [0, -12, 15, 32, -6, 6][idx];
+            let elapsed = first + (u.output - 1) * 1000 / rate;
             let out = Outcome {
                 status: if failed { "failed" } else { "ok" },
                 code: if failed { 502 } else { 200 },
@@ -191,7 +211,7 @@ fn seed(db: &Store, url: &str, net: &Network) -> Result<()> {
                 wholesale: Some(m["lanes"][ci]["cost"].clone()),
                 ttft: (!failed).then_some(first),
                 trail: vec![
-                    json!({"channel":channels[ci],"reason":"优先综合表现","elapsed":elapsed,"ttft":first,"tps":u.output*1000/(elapsed-first),"status":if failed{"failed"}else{"ok"},"version":1}),
+                    json!({"channel":channels[ci],"reason":"优先综合表现","elapsed":elapsed,"ttft":first,"tps":(u.output-1)*1000/(elapsed-first),"status":if failed{"failed"}else{"ok"},"version":1}),
                 ],
                 ..Default::default()
             };

@@ -2,7 +2,7 @@
 <h1 align="center">NiceAPI</h1>
 <p align="center"><strong>让每一次调用，都更好。</strong><br>给个人、团队和平台运营者的自托管 AI 网关</p>
 <p align="center">
-  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.2.0-alpha.2"><strong>下载 Rust 测试版</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.1"><strong>下载 Rust 测试版</strong></a> &nbsp;·&nbsp;
   <a href="#快速体验">本机演示</a> &nbsp;·&nbsp;
   <a href="#接入自己的模型">接入模型</a> &nbsp;·&nbsp;
   <a href="docs/api.md">接口手册</a> &nbsp;·&nbsp;
@@ -17,13 +17,13 @@
   <img src="brand/rust/home.png" width="100%" alt="NiceAPI 首页与交互式路由演示">
 </picture>
 
-<p align="center"><a href="brand/rust/work.png">工作台</a> · <a href="brand/rust/admin.png">管理后台</a> · <a href="brand/rust/pricing.png">定价中心</a> · <a href="brand/rust/simulator-mobile.png">价格试算</a> · <a href="brand/rust/usage.png">用量分析</a> · <a href="brand/rust/wallet.png">钱包</a> · <a href="brand/rust/batch.png">批处理</a> · <a href="brand/rust/status.png">状态页</a></p>
+<p align="center"><a href="brand/rust/work.png">工作台</a> · <a href="brand/rust/rank.png">项目模型榜</a> · <a href="brand/rust/compare.png">模型对比</a> · <a href="brand/rust/studio.png">并排对话</a> · <a href="brand/rust/search.png">快捷搜索</a> · <a href="brand/rust/wallet.png">钱包</a> · <a href="brand/rust/admin.png">运营总览</a> · <a href="brand/rust/agreement.png">项目协议价</a></p>
 
-> **v0.2.0-alpha.2** 适合单机试用和小范围内测。Rust 程序内置网页与 SQLite，解压即可启动。请使用独立数据目录，先核对上游兼容性和账单。旧版用户从[升级步骤](docs/rust.md#从旧版升级)开始。
+> **v0.3.0-alpha.1** 适合单机试用和小范围内测。Rust 程序内置网页与 SQLite，解压即可启动。请使用独立数据目录，先核对上游兼容性和账单。旧版用户从[升级步骤](docs/rust.md#从旧版升级)开始。
 
 ## 快速体验
 
-在 [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.2.0-alpha.2) 选择对应架构，按[下载指南](docs/releases.md)核对 `SHA256SUMS`，完整解压。浏览器打开 [127.0.0.1:4198](http://127.0.0.1:4198/)，点击「登录」选择体验身份。
+在 [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.1) 选择对应架构，按[下载指南](docs/releases.md)核对 `SHA256SUMS`，完整解压。浏览器打开 [127.0.0.1:4198](http://127.0.0.1:4198/)，点击「登录」选择体验身份。
 
 | 平台 | 安装包 | 本机演示 | 独立实例 |
 | --- | --- | --- | --- |
@@ -33,12 +33,13 @@
 
 演示使用本机模拟上游和内存数据库，按 Ctrl+C 退出后清空。本机其他用户也能以管理员身份进入。请勿使用真实凭据或将演示端口开放给他人。
 
-### 建议先试这几步
+### 试用时可以从三个问题开始
 
-1. **以个人身份登录。** 在「模型广场」复制模型名、接口地址和调用示例。 在「模型体验」比较两个模型，预估后发送。打开收据，核对输入、输出和缓存计价。在[接口调试](brand/rust/lab.png)选择向量、重排或音频转写，确认之后再发送。需要跑一组样本时，进入[批处理](docs/batches.md)，试用三条示例并下载 JSONL。
-2. **切换到管理员。** 在「智能路由」对比首字延迟与生成速度，模拟首选线路不可用。查看候选变化，模拟期间不修改线上配置。
-3. **在「定价中心」试一次调价。** 在「价格试算」选一个[厂商模板](docs/pricing.md)，对照缓存命中、高低峰或长上下文的账单。免费模型也可直接试算。随后在「调整价格」编辑按量模型的售价。查看近期用量按新价重算的结果，了解采购成本缺失或售价倒挂的影响。可以立即发布、排期或在满足版本条件时整批撤回。
-4. **换到团队成员或只读身份。** 比较可见的项目、密钥和账单。成员在「钱包与套餐」查流水、预算、余额和套餐，用「个人设置」选择起始页、提醒与主题。
+1. **短回答和长回答，该选同一个模型吗？** 以个人身份打开「模型广场」，查看项目实测，改变输出长度。先比较预计耗时和费用，再进入[双栏对话](brand/rust/studio.png)。按 `Ctrl + K` 或 `⌘ K` 搜索模型，到「复制模型名」按回车。工作台可以复制根地址或完整调用地址，接入检查不发推理请求。
+2. **某个项目为什么变慢了？** 以管理员身份在「运营总览」从项目追到模型和线路，展开重试记录与收据。在「智能路由」对比延迟与速度，模拟首选线路不可用。模拟不会改动实际配置。
+3. **给一个团队优惠，会影响其他项目吗？** 在「定价中心」试算[缓存、分时、长上下文和服务档位](docs/pricing.md)。预览[项目协议价](brand/rust/agreement.png)，检查历史费用和成本缺口后再确认。全站调价也支持[按采购成本加价或粘贴表格](docs/price-bulk.md)。
+
+切换到团队成员或只读身份查看不同的项目、权限和账单。试用数据来自本机模拟，实际站点的项目统计只使用自己的请求样本。
 
 <picture>
   <source media="(max-width: 540px)" srcset="brand/rust/work-mobile.png">
@@ -46,18 +47,17 @@
 </picture>
 
 <details>
-<summary>查看管理后台、选择器与个人设置</summary>
+<summary>查看后台、模型对比和个人钱包</summary>
 
 ![运营总览与管理员导航](brand/rust/admin.png)
-![模型选择器](brand/rust/picker.png)
-![个人设置](brand/rust/profile.png)
-![签到与邀请](brand/rust/rewards.png)
+![同一用量下比较模型](brand/rust/compare.png)
+![个人钱包与套餐](brand/rust/wallet.png)
 
 </details>
 
 ## 接入自己的模型
 
-启动独立实例后，在本机使用终端显示的一次性口令创建管理员。数据默认写到当前目录的 `.niceapi`，请单独保管主密钥。已有 New API 站点可先用[离线转换器](docs/migration.md)生成停用的渠道和模型草稿。
+启动独立实例后，在本机使用终端显示的一次性口令创建管理员。数据默认写到当前目录的 `.niceapi`，请单独保管主密钥。已有 New API 站点可用[本地迁入向导](docs/diagnostics.md)检查脱敏表格，或用[离线转换器](docs/migration.md)生成停用的渠道和模型草稿。
 
 1. 在「上游渠道」添加自己有权使用的服务，在「模型管理」绑定实际模型、对外别名、候选线路与计价方式。
 2. 在「项目与预算」设置授权和额度，创建受限的「访问密钥」。上游凭据只交给网关，应用使用 `nk_` 开头的访问密钥。
@@ -82,13 +82,15 @@ docker compose logs gateway
 
 | 场景 | 入口 |
 | --- | --- |
-| 开发接入 | [Chat、Responses、Messages、Gemini、向量、重排、图片、语音](docs/api.md) · [视频任务](docs/tasks.md) · [批处理](docs/batches.md) |
-| 运营与路由 | [线路观测与告警](docs/operations.md#主动实测) · [集中调价](docs/pricing.md) · [用量分析与退款](docs/insights.md) |
-| 个人与团队 | [钱包、充值、签到与邀请](docs/workspace.md) · [套餐与抵扣](docs/subscriptions.md) · [项目隔离与数据保护](docs/operations.md#项目隔离与数据保护) |
-| 迁入与恢复 | [旧版 NiceAPI](docs/rust.md) · [New API](docs/migration.md) · [备份与恢复](docs/operations.md#在线备份与恢复) |
+| 版本速览 | [新版工作流](docs/gateway-alpha3.md) · [功能对照与已知差距](docs/coverage.md) |
+| 开发接入 | [HTTP、Responses WebSocket、Messages 与 Gemini](docs/api.md) · [媒体与视频](docs/tasks.md) · [JSONL 批处理](docs/batches.md) |
+| 运营与路由 | [线路观测](docs/operations.md#主动实测) · [渠道管理和请求规则](docs/extensions.md) · [运行诊断](docs/diagnostics.md) |
+| 个人与团队 | [个人空间、签到与邀请](docs/workspace.md) · [提醒](docs/site-reminders.md) · [站点与公告](docs/site.md) · [注册与身份](docs/identity.md) · [报表凭据](docs/identity-automation.md) |
+| 计价与资金 | [集中定价](docs/pricing.md) · [批量调价](docs/price-bulk.md) · [套餐](docs/subscriptions.md) · [钱包与复核](docs/finance.md) · [用量退款](docs/insights.md) |
+| 迁入与恢复 | [旧版 NiceAPI](docs/rust.md) · [New API](docs/migration.md) · [备份、验证和恢复](docs/backup.md) |
 
 - 每个本地数据目录运行一个服务进程。多机共享写入、任意第三方代码插件和所有厂商的专属字段均不在本版承诺范围内。插件中心用于管理内置能力。
-- 充值与奖励默认关闭。钱包以 USD 记录内部额度。Stripe 支付流程用本地模拟事件验证，真实支付、拒付、税费及外部账单需另行核对。此测试版尚未经独立安全审计。
+- 充值与奖励默认关闭。钱包以 USD 记录内部额度。Stripe 和 Creem 支付流程用本地模拟事件验证，真实支付、拒付、税费及外部账单需另行核对。此测试版尚未经独立安全审计。
 - [本机对照测试](docs/rust.md#性能对照)列出了两个版本的吞吐、尾延迟、内存、失败数和结算差异。它只测网关与本地模拟上游，不能预测真实厂商速度。
 
 ## 开发与验证

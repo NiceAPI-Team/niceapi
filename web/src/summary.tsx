@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { lazy, Suspense, useId, useState } from 'react'
 import {
   ArrowUpRight,
   Activity,
@@ -22,7 +22,10 @@ import {
 import { useSite } from './brain'
 import { credit, money, stamp, short, number, brand, statuses, type Desk, type Brief, type Log } from './data'
 import { B, Box, Empty, IconBtn, Label, Logo, LinkBtn, PageTitle, Seg, vars, Hint } from './ui'
+import HomeConnect from './home-connect'
+import { PinnedBulletin } from './site-feed'
 import { Ribbon } from './visual'
+const Pulse = lazy(() => import('./pulse').then((m) => ({ default: m.Pulse })))
 const measures = { requests: '请求', tokens: 'Tokens', time: '首字耗时', cost: '费用' }
 type Metric = keyof typeof measures
 type Points = Desk['series']
@@ -296,7 +299,13 @@ export function StatGrid({ value, set }: { value: Metric; set: (v: Metric) => vo
 export function WalletCard() {
   const { role, current, readOnly, pop, workspace } = useSite(),
     team = role === 'team'
-  const [hide, setHide] = useState(false)
+  const [hide, setHide] = useState(() => {
+    try {
+      return sessionStorage.getItem('niceapi.balance.mask') === '1'
+    } catch {
+      return false
+    }
+  })
   const cap = credit(current),
     cash = cap.remaining
   return (
@@ -307,7 +316,14 @@ export function WalletCard() {
           label={hide ? '显示余额' : '隐藏余额'}
           icon={hide ? EyeOff : Eye}
           size={16}
-          onClick={() => setHide(!hide)}
+          onClick={() => {
+            setHide(!hide)
+            try {
+              sessionStorage.setItem('niceapi.balance.mask', hide ? '0' : '1')
+            } catch {
+              /* storage disabled */
+            }
+          }}
         />
       </div>
       <button className="cash-total" onClick={() => pop('balance')}>
@@ -378,7 +394,7 @@ function Pinned() {
 }
 
 export function WorkHome() {
-  const { s, user, profile, current, role, readOnly, workspace, go, pop } = useSite()
+  const { s, user, profile, current, role, readOnly, workspace, pop } = useSite()
   const hr = new Date().getHours(),
     hello = hr < 6 ? '夜深了' : hr < 12 ? '上午好' : hr < 14 ? '中午好' : hr < 18 ? '下午好' : '晚上好'
   const today = s.desk?.today.requests || 0,
@@ -396,7 +412,12 @@ export function WorkHome() {
           readOnly
             ? '你可以查看项目用量和账单。'
             : today
-              ? '今天已发出 ' + number(today) + ' 次请求，继续上次的探索吧。'
+              ? '今日 ' +
+                number(today) +
+                ' 次请求 · ' +
+                short(s.desk!.today.tokens) +
+                ' tokens · 消费 ' +
+                money(s.desk!.today.charged)
               : '从一次对话开始，试试今天的新想法。'
         }
         action={
@@ -413,11 +434,13 @@ export function WorkHome() {
         }
       />
       <div className="content-stack">
-        {s.settings.notice && <Hint>{s.settings.notice}</Hint>}
+        <PinnedBulletin />
+        {!s.bulletins && s.settings.notice && <Hint>{s.settings.notice}</Hint>}
         <div className="home-top">
           <WalletCard />
           <Trend />
         </div>
+        <HomeConnect key={s.project} />
         <Pinned />
         <div className="quick-jumps">
           {!readOnly && (
@@ -430,10 +453,12 @@ export function WorkHome() {
             <Route size={17} />
             了解智能选路
           </button>
-          <button onClick={() => go('docs')}>
-            <Code2 size={17} />
-            接入指南
-          </button>
+          {!readOnly && (
+            <button onClick={() => workspace('batch')}>
+              <Layers size={17} />
+              批处理
+            </button>
+          )}
           {!readOnly && !!s.rewards?.daily && (
             <button className="bonus" onClick={() => workspace('rewards')}>
               {checked ? <Check size={16} /> : <Gift size={17} />}
@@ -466,7 +491,7 @@ export function OpsHome() {
       ).length,
     ],
     ['finance', '充值申请待审批', s.depositQueue],
-    ['logs', '费用待核对', s.hasReview ? 1 : 0],
+    ['logs/review', '费用待核对', s.hasReview ? 1 : 0],
   ]
   const todo = pending.filter((x) => x[2])
   return (
@@ -491,6 +516,11 @@ export function OpsHome() {
       <div className="content-stack">
         {!s.channels.length && <Hint>先连接上游渠道，发布模型并设置价格，然后在项目里创建第一枚密钥。</Hint>}
         <StatGrid value={m} set={set} />
+        {!!s.channels.length && (
+          <Suspense fallback={<div className="box pulse-empty">正在加载调用流向…</div>}>
+            <Pulse />
+          </Suspense>
+        )}
         <div className="ops-pair">
           <Trend kind={m} change={set} />
           <Box
@@ -506,7 +536,7 @@ export function OpsHome() {
                 <button className="live-row" key={view} onClick={() => workspace(view)}>
                   <AlertTriangle size={16} />
                   <b>{name}</b>
-                  {view !== 'logs' && <Label tone="orange">{count}</Label>}
+                  {view !== 'logs/review' && <Label tone="orange">{count}</Label>}
                   <ChevronRight size={15} />
                 </button>
               ))
@@ -515,31 +545,6 @@ export function OpsHome() {
             )}
           </Box>
         </div>
-        {s.channels.length > 0 && (
-          <Box title="上游渠道" action={<LinkBtn onClick={() => workspace('health')}>服务监控</LinkBtn>}>
-            <div className="channel-brief">
-              {s.channels.slice(0, 6).map((c) => {
-                const health = s.health[c.id],
-                  stats = Object.values(health?.models || {}).filter((x) => x.ttft != null)
-                return (
-                  <button key={c.id} className="box" onClick={() => pop('channel', c.id)}>
-                    <div className="row justify-between">
-                      <b>{c.name}</b>
-                      <Status value={c.enabled ? health?.state || 'unknown' : 'disabled'} />
-                    </div>
-                    <small>
-                      首字{' '}
-                      {stats.length
-                        ? Math.round(stats.reduce((a, b) => a + (b.ttft || 0), 0) / stats.length) + ' ms'
-                        : '—'}{' '}
-                      · 并发 {health?.inFlight || 0}/{c.parallel}
-                    </small>
-                  </button>
-                )
-              })}
-            </div>
-          </Box>
-        )}
         <Recent />
       </div>
     </>

@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useState, lazy, Suspense } from 'react'
 import {
   Monitor,
+  Terminal,
   ShieldCheck,
   Fingerprint,
   KeyRound,
@@ -31,9 +32,36 @@ import {
   art,
 } from './ui'
 import { Form, Input, LoadState } from './common'
+import { GithubSettings } from './identity-github'
+const Automation = lazy(() => import('./identity-automation'))
+const ReminderSettings = lazy(() => import('./site-reminders'))
 
 type Device = { id: string; device: string; started: number; expires: number; current: boolean }
-type Security = { devices: Device[]; twoFactor: boolean; remaining: number }
+type Security = {
+  devices: Device[]
+  twoFactor: boolean
+  remaining: number
+  recent?: { at: number; action: string; device?: string }[]
+}
+const sessions: Record<string, string> = {
+  'session.login': '登录',
+  'session.revoke': '退出设备',
+  'session.revokeOthers': '退出其他设备',
+  'security.confirm': '启用两步验证',
+  'security.disable': '关闭两步验证',
+  'security.codes': '生成恢复码',
+  'security.recovery': '使用恢复码',
+  'user.password': '更改密码',
+  'identity.reset.issue': '管理员签发找回码',
+  'identity.recovered': '重置密码',
+  'identity.sessions.revoke': '管理员已退出当前账号的设备',
+  'identity.github.bind': '已绑定 GitHub',
+  'identity.github.unbind': '已解除 GitHub 绑定',
+  'automation.issue': '创建管理凭证',
+  'automation.rotate': '轮换管理凭证',
+  'automation.revoke': '吊销管理凭证',
+  'automation.invalidated': '账号保护已吊销管理凭证',
+}
 type Step = 'password' | 'enroll' | 'confirm' | 'codes' | 'disable'
 const labels = {
   password: '更改密码',
@@ -148,9 +176,11 @@ function Verify({
                 {action === 'codes'
                   ? '生成后，旧的恢复码将失效。'
                   : action === 'disable'
-                    ? '关闭后将只使用密码登录。'
+                    ? '关闭后，登录不再需要动态码。'
                     : '请先验证当前密码。'}
-                完成操作后，其他登录会话将退出。
+                {action === 'codes'
+                  ? '其他设备将退出登录。'
+                  : '完成后其他设备将退出登录，已有管理凭证将失效。请及时更新报表和监控脚本。'}
               </Hint>
               <Input
                 label="当前密码"
@@ -200,7 +230,7 @@ function Verify({
   )
 }
 function SecurityPanel() {
-  const { s, epoch } = useSite(),
+  const { s, epoch, workspace } = useSite(),
     { data, error, reload } = useLoad<Security>('security', epoch),
     { run, busy } = useAction(),
     [step, pick] = useState<Step | null>(null)
@@ -217,7 +247,7 @@ function SecurityPanel() {
                 登录密码
               </div>
             }
-            desc="修改密码后，其他会话将立即退出。"
+            desc="修改密码后，其他设备会退出，已有管理凭证也会失效。"
             side={
               <B size="sm" variant="border" disabled={s.demo} onClick={() => pick('password')}>
                 更改密码
@@ -247,6 +277,17 @@ function SecurityPanel() {
               </B>
             }
           />
+          {!s.demo && <GithubSettings mfa={data.twoFactor} />}
+          <Row
+            icon={Terminal}
+            name="脚本访问"
+            desc="创建只读管理凭证，用于自动报表和监控。"
+            side={
+              <B variant="border" size="sm" onClick={() => workspace('profile/automation')}>
+                管理凭证
+              </B>
+            }
+          />
           {data.twoFactor && (
             <Row
               name="一次性恢复码"
@@ -260,7 +301,32 @@ function SecurityPanel() {
           )}
         </div>
       </Box>
-      <Box title="已登录设备" sub="仅显示仍有效的会话。">
+      <Box
+        title="已登录设备"
+        sub="设备信息由浏览器提供。退出登录不影响访问密钥。"
+        action={
+          data.devices.length > 1 && (
+            <B
+              size="sm"
+              icon={LogOut}
+              variant="border"
+              busy={busy}
+              onClick={() =>
+                run(
+                  async () => {
+                    await api('security/logout-others', {})
+                    reload()
+                  },
+                  '已退出其他设备',
+                  false,
+                )
+              }
+            >
+              退出其他设备
+            </B>
+          )
+        }
+      >
         <div className="live-list">
           {data.devices.map((d) => (
             <div key={d.id} className="live-row">
@@ -294,6 +360,22 @@ function SecurityPanel() {
           ))}
         </div>
       </Box>
+      {!!data.recent?.length && (
+        <Box title="安全记录" sub="最近 10 次登录和账号保护操作">
+          <div className="live-list">
+            {data.recent.map((v, i) => (
+              <div key={i} className="live-row">
+                <ShieldCheck size={17} />
+                <div>
+                  <b>{sessions[v.action] || '更新账号安全'}</b>
+                  {v.device && <small>{v.device}</small>}
+                </div>
+                <small>{stamp(v.at, true)}</small>
+              </div>
+            ))}
+          </div>
+        </Box>
+      )}
       {step && <Verify step={step} enabled={data.twoFactor} close={() => pick(null)} done={() => reload()} />}
     </div>
   )
@@ -448,8 +530,9 @@ function Preferences({ tab }: { tab: string }) {
   )
 }
 export function ProfilePage() {
-  const { user, profile, session } = useSite(),
-    [tab, set] = useState('basic')
+  const { s, user, profile, session, target, workspace } = useSite()
+  const tab =
+    target === 'automation' ? 'security' : target === 'security' || target === 'notice' ? target : 'basic'
   if (!user) return null
   return (
     <>
@@ -480,10 +563,22 @@ export function ProfilePage() {
               name="个人设置"
               value={tab}
               options={{ basic: '资料与外观', notice: '消息提醒', security: '安全与设备' }}
-              onChange={set}
+              onChange={(v) => workspace(v === 'basic' ? 'profile' : 'profile/' + v)}
             />
           </div>
-          {tab === 'security' ? <SecurityPanel /> : <Preferences key={profile.version} tab={tab} />}
+          {target === 'automation' ? (
+            <Suspense fallback={<LoadState />}>
+              <Automation />
+            </Suspense>
+          ) : tab === 'security' ? (
+            <SecurityPanel />
+          ) : tab === 'notice' && s.reminders ? (
+            <Suspense fallback={<LoadState />}>
+              <ReminderSettings key={s.viewerId + '-' + s.reminders.project} data={s.reminders} />
+            </Suspense>
+          ) : (
+            <Preferences key={profile.version} tab={tab} />
+          )}
         </div>
       </div>
     </>

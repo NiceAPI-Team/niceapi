@@ -2,7 +2,7 @@
 <h1 align="center">NiceAPI</h1>
 <p align="center"><strong>Make every call better.</strong><br>A self-hosted AI gateway for developers, teams and operators</p>
 <p align="center">
-  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.2.0-alpha.2"><strong>Download Rust Alpha</strong></a> ·
+  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.1"><strong>Download Rust Alpha</strong></a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="gateway/openapi.json">OpenAPI</a> ·
   <a href="README.md">简体中文</a>
@@ -15,15 +15,17 @@ Keep one model name in your app. NiceAPI chooses among eligible providers using 
   <img src="brand/rust/home.png" width="100%" alt="Public homepage and interactive routing example">
 </picture>
 
-<p align="center"><a href="brand/rust/work.png">Workspace</a> · <a href="brand/rust/admin.png">Operations</a> · <a href="brand/rust/pricing.png">Pricing</a> · <a href="brand/rust/simulator-mobile.png">Price simulator</a> · <a href="brand/rust/usage.png">Usage</a> · <a href="brand/rust/wallet.png">Wallet</a> · <a href="brand/rust/batch.png">Batches</a></p>
+<p align="center"><a href="brand/rust/work.png">Workspace</a> · <a href="brand/rust/rank.png">Model ranking</a> · <a href="brand/rust/compare.png">Compare</a> · <a href="brand/rust/studio.png">Playground</a> · <a href="brand/rust/search.png">Search</a> · <a href="brand/rust/admin.png">Operations</a> · <a href="brand/rust/agreement.png">Project pricing</a> · <a href="brand/rust/wallet.png">Wallet</a></p>
 
-> **v0.2.0-alpha.2** is an early, single-host test release. The native binary embeds the console and SQLite. Use an isolated directory and test accounts. The console and detailed guides are in Simplified Chinese.
+> **v0.3.0-alpha.1** is an early, single-host test release. The native binary embeds the console and SQLite. Use an isolated directory and test accounts. The console and detailed guides are in Simplified Chinese.
+
+Compare time to first content and estimated completion time for your own project. Change the planned output length, compare prices for the same workload and open a side-by-side chat. Use Ctrl+K or ⌘K to copy a model ID. Operators can follow a request from project to provider and inspect each attempt.
 
 Use the [pricing guide](docs/pricing.md) to configure peak hours, cache lifetimes, long-context tiers, metered tools, multimodal token rates and local batch discounts. The eight editable templates are opt-in USD snapshots. Verify prices and usage reporting with your provider before publishing.
 
 ## Quick start
 
-Choose an archive from [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.2.0-alpha.2), verify the matching entry in `SHA256SUMS` and extract the entire archive. The test builds are unsigned.
+Choose an archive from [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.1), verify the matching entry in `SHA256SUMS` and extract the entire archive. The test builds are unsigned.
 
 | System | Architecture | In-memory demo | Persistent instance |
 | --- | --- | --- | --- |
@@ -48,12 +50,14 @@ curl -fsS http://127.0.0.1:4198/v1/models -H "Authorization: Bearer $NICEAPI_KEY
 | Workflow | Guides |
 | --- | --- |
 | Client integration | [OpenAPI](gateway/openapi.json) · [Video tasks](docs/tasks.md) · [JSONL batches](docs/batches.md) |
+| New in v0.3 | [Capability matrix](docs/coverage.md) · [Responses over WebSocket](docs/api.md) · [Batch price editing](docs/price-bulk.md) · [Recovery controls](docs/backup.md) |
+| Access | [Registration and sign-in](docs/identity.md) · [Scoped reporting tokens](docs/identity-automation.md) · [Managed request rules](docs/extensions.md) · [Billing review](docs/finance.md) |
 | Operators | [Pricing and rollback](docs/pricing.md) · [Usage and refunds](docs/insights.md) · [Health and alerts](docs/operations.md) |
 | Teams | [Members, wallet and rewards](docs/workspace.md) · [Plans](docs/subscriptions.md) · [Recovery](docs/operations.md#在线备份与恢复) |
 
 ## Upgrade and deployment
 
-For [v0.1.0-alpha.2](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.1.0-alpha.2) installations, back up the old database and its master key separately. Stop the old service, then run `./niceapi --clone /path/to/old/.data .niceapi` from a new installation. Run `./niceapi --check` with the same data and key settings. On Windows use `.\niceapi.exe`. Sign in again and review pending accounting, monitoring, pricing schedules and checkout before switching traffic. Keep the original installation intact. See the [upgrade guide](docs/rust.md). The separate [New API importer](docs/migration.md) only stages disabled providers and model drafts.
+For v0.2 Rust or [v0.1.0-alpha.2](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.1.0-alpha.2) installations, back up the old database and its master key separately. Stop the old service, then run `./niceapi --clone /path/to/old/.data .niceapi` from a new installation. Run `./niceapi --check` with the same data and key settings. On Windows use `.\niceapi.exe`. Sign in again and review pending accounting, monitoring, pricing schedules and checkout before switching traffic. Keep the original installation intact. See the [upgrade guide](docs/rust.md). The separate [New API importer](docs/migration.md) only stages disabled providers and model drafts.
 
 For a fresh Docker deployment, run `docker compose up -d --build` and read the setup token with `docker compose logs gateway`. The default port is bound to host loopback and data is persisted on a dedicated volume. Set `NICEAPI_ORIGIN` and terminate TLS at a reverse proxy before exposing the service. Each database requires a single writer process on local storage. Environment variables are read from the process.
 
@@ -71,6 +75,6 @@ npm run check:rust -- --release
 
 The check covers generated contracts, TypeScript, assets, formatting, lints, unit tests and HTTP tests against the compiled executable. The legacy Node implementation remains in `src/` and `public/` for comparison. Its entry points are `npm start` and `npm test`. [Cargo.toml](Cargo.toml) defines the Rust release version.
 
-[Local benchmarks](docs/rust.md#性能对照) include throughput, memory, tail latency and ledger checks against the same simulated upstream. They do not measure commercial providers. Stripe integrations have been tested with local fixtures only. Verify live billing separately. The project has not undergone an independent security audit.
+[Local benchmarks](docs/rust.md#性能对照) include throughput, memory, tail latency and ledger checks against the same simulated upstream. They do not measure commercial providers. Stripe and Creem integrations have been tested with local fixtures only. Verify live billing separately. The project has not undergone an independent security audit.
 
 [Changelog](CHANGELOG.md) · [Feedback](CONTRIBUTING.md) · [Private security reports](SECURITY.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)

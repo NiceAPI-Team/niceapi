@@ -164,7 +164,8 @@ impl Input {
         };
         let mut endpoint = ep.to_owned();
         let mut alias = url_model
-            .map(str::to_owned)
+            .map(crate::catalog::path_model)
+            .transpose()?
             .or_else(|| body["model"].as_str().map(str::to_owned));
         if estimate {
             endpoint = body["endpoint"].as_str().unwrap_or("chat").to_owned();
@@ -234,7 +235,10 @@ impl Input {
         }
         let max = m["maxOutput"].as_i64().ok_or_else(Error::internal)?;
         let b = &self.body;
-        number(b, "n", 1, 1, 1)?;
+        if !matches!(ep, "image" | "imageEdit") {
+            number(b, "n", 1, 1, 1)?;
+        }
+        let quantity = crate::media::quantity(ep, b, &m["rate"])?;
         for field in ["max_tokens", "max_completion_tokens", "max_output_tokens"] {
             if b.get(field).is_some() {
                 number(b, field, max, 1, max)?;
@@ -344,14 +348,18 @@ impl Input {
         self.input = b.to_string().len() as i64
             + 128
             + b["messages"].as_array().map_or(0, |v| v.len() as i64 * 12);
+        if m["rate"]["mode"] == "metered" {
+            m["rate"] = money::selection(&m["rate"], "", quantity)?;
+            return Ok((String::new(), quantity));
+        }
         if m["rate"]["mode"] == "variants" {
             let spec = format!(
                 "{}:{}",
                 b["size"].as_str().unwrap_or("auto"),
                 b["quality"].as_str().unwrap_or("auto")
             );
-            m["rate"] = money::selection(&m["rate"], &spec, 1)?;
-            return Ok((spec, 1));
+            m["rate"] = money::selection(&m["rate"], &spec, quantity)?;
+            return Ok((spec, quantity));
         }
         Ok((String::new(), 1))
     }
@@ -541,7 +549,11 @@ impl Input {
         for l in lanes {
             let ok = match self.endpoint.as_str() {
                 "chat" => true,
-                "messages" | "countMessages" => l.provider == "anthropic",
+                "messages" => {
+                    l.provider == "anthropic"
+                        || crate::bridge::mode(self, l) == crate::bridge::Mode::MessagesViaChat
+                }
+                "countMessages" => l.provider == "anthropic",
                 "generate" | "countGenerate" | "embedContent" | "batchEmbedContents" => {
                     l.provider == "gemini"
                 }
@@ -552,6 +564,11 @@ impl Input {
             let c = &l.constraints;
             let reason = if !ok {
                 "上游协议不兼容"
+            } else if l.profile == "openrouter" && !self.body["models"].is_null() {
+                issue.get_or_insert_with(|| {
+                    Error::invalid("请移除额外的 models 列表，由网关按当前模型名选择可用线路")
+                });
+                "该线路不支持上游模型回退"
             } else if (self.chain.handle.is_some() || self.chain.remote.is_some())
                 && l.dialect == "chat"
             {

@@ -90,8 +90,9 @@ pub fn info(db: &Store, s: &Session) -> Result<V> {
         d["id"] = json!(device_id(hash));
         d["current"] = json!(hash == s.hash);
     }
+    let recent=db.all("SELECT at,action,detail->>'device' AS device FROM audit WHERE subject=? AND action IN ('session.login','user.password','session.revoke','session.revokeOthers','security.recovery','identity.recovered','identity.github.bind','identity.github.unbind','automation.issue','automation.rotate','automation.revoke','automation.invalidated','identity.reset.issue','identity.sessions.revoke','security.confirm','security.disable','security.codes') ORDER BY at DESC LIMIT 10",[&s.id])?;
     Ok(
-        json!({"devices":devices,"twoFactor":db.exists("SELECT 1 FROM authenticators WHERE user=?",[&s.id])?,"remaining":db.scalar("SELECT count(*) FROM recovery_codes WHERE user=?",[&s.id])?}),
+        json!({"recent":recent,"devices":devices,"twoFactor":db.exists("SELECT 1 FROM authenticators WHERE user=?",[&s.id])?,"remaining":db.scalar("SELECT count(*) FROM recovery_codes WHERE user=?",[&s.id])?}),
     )
 }
 fn device_id(hash: &str) -> String {
@@ -99,6 +100,14 @@ fn device_id(hash: &str) -> String {
 }
 pub fn change(db: &Store, s: &Session, action: &str, data: &V) -> Result<V> {
     let uid = &s.id;
+    if action == "logout-others" {
+        let n = db.execute(
+            "DELETE FROM sessions WHERE user=? AND hash!=?",
+            params![uid, s.hash],
+        )?;
+        db.audit(&s.name, "session.revokeOthers", uid, json!({"count":n}))?;
+        return Ok(json!({"revoked":n}));
+    }
     if action == "logout" {
         let id = text(data, "id", 40)?;
         let rows = db.all(
@@ -168,6 +177,10 @@ pub fn change(db: &Store, s: &Session, action: &str, data: &V) -> Result<V> {
         "DELETE FROM sessions WHERE user=? AND hash!=?",
         params![uid, s.hash],
     )?;
+    crate::identity::cancel_reset(db, uid)?;
+    if matches!(action, "confirm" | "disable") {
+        crate::auth::invalidate_management(db, uid, "mfa")?;
+    }
     db.execute("DELETE FROM recovery_codes WHERE user=?", [uid])?;
     let mut codes = Vec::new();
     if action != "disable" {

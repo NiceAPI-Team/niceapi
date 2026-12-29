@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Moon, Sunrise, RotateCcw, Calculator, Settings2, ExternalLink } from 'lucide-react'
 import { api, errorText, useSite } from './brain'
-import { money, type Rate } from './data'
+import { money, type Rate, qtyName } from './data'
 import { Overlay, Select, Hint, Row, Toggle } from './ui'
 import { Input } from './common'
 import { Signal } from './connect'
+import { meterStart, UnitRate } from './unit-rate'
 import { PriceMatrix, rateTemplate } from './rate-grid'
-import { templateNames, extras, fees, batchLabel, examples, sources } from './rate-options'
+import { templateNames, extras, fees, batchLabel, examples, sources, serviceTiers } from './rate-options'
 
 type Line = { kind: string; quantity: number; amount: number; unit: string; factorBps?: number }
 type Result = { base: number; peak?: number; threshold: number | null; lines: Line[]; peakLines?: Line[] }
@@ -41,6 +42,10 @@ const labels: Record<string, string> = {
   write1h: '1 小时写入',
   output: '普通输出',
   request: '请求',
+  image: '有效图片',
+  second: '视频秒数',
+  audioSecond: '音频秒数',
+  character: '输入字符',
   ...extras,
   ...fees,
   minimum: '最低消费补差',
@@ -84,7 +89,15 @@ function Breakdown({ lines }: { lines: Line[] }) {
                 : l.quantity.toLocaleString() +
                   ' × $' +
                   l.unit +
-                  (l.kind in fees || l.kind === 'request' ? ' / 次' : ' / 百万') +
+                  (l.kind === 'audioSecond'
+                    ? ' / 60'
+                    : l.kind === 'character'
+                      ? ' / 百万字符'
+                      : ['image', 'second'].includes(l.kind)
+                        ? ''
+                        : l.kind in fees || l.kind === 'request'
+                          ? ' / 次'
+                          : ' / 百万') +
                   (l.factorBps ? ' × ' + l.factorBps / 100 + '%' : '')}
             </small>
           </span>
@@ -97,27 +110,65 @@ function Breakdown({ lines }: { lines: Line[] }) {
 }
 export function Simulator() {
   const { s } = useSite()
-  const available = s.models.filter((m) => ['tokens', 'request'].includes(m.rate.mode))
+  const units: Record<string, Rate> = {
+    duration: meterStart('transcription', '0.006'),
+    speech: meterStart('speech', '15'),
+    picture: { ...meterStart('image', '0.02'), maxQuantity: 4 },
+  }
+  const available = s.models.filter((m) => m.rate.mode !== 'free')
   const cards = Object.fromEntries(available.map((m) => ['model:' + m.id, m.rate]))
   const [id, choose] = useState('flash'),
     [rate, setRate] = useState<Rate>(() => rateTemplate('flash'))
+  const [quantity, amount] = useState('1'),
+    [spec, specify] = useState('')
   const [fields, set] = useState(sample),
     [bulk, asBulk] = useState(false),
+    [tier, setTier] = useState('standard'),
     [high, peak] = useState(false),
     [modified, mark] = useState(false)
   const [generation, refresh] = useState(0)
   const [answer, receive] = useState<{ key: string; data?: Result; error?: string }>()
   const reset = (key: string) => {
     choose(key)
-    setRate(cards[key] || rateTemplate(key))
+    const next = cards[key] || units[key] || rateTemplate(key)
+    setRate(next)
+    specify(Object.keys(next.values || {})[0] || '')
+    amount(
+      String(
+        next.unit === 'second'
+          ? 5
+          : Math.min(
+              next.maxQuantity || 1,
+              next.unit === 'audioSecond' ? 18 : next.unit === 'character' ? 1000 : 1,
+            ),
+      ),
+    )
     mark(false)
     asBulk(false)
+    setTier('standard')
     peak(false)
     refresh((n) => n + 1)
   }
-  const usage = rate.mode === 'request' ? {} : makeUsage(fields)
+  const physical = rate.mode === 'variants' || rate.mode === 'metered'
+  const sampleUsage = makeUsage(fields)
+  const usage =
+    rate.mode !== 'tokens'
+      ? {}
+      : typeof sampleUsage === 'string'
+        ? sampleUsage
+        : {
+            ...sampleUsage,
+            detail: { ...sampleUsage.detail, serviceTier: rate.serviceBps ? tier : 'standard' },
+          }
   const body =
-    typeof usage === 'string' ? '' : JSON.stringify({ rate, sample: usage, batch: bulk && !!rate.batch })
+    typeof usage === 'string'
+      ? ''
+      : JSON.stringify({
+          rate,
+          sample: usage,
+          batch: bulk && !!rate.batch,
+          ...(physical ? { spec, quantity: Number(quantity) } : {}),
+        })
   useEffect(() => {
     if (!body) return
     const controller = new AbortController()
@@ -166,6 +217,9 @@ export function Simulator() {
             onChange={reset}
             options={{
               ...templateNames,
+              duration: '语音识别 · 时长示例',
+              speech: '语音合成 · 字符示例',
+              picture: '图像生成 · 按张示例',
               ...Object.fromEntries(available.map((m) => ['model:' + m.id, '当前售价 · ' + m.name])),
             }}
           />
@@ -214,6 +268,8 @@ export function Simulator() {
             <span>
               {modified ? (
                 '已调整单价'
+              ) : units[id] ? (
+                '示例价，可在下方修改'
               ) : cards[id] ? (
                 '当前模型售价'
               ) : (
@@ -227,8 +283,33 @@ export function Simulator() {
                 ? '输入超过 ' + result.threshold.toLocaleString() + '，整笔切档'
                 : rate.schedule
                   ? '点击时段查看明细'
-                  : '按单次请求计费'}
+                  : rate.mode === 'tokens'
+                    ? '按本次 Token 用量'
+                    : physical
+                      ? '按' + qtyName(rate) + '计费'
+                      : '按单次请求计费'}
             </span>
+          </div>
+        )}
+        {physical && (
+          <div className="sim-fields">
+            {rate.values && (
+              <Select
+                label="计费规格"
+                options={Object.fromEntries(Object.keys(rate.values).map((k) => [k, k]))}
+                value={spec}
+                onChange={specify}
+              />
+            )}
+            <Input
+              type="number"
+              step={1}
+              min={rate.unit === 'second' ? 4 : 1}
+              max={rate.unit === 'second' ? 30 : rate.maxQuantity}
+              label={'实际用量 · ' + qtyName(rate)}
+              v={quantity}
+              change={amount}
+            />
           </div>
         )}
         {rate.mode === 'tokens' && (
@@ -245,6 +326,28 @@ export function Simulator() {
             </details>
           </>
         )}
+        {rate.serviceBps && (
+          <Row
+            name="上游实际档位"
+            desc="按回报值模拟，客户端的请求偏好不作为结算依据。"
+            side={
+              <Select
+                label="上游实际档位"
+                value={tier}
+                options={{
+                  standard: '标准 · 100%',
+                  ...Object.fromEntries(
+                    Object.entries(serviceTiers).map(([k, n]) => [
+                      k,
+                      n + ' · ' + (rate.serviceBps?.[k] ?? 10000) / 100 + '%',
+                    ]),
+                  ),
+                }}
+                onChange={setTier}
+              />
+            }
+          />
+        )}
         {rate.batch && (
           <Row
             name="按站内批次试算"
@@ -260,22 +363,35 @@ export function Simulator() {
             <small>{failure ? '请先修正上面的数值。' : '正在计算…'}</small>
           )}
         </section>
-        <details className="live-detail" key={generation}>
-          <summary>
-            <Settings2 size={15} />
-            自定义计费规则
-          </summary>
-          <PriceMatrix
-            rate={rate}
-            set={(v) => {
-              mark(true)
-              setRate(v)
-            }}
-            templates={false}
-            priceOnly
-            label="销售"
-          />
-        </details>
+        {rate.mode !== 'variants' && (
+          <details className="live-detail" key={generation}>
+            <summary>
+              <Settings2 size={15} />
+              自定义计费规则
+            </summary>
+            {rate.mode === 'metered' ? (
+              <UnitRate
+                label="销售"
+                rate={rate}
+                set={(v) => {
+                  mark(true)
+                  setRate(v)
+                }}
+              />
+            ) : (
+              <PriceMatrix
+                rate={rate}
+                set={(v) => {
+                  mark(true)
+                  setRate(v)
+                }}
+                templates={false}
+                priceOnly
+                label="销售"
+              />
+            )}
+          </details>
+        )}
       </div>
     </Overlay>
   )

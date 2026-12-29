@@ -215,7 +215,14 @@ fn receipt(db: &Store, o: &V, status: &str, reason: &str) -> Result<V> {
     )?;
     Ok(json!({"id":id,"status":status}))
 }
-fn apply(db: &Store, mode: &str, id: &str, s: &V, failed: bool) -> Result<V> {
+fn apply(
+    db: &Store,
+    mode: &str,
+    id: &str,
+    s: &V,
+    failed: bool,
+    review: Option<&crate::backup::PaymentReview>,
+) -> Result<V> {
     let o = db.one("SELECT * FROM deposits WHERE id=?", [id])?;
     if o["method"] != method(mode) {
         return Err(environment());
@@ -260,10 +267,21 @@ fn apply(db: &Store, mode: &str, id: &str, s: &V, failed: bool) -> Result<V> {
             if o["status"]=="review"{return Ok(json!({"id":id,"status":"review"}))}
             return receipt(db,&o,"review","已支付，项目已停用、已过期或余额超限，请管理员核对")
         }
+        if !crate::backup::PaymentReview::can_credit(db, &o, review)? {
+            return receipt(
+                db,
+                &o,
+                "review",
+                "收到支付成功通知，等待管理员复核旧站流水后入账。",
+            );
+        }
         commerce::post(db, "checkout", p, "deposit", cents, id, "Stripe 充值")?;
         return receipt(db, &o, "settled", "");
     }
     if o["status"] == "review" {
+        if review.is_some() && s["status"] == "expired" {
+            return receipt(db, &o, "expired", "已核对原支付页，支付已失效");
+        }
         return Ok(json!({"id":id,"status":"review"}));
     }
     if s["status"] == "expired" || failed {
@@ -305,6 +323,7 @@ fn event(db: &Store, mode: &str, e: &V) -> Result<()> {
         id,
         s,
         kind == "checkout.session.async_payment_failed",
+        None,
     )?;
     Ok(())
 }
@@ -318,7 +337,7 @@ pub async fn notify(app: &App, header: &str, raw: Bytes) -> Result<Response> {
 pub async fn resolve(app: App, key: String, csrf: String, d: V, start: bool) -> Result<V> {
     let provider = app.checkout.as_ref().ok_or_else(Error::missing)?;
     let mode = provider.mode;
-    let (order, admin, own) = app
+    let (order, admin, own, review) = app
         .db
         .write(move |db| {
             let s = auth::require(db, &key, Some(&csrf))?;
@@ -331,7 +350,7 @@ pub async fn resolve(app: App, key: String, csrf: String, d: V, start: bool) -> 
             } else {
                 json!(text(&d, "id", 128)?)
             };
-            let o = db
+            let mut o = db
                 .find("SELECT * FROM deposits WHERE id=?", [id.as_str()])?
                 .ok_or_else(Error::forbidden)?;
             let p = text(&o, "project", 128)?;
@@ -342,7 +361,18 @@ pub async fn resolve(app: App, key: String, csrf: String, d: V, start: bool) -> 
             if o["method"] != method(mode) {
                 return Err(environment());
             }
+            let review = crate::backup::PaymentReview::prepare(db, &s, &o, &d, start)?;
+            if review.is_some() && o["remote"].is_null() {
+                let checkout = text(&d, "checkout", 250)?;
+                if !session_id(checkout, mode) {
+                    return Err(mismatch());
+                }
+                // This untrusted lookup is never persisted until the returned
+                // session matches the order id, both metadata fields and price.
+                o["remote"] = json!(checkout);
+            }
             if o["remote"].is_null() && !final_status(text(&o, "status", 32)?) {
+                let p = text(&o, "project", 128)?;
                 if !own {
                     return Err(Error::new(
                         409,
@@ -366,16 +396,26 @@ pub async fn resolve(app: App, key: String, csrf: String, d: V, start: bool) -> 
                 }
                 commerce::usable(db, p)?;
             }
-            Ok((o, s.is_admin(), own))
+            Ok((o, s.is_admin(), own, review))
         })
         .await?;
     if final_status(text(&order, "status", 32)?) {
         return Ok(json!({"id":order["id"],"status":order["status"]}));
     }
     let response = provider.request(&app, &order, admin).await?;
+    if !order["remote"].is_null() && order["remote"] != response["id"] {
+        return Err(mismatch());
+    }
     app.db
         .write(move |db| {
-            let mut v = apply(db, mode, text(&order, "id", 128)?, &response, false)?;
+            let mut v = apply(
+                db,
+                mode,
+                text(&order, "id", 128)?,
+                &response,
+                false,
+                review.as_ref(),
+            )?;
             if !own {
                 v.as_object_mut().ok_or_else(Error::internal)?.remove("url");
             }
@@ -430,5 +470,67 @@ mod tests {
             );
         }
         assert_eq!(db.scalar("SELECT count(*) FROM movements", []).unwrap(), 1);
+    }
+
+    #[test]
+    fn restored_payment_needs_a_live_operator_and_matching_amount_then_settles_once() {
+        use crate::backup::PaymentReview;
+        let db = Store::demo("UTC").unwrap();
+        db.execute_batch("INSERT INTO project_rules(project,models,rpm,parallel,prepaid) VALUES('default','[]',0,0,1);
+              INSERT INTO wallets(project) VALUES('default');
+              INSERT INTO users VALUES('u1','owner','none','admin','default',1,1);
+              INSERT INTO deposits(id,project,applicant,intent,created,updated,amount,method,status,note)
+                VALUES('nco_hold','default','u1','test',1,1,5500000000,'stripe','review','');
+              INSERT INTO config VALUES ('backup:payment:nco_hold',json_object('status','checkout','project','default','amount',5500000000,'method','stripe'));").unwrap();
+        let hash = "b".repeat(64);
+        let login = |key: &str| {
+            db.execute(
+                "INSERT INTO sessions VALUES(?,'u1','csrf',?)",
+                params![key, now() + 60_000],
+            )
+            .unwrap()
+        };
+        login(&hash);
+        let actor = auth::require(&db, &hash, Some("csrf")).unwrap();
+        let payment = json!({"id":"cs_live_local8888","client_reference_id":"nco_hold","livemode":true,"mode":"payment","currency":"usd","status":"complete","payment_status":"paid","amount_total":550,"metadata":{"niceapi_order":"nco_hold"}});
+        let settle = |operator: Option<&PaymentReview>| {
+            db.tx(|db| apply(db, "live", "nco_hold", &payment, false, operator))
+        };
+        assert_eq!(settle(None).unwrap()["status"], "review");
+        let o = db
+            .one("SELECT * FROM deposits WHERE id='nco_hold'", [])
+            .unwrap();
+        let wrong = json!({"confirmRecovery":true,"expected":1});
+        assert!(PaymentReview::prepare(&db, &actor, &o, &wrong, false).is_err());
+        let confirm = json!({"confirmRecovery":true,"expected":5500000000_i64});
+        assert!(PaymentReview::prepare(&db, &actor, &o, &confirm, true).is_err());
+        let review = PaymentReview::prepare(&db, &actor, &o, &confirm, false)
+            .unwrap()
+            .unwrap();
+        db.execute("DELETE FROM sessions", []).unwrap();
+        assert!(settle(Some(&review)).is_err());
+        assert_eq!(db.scalar("SELECT balance FROM wallets", []).unwrap(), 0);
+        let fresh = "d".repeat(64);
+        login(&fresh);
+        let actor = auth::require(&db, &fresh, Some("csrf")).unwrap();
+        let review = PaymentReview::prepare(&db, &actor, &o, &confirm, false)
+            .unwrap()
+            .unwrap();
+        for _ in 0..2 {
+            assert_eq!(settle(Some(&review)).unwrap()["status"], "settled");
+        }
+        assert_eq!(db.scalar("SELECT count(*) FROM movements", []).unwrap(), 1);
+        assert_eq!(
+            db.scalar("SELECT balance FROM wallets", []).unwrap(),
+            5_500_000_000
+        );
+        assert_eq!(
+            db.scalar(
+                "SELECT count(*) FROM audit WHERE action='backup.payment.approve'",
+                []
+            )
+            .unwrap(),
+            1
+        );
     }
 }

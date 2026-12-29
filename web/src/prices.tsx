@@ -1,5 +1,15 @@
 import { useState, useRef, useLayoutEffect, type ReactNode } from 'react'
-import { ArrowRight, Plus, Coins, Trash2, History, CheckCircle2, Layers3, Calculator } from 'lucide-react'
+import {
+  ArrowRight,
+  Plus,
+  Coins,
+  Trash2,
+  History,
+  CheckCircle2,
+  Layers3,
+  Calculator,
+  BadgePercent,
+} from 'lucide-react'
 import { useSite, api, useAction, useLoad } from './brain'
 import { Input, LoadState } from './common'
 import {
@@ -19,11 +29,14 @@ import {
 } from './ui'
 import { money, fmt, kinds, type Model, type Rate, type RawModel } from './data'
 import { Table } from './access'
+import { ImageMax, UnitRate, measured, meterStart } from './unit-rate'
+import { unitName, qtyName } from './data'
 import { PriceMatrix } from './rate-grid'
 export const rateModes: Record<string, string> = {
   tokens: '按用量',
   request: '按次',
   variants: '按规格',
+  metered: '按实际数量',
   free: '免费',
 }
 export const canTokens = (kind: string) => ['chat', 'responses', 'completion', 'embedding'].includes(kind)
@@ -33,6 +46,12 @@ export const defaultRate = (kind: string): Rate =>
     : { mode: 'request', each: '' }
 export function RateValue({ rate: r }: { rate?: Rate | null }) {
   if (!r) return <>未设置</>
+  if (r.mode === 'metered')
+    return (
+      <>
+        {fmt(r.each || 0)} / {unitName(r)}
+      </>
+    )
   return (
     <>
       {r.mode === 'free'
@@ -119,14 +138,32 @@ export function RateEditor({
     label = wholesale ? '采购' : '销售'
   const unit = kind === 'video' ? 'second' : 'image'
   const allowed = Object.fromEntries(
-    Object.entries(rateModes).filter(([k]) =>
-      k === 'tokens' ? token : k === 'variants' ? ['image', 'imageEdit', 'video'].includes(kind) : true,
-    ),
+    Object.entries(rateModes)
+      .filter(([k]) =>
+        k === 'metered'
+          ? measured(kind)
+          : k === 'tokens'
+            ? token
+            : k === 'variants'
+              ? ['image', 'imageEdit', 'video'].includes(kind)
+              : true,
+      )
+      .map(([k, v]) => [
+        k,
+        k === 'metered'
+          ? kind === 'speech'
+            ? '按字符'
+            : kind.startsWith('image')
+              ? '按张'
+              : '按音频时长'
+          : v,
+      ]),
   )
   const next = (mode: string) => {
     if (mode === 'tokens') change(defaultRate(kind))
     else if (mode === 'variants')
       change({ mode, unit, values: { [unit === 'image' ? 'auto:auto' : '720p:silent']: '' } })
+    else if (mode === 'metered') change(meterStart(kind))
     else if (mode === 'request') change({ mode, each: '' })
     else change({ mode: 'free' })
   }
@@ -139,11 +176,13 @@ export function RateEditor({
             <span className="live-clip">
               {value.mode === 'tokens'
                 ? 'USD / 百万 tokens'
-                : value.mode === 'variants'
-                  ? unit === 'second'
-                    ? 'USD / 秒'
-                    : 'USD / 张'
-                  : 'USD'}
+                : value.mode === 'metered'
+                  ? 'USD / ' + unitName(value)
+                  : value.mode === 'variants'
+                    ? unit === 'second'
+                      ? 'USD / 秒'
+                      : 'USD / 张'
+                    : 'USD'}
             </span>
           }
         >
@@ -158,8 +197,13 @@ export function RateEditor({
           priceOnly={priceOnly}
           templates={kind === 'chat' || kind === 'responses' || kind === 'completion'}
         />
+      ) : value.mode === 'metered' ? (
+        <UnitRate rate={value} set={change} label={label} only={priceOnly} />
       ) : value.mode === 'variants' ? (
-        <Variants priceOnly={priceOnly} rate={value} set={change} />
+        <>
+          {!priceOnly && value.unit === 'image' && <ImageMax r={value} set={change} />}
+          <Variants priceOnly={priceOnly} rate={value} set={change} />
+        </>
       ) : (
         <Hint tone="orange">{wholesale ? '采购成本按 0 记录。' : '该模型发布后不向调用者收取费用。'}</Hint>
       )}
@@ -198,10 +242,28 @@ export function Publisher({
     [input, edit] = useState('1000'),
     [read, cache] = useState('0'),
     [output, max] = useState('300')
+  const meter = models.length === 1 ? models[0].rate : undefined
+  const physical = meter?.mode === 'metered' || meter?.mode === 'variants'
+  const [sampleQty, setQty] = useState('')
+  const exampleQty =
+    sampleQty ||
+    String(
+      meter?.unit === 'second'
+        ? 5
+        : Math.min(
+            meter?.maxQuantity || 1,
+            meter?.unit === 'audioSecond' ? 30 : meter?.unit === 'character' ? 1000 : 1,
+          ),
+    )
   const data = {
     models,
     reason: note,
-    sample: { input: Number(input), read: Number(read), output: Number(output) },
+    sample: {
+      input: Number(input),
+      read: Number(read),
+      output: Number(output),
+      ...(physical ? { quantity: Number(exampleQty) } : {}),
+    },
   }
   const form = useRef<HTMLFormElement>(null)
   useLayoutEffect(() => {
@@ -238,11 +300,22 @@ export function Publisher({
           <details className="live-detail">
             <summary>预演用量与变更说明</summary>
             <div className="stack">
-              <div className="live-fields">
-                <Input label="示例输入" v={input} change={edit} min={0} max={100000000} type="number" />
-                <Input label="缓存命中" v={read} change={cache} min={0} max={100000000} type="number" />
-                <Input label="示例输出" v={output} change={max} min={0} max={100000000} type="number" />
-              </div>
+              {physical && meter ? (
+                <Input
+                  type="number"
+                  label={'示例用量 · ' + qtyName(meter)}
+                  min={meter.unit === 'second' ? 4 : 1}
+                  max={meter.unit === 'second' ? 30 : meter.maxQuantity || 1}
+                  v={exampleQty}
+                  change={setQty}
+                />
+              ) : (
+                <div className="live-fields">
+                  <Input label="示例输入" v={input} change={edit} min={0} max={100000000} type="number" />
+                  <Input label="缓存命中" v={read} change={cache} min={0} max={100000000} type="number" />
+                  <Input label="示例输出" v={output} change={max} min={0} max={100000000} type="number" />
+                </div>
+              )}
               <Input label="变更说明" v={note} change={update} maxLength={140} />
             </div>
           </details>
@@ -252,8 +325,19 @@ export function Publisher({
           <div className="live-block">
             <b>发布前核对 · {preview.changes.length} 个模型</b>
             <p>
-              {note}。示例为 {input} 未命中、{read} 命中、{output} 输出
-              tokens。按次和按规格的模型按一笔示例计算。
+              {note}。
+              {physical && meter ? (
+                '按 ' +
+                exampleQty +
+                ' ' +
+                qtyName(meter) +
+                ' 试算' +
+                (meter.values ? ' · ' + Object.keys(meter.values).sort()[0] : '')
+              ) : (
+                <>
+                  示例为 {input} 未命中、{read} 命中、{output} 输出 tokens。按次或按规格的模型按一笔示例计算。
+                </>
+              )}
             </p>
           </div>
           {preview.changes.map((row) => (
@@ -366,9 +450,14 @@ export function Prices() {
         title="模型销售价"
         sub="按用量的价格单位为 USD / 百万 tokens，其他价格按表中所列单位。"
         action={
-          <B size="sm" icon={Calculator} variant="border" onClick={() => pop('simulator')}>
-            价格试算
-          </B>
+          <div className="row gap-2 flex-wrap">
+            <B size="sm" icon={BadgePercent} variant="border" onClick={() => pop('agreements')}>
+              项目协议价
+            </B>
+            <B size="sm" icon={Calculator} variant="border" onClick={() => pop('simulator')}>
+              价格试算
+            </B>
+          </div>
         }
       >
         {list.length ? (

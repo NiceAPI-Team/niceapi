@@ -25,7 +25,7 @@
 - 以上命令在 macOS 和 Linux 下加 `./`，在 Windows PowerShell 中使用 `.\niceapi.exe`。
 - 程序读取进程环境变量。公网部署需要 TLS 反向代理与正确的 `NICEAPI_ORIGIN`。多实例共享数据目录不受支持。
 
-[配置与迁移指南](https://github.com/NiceAPI-Team/niceapi/blob/v0.2.0-alpha.2/docs/rust.md) · [Releases](https://github.com/NiceAPI-Team/niceapi/releases)
+[配置与迁移指南](https://github.com/NiceAPI-Team/niceapi/blob/v0.3.0-alpha.1/docs/rust.md) · [Releases](https://github.com/NiceAPI-Team/niceapi/releases)
 
 ## Quick start
 

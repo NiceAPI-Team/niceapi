@@ -1,6 +1,6 @@
 # NiceAPI Rust 测试版
 
-`v0.2.0-alpha.2` 把请求处理、路由、计费、后台任务和静态网页放进同一个原生进程。直接运行[免安装包](releases.md)即可。首页、工作台和后台共用域名，服务端按身份和项目核验权限。
+`v0.3.0-alpha.1` 把请求处理、路由、计费、后台任务和静态网页放进同一个原生进程。直接运行[免安装包](releases.md)即可。首页、工作台和后台共用域名，服务端按身份和项目核验权限。
 
 ## 启动与目录
 
@@ -31,6 +31,8 @@ $env:NICEAPI_DATA = Join-Path $HOME 'niceapi-test'
 演示只接受回环地址，运行前请清除该终端中的 `NICEAPI_ORIGIN`。对外服务请配置 HTTPS 来源、反向代理、访问控制和备份。变量与具体步骤见[运维手册](operations.md)。容器默认发布到宿主机回环地址，使用专属的 `niceapi-rust-data` 卷，与原来的 Node 卷隔离。
 
 ## 从旧版升级
+
+从 Rust v0.2 或 Node v0.1.0-alpha.2 迁入时，建议先按[备份与恢复手册](backup.md)做一份可验证的备份，再停机复制。`--clone` 用于迁移当前实例。`--restore` 用于灾备，默认会暂停历史授权与部分自动处理。新版本会扩充数据库和计价字段，回退时请恢复原目录和对应的旧程序。
 
 `--clone` 用于已升级到 SQLite v16 的 NiceAPI 数据目录，例如 [v0.1.0-alpha.2](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.1.0-alpha.2)。更早版本请先在独立副本中按旧版说明升至 v16。其他产品的数据库请用[离线迁入工具](migration.md)。
 
@@ -74,6 +76,8 @@ NICEAPI_DATA=./restored-01 ./niceapi --check
 - **兼容边界**。旧版 Node 的 `src/`、`public/`、`Dockerfile.node` 和 `compose.node.yaml` 供回归和旧版维护使用。管理员接口随网页升级。应用优先使用[对外合同](../gateway/openapi.json)。
 
 ## 性能对照
+
+下表是 v0.2.0-alpha.1 的历史基线，不能据此推断 v0.3 当前版本的吞吐。
 
 Windows x64，Intel Core i7-11800H，Node.js 24.19.0 与 Rust release 构建。两个进程从同一个 v16 测试库各自复制，连接同一个本机模拟上游。并发 8，JSON 和 SSE 每种模式分别预热 40 次，再各测三轮，每轮 500 次，轮换两个进程的测量顺序。吞吐取总成功请求数除以总时间，延迟使用三轮合并样本。
 

@@ -487,6 +487,19 @@ function Lab({ model: m }: { model: Model }) {
                   change={(v) => change({ firstContentMs: Number(v) })}
                 />
               </div>
+              {['chat', 'responses', 'completion'].includes(m.kind) && (
+                <Field
+                  label="上游返回空结果"
+                  hint="空结果不向用户扣费。已发送内容、工具请求、续接或明确拦截时不重试。"
+                >
+                  <Select
+                    label="空结果处理"
+                    value={tuning.emptyReply || 'stop'}
+                    options={{ stop: '停止并提示用户', retry: '在尝试次数内切换到备用线路' }}
+                    onChange={(v) => change({ emptyReply: v === 'retry' ? 'retry' : 'stop' })}
+                  />
+                </Field>
+              )}
               <details className="live-detail">
                 <summary>高级采样设置</summary>
                 <div className="live-fields">

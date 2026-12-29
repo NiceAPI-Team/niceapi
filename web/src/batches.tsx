@@ -15,6 +15,8 @@ type Entry = {
 }
 type Uploaded = Entry & { niceapi: { model: string; count: number; endpoint: string; redactions: number } }
 type Quote = {
+  agreement?: import('./data').Agreement | null
+  agreement_version: number
   model: string
   price_window?: string
   batch_bps?: number
@@ -180,6 +182,7 @@ function BatchDesk({ client, leave }: { client: Client; leave: () => void }) {
             endpoint: d.file.niceapi.endpoint,
             completion_window: '24h',
             price_version: q.price_version,
+            agreement_version: q.agreement_version,
             price_window: q.price_window,
             max_total_usd: q.reserve_usd,
           },
@@ -268,6 +271,12 @@ function BatchDesk({ client, leave }: { client: Client; leave: () => void }) {
                 )}
                 {q && (
                   <>
+                    {q.agreement && (
+                      <Pair
+                        k="项目协议价"
+                        v={q.agreement.label + ' · 收取 ' + q.agreement.bps / 100 + '% · 按提交时锁价'}
+                      />
+                    )}
                     <Pair k="可用线路覆盖" v={q.route_ready + ' / ' + q.total} />
                     <Pair
                       k="锁定价表"

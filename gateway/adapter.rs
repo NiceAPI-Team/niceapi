@@ -16,6 +16,9 @@ use reqwest::{RequestBuilder, multipart};
 use serde_json::{Value as V, json};
 use std::time::Duration;
 
+#[path = "extensions_provider.rs"]
+pub mod endpoint;
+
 pub fn invalid() -> Error {
     Error::new(502, "bad_upstream", "上游响应不完整或格式不符")
 }
@@ -120,17 +123,21 @@ fn vector_source(r: &Input, l: &Lane) -> Result<(String, V)> {
 pub fn build(net: &Network, r: &Input, l: &Lane) -> Result<RequestBuilder> {
     let mode = bridge::mode(r, l);
     let client = net.client(&l.base)?;
+    let endpoint =
+        endpoint::Endpoint::bind(net, &l.provider, &l.base, &l.profile, &l.quota_project)?;
+    endpoint.check_request(&r.body)?;
     let mut b = match mode {
         Mode::Native => r.body.clone(),
         Mode::Vector => V::Null,
         Mode::ToChat => bridge::from_responses(r)?,
+        Mode::MessagesViaChat => crate::messages::from_messages(r)?,
         _ => bridge::from_chat(r, mode)?,
     };
     let ep = match mode {
         Mode::Claude => "messages",
         Mode::Google => "generate",
         Mode::ToResponses => "responses",
-        Mode::ToChat => "chat",
+        Mode::ToChat | Mode::MessagesViaChat => "chat",
         _ => r.endpoint.as_str(),
     };
     let path = if l.provider == "gemini" {
@@ -221,13 +228,12 @@ pub fn build(net: &Network, r: &Input, l: &Lane) -> Result<RequestBuilder> {
         }
         .into()
     };
-    let req = authorized(
+    let req = endpoint.authorize(
         client
             .post(format!("{}{path}", l.base))
             .timeout(Duration::from_secs(l.timeout)),
-        &l.provider,
         &l.key,
-    );
+    )?;
     if r.files.is_empty() {
         return Ok(req.json(&b));
     }
@@ -280,6 +286,10 @@ pub fn usage(l: &Lane, r: &Input, b: &V) -> Option<Usage> {
             &b["usage"],
         )?;
         if l.provider == "openai" {
+            let tier = crate::meter::Service::read(&b["service_tier"]);
+            if !tier.missing() {
+                usage.detail.service_tier = tier;
+            }
             usage.detail.web_search = b["output"]
                 .as_array()
                 .into_iter()
@@ -347,6 +357,7 @@ fn vector_reply(r: &Input, b: &V, used: Option<Usage>) -> Result<V> {
 }
 pub struct Reply {
     pub response: Response,
+    pub issue: Option<Error>,
     pub usage: Option<Usage>,
     pub model: Option<String>,
     pub remote: Option<String>,
@@ -392,11 +403,12 @@ pub async fn decode(response: reqwest::Response, l: &Lane, r: &Input, uid: &str)
             "application/octet-stream"
         };
         return Ok(Reply {
+            issue: None,
             response: Response::builder()
                 .header("content-type", mime)
                 .body(Body::from(data))
                 .map_err(|_| invalid())?,
-            usage: None,
+            usage: crate::media::measure(ep, &r.body, &V::Null, None),
             model: None,
             remote: None,
         });
@@ -406,7 +418,7 @@ pub async fn decode(response: reqwest::Response, l: &Lane, r: &Input, uid: &str)
         return Err(invalid());
     }
     let mode = bridge::mode(r, l);
-    let used = usage(l, r, &b);
+    let used = crate::media::measure(ep, &r.body, &b, usage(l, r, &b));
     let model = remote_id(&b["model"]).or_else(|| remote_id(&b["modelVersion"]));
     let remote = remote_id(&b["id"]);
     if r.chain.handle.is_some() && remote.is_none() {
@@ -416,7 +428,7 @@ pub async fn decode(response: reqwest::Response, l: &Lane, r: &Input, uid: &str)
         Mode::Claude => b["content"].is_array(),
         Mode::Google => b["candidates"].is_array() || b["promptFeedback"].is_object(),
         Mode::ToResponses => b["output"].is_array(),
-        Mode::ToChat => b["choices"][0]["message"].is_object(),
+        Mode::ToChat | Mode::MessagesViaChat => b["choices"][0]["message"].is_object(),
         Mode::Vector => true,
         Mode::Native => match ep {
             "chat" => b["choices"][0]["message"].is_object(),
@@ -434,7 +446,7 @@ pub async fn decode(response: reqwest::Response, l: &Lane, r: &Input, uid: &str)
             }),
             "embedContent" => b["embedding"]["values"].is_array(),
             "batchEmbedContents" => b["embeddings"].is_array(),
-            "image" | "imageEdit" => b["data"].as_array().is_some_and(|a| !a.is_empty()),
+            "image" | "imageEdit" => b["data"].is_array(),
             "transcription" | "translation" => b["text"].is_string() || b["segments"].is_array(),
             "moderation" | "rerank" => b["results"].is_array(),
             "countMessages" | "countResponses" => b["input_tokens"].is_u64(),
@@ -451,6 +463,7 @@ pub async fn decode(response: reqwest::Response, l: &Lane, r: &Input, uid: &str)
             b
         }
         Mode::Vector => vector_reply(r, &b, used)?,
+        Mode::MessagesViaChat => crate::messages::as_message(&b, &r.alias, uid, used)?,
         Mode::ToChat => bridge::as_response(
             &b["choices"][0]["message"],
             &b["choices"][0]["finish_reason"],
@@ -461,6 +474,7 @@ pub async fn decode(response: reqwest::Response, l: &Lane, r: &Input, uid: &str)
         _ => bridge::as_chat(mode, &b, &r.alias, uid, used),
     };
     Ok(Reply {
+        issue: crate::quality::inspect(ep, &value),
         response: Json(value).into_response(),
         usage: used,
         model,

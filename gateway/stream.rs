@@ -21,8 +21,8 @@ pub struct Frames {
     total: usize,
 }
 pub struct Frame {
-    event: String,
-    data: String,
+    pub(crate) event: String,
+    pub(crate) data: String,
 }
 impl Frames {
     pub fn append(&mut self, chunk: &[u8]) -> Result<()> {
@@ -120,31 +120,7 @@ pub fn error_frame(endpoint: &str, e: &Error) -> Bytes {
     };
     Bytes::from(raw)
 }
-fn content(d: &V) -> bool {
-    [
-        "text",
-        "content",
-        "thinking",
-        "reasoning_content",
-        "reasoning",
-        "refusal",
-        "partial_json",
-        "arguments",
-        "signature",
-    ]
-    .iter()
-    .any(|k| d[k].as_str().is_some_and(|s| !s.is_empty()))
-        || [
-            "tool_calls",
-            "audio",
-            "function_call",
-            "functionCall",
-            "inlineData",
-            "executableCode",
-        ]
-        .iter()
-        .any(|k| !d[k].is_null())
-}
+use crate::quality::part as content;
 pub struct Decoder<'a> {
     r: &'a Input,
     lane: &'a Lane,
@@ -155,17 +131,20 @@ pub struct Decoder<'a> {
     pub remote: Option<String>,
     pub model: Option<String>,
     pub visible: bool,
+    pub blocked: bool,
     pub done: bool,
     started: bool,
     stopped: bool,
     reason: V,
     claude: V,
+    service: crate::meter::Service,
     counter: i64,
     tool_index: i64,
     signature: std::collections::HashMap<i64, i64>,
     sequence: i64,
     acc: V,
     collected: usize,
+    messages: crate::messages::MessagesStream,
 }
 impl<'a> Decoder<'a> {
     pub fn new(r: &'a Input, lane: &'a Lane, uid: &'a str) -> Self {
@@ -179,17 +158,20 @@ impl<'a> Decoder<'a> {
             remote: None,
             model: None,
             visible: false,
+            blocked: false,
             done: false,
             started: false,
             stopped: false,
             reason: V::Null,
             claude: V::Null,
+            service: Default::default(),
             counter: 0,
             tool_index: 0,
             signature: Default::default(),
             sequence: 0,
             acc: json!({"content":null,"tool_calls":[]}),
             collected: 0,
+            messages: Default::default(),
         }
     }
     fn chunk(&self, delta: V, stop: V) -> String {
@@ -409,11 +391,18 @@ impl<'a> Decoder<'a> {
             if self.lane.provider != "openai"
                 || self.mode == Mode::ToResponses
                 || self.r.endpoint == "responses" && self.mode == Mode::Native
-                || (!self.stopped && !self.visible)
+                || (!self.stopped && !self.visible && self.usage.is_none())
             {
                 return Err(invalid());
             }
             self.done = true;
+            if self.mode == Mode::MessagesViaChat {
+                let (events, tools) =
+                    self.messages
+                        .finish(&self.reason, &self.r.alias, self.uid, self.usage)?;
+                self.visible |= tools;
+                return Ok(Bytes::from(events));
+            }
             return Ok(if self.mode == Mode::ToChat {
                 Bytes::from(self.responses(&V::Null)?)
             } else {
@@ -441,6 +430,12 @@ impl<'a> Decoder<'a> {
         } else {
             &v
         };
+        if self.lane.provider == "openai" {
+            let tier = crate::meter::Service::read(&body["service_tier"]);
+            if !tier.missing() {
+                self.service = tier;
+            }
+        }
         if self.model.is_none() {
             self.model = adapter::remote_id(&body["model"])
                 .or_else(|| adapter::remote_id(&body["modelVersion"]))
@@ -462,9 +457,8 @@ impl<'a> Decoder<'a> {
                     self.usage = Usage::read_from("anthropic", &self.claude)
                 }
             }
-            self.visible |= content(&v["delta"])
-                || content(&v["content_block"])
-                || v["content_block"]["type"] == "tool_use";
+            self.blocked |= crate::quality::filtered(&self.reason);
+            self.visible |= content(&v["delta"]) || content(&v["content_block"]);
             self.done = kind == "message_stop";
         } else if self.lane.provider == "gemini" {
             let c = &v["candidates"][0];
@@ -475,23 +469,34 @@ impl<'a> Decoder<'a> {
             self.done =
                 !c["finishReason"].is_null() || !v["promptFeedback"]["blockReason"].is_null();
             if self.done {
+                self.blocked |= crate::quality::filtered(&c["finishReason"])
+                    || !v["promptFeedback"]["blockReason"].is_null();
                 self.reason = c["finishReason"].clone()
             }
         } else if response {
-            self.visible |= kind.ends_with(".delta")
-                && v["delta"].as_str().is_some_and(|d| !d.is_empty())
+            self.visible |= kind.ends_with(".delta") && crate::quality::text(&v["delta"])
                 || kind == "response.output_item.added" && v["item"]["type"] == "function_call";
             self.done = matches!(kind.as_str(), "response.completed" | "response.incomplete");
             if self.done {
                 if !body.is_object() || self.r.chain.handle.is_some() && self.remote.is_none() {
                     return Err(invalid());
                 }
+                self.blocked |= crate::quality::filtered(&body["incomplete_details"]["reason"]);
+                if self.mode == Mode::Native && crate::quality::inspect("responses", body).is_none()
+                {
+                    self.visible = true;
+                }
                 self.usage = adapter::usage(self.lane, self.r, body);
                 self.reason = body["status"].clone();
             }
         } else {
             let c = &v["choices"][0];
-            self.visible |= content(&c["delta"]) || content(c);
+            if self.mode != Mode::MessagesViaChat {
+                self.visible |= v["choices"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|c| content(&c["delta"]) || content(c)));
+            }
+            self.blocked |= crate::quality::filtered(&c["finish_reason"]);
             if !c["finish_reason"].is_null() {
                 self.stopped = true;
                 self.reason = c["finish_reason"].clone()
@@ -499,6 +504,12 @@ impl<'a> Decoder<'a> {
             if v["usage"].is_object() {
                 self.usage = adapter::usage(self.lane, self.r, &v)
             }
+        }
+        if let Some(ref mut u) = self.usage
+            && u.detail.service_tier.missing()
+            && !self.service.missing()
+        {
+            u.detail.service_tier = self.service;
         }
         let output = match self.mode {
             Mode::Native => {
@@ -524,6 +535,11 @@ impl<'a> Decoder<'a> {
                 sse(&frame.event, &v)
             }
             Mode::ToChat => self.responses(&v)?,
+            Mode::MessagesViaChat => {
+                let (events, visible) = self.messages.delta(&v, &self.r.alias, self.uid)?;
+                self.visible |= visible;
+                events
+            }
             _ => self.chat(&v, &kind)?,
         };
         Ok(Bytes::from(output))

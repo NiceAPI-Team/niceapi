@@ -54,6 +54,13 @@ fn tagged(mut response: Response, plan: &Plan, bill: Option<&V>) -> Response {
     put("x-request-id", &plan.ticket.id);
     put("x-niceapi-request-id", &plan.ticket.id);
     put(
+        "x-niceapi-agreement-version",
+        &plan.ticket.rate["agreement"]["version"]
+            .as_i64()
+            .unwrap_or_default()
+            .to_string(),
+    );
+    put(
         "x-niceapi-price-version",
         &plan.model["priceId"].to_string(),
     );
@@ -135,6 +142,7 @@ struct Attempt {
     retry_ms: i64,
     code: Option<u16>,
     remote: Option<String>,
+    trace: Option<String>,
     model: Option<String>,
     usage: Option<crate::money::Usage>,
     sent: bool,
@@ -172,6 +180,7 @@ async fn attempt(
     };
     let code = resp.status().as_u16();
     info.code = Some(code);
+    info.trace = crate::quality::trace(resp.headers(), &l.key);
     if !resp.status().is_success() {
         if code == 429 || code == 503 {
             info.retry_ms = resp
@@ -199,6 +208,9 @@ async fn attempt(
         info.remote = result.remote;
         info.model = result.model;
         info.usage = result.usage;
+        if let Some(e) = result.issue {
+            return Err(e);
+        }
         return Ok(Success::Single(result.response));
     }
     if !resp
@@ -231,6 +243,9 @@ async fn attempt(
                 deadline.0 = None
             }
             if decoder.done {
+                if !decoder.visible {
+                    return Err(crate::quality::empty(decoder.blocked));
+                }
                 info.remote = decoder.remote;
                 info.model = decoder.model;
                 if pending.is_empty() {
@@ -291,6 +306,11 @@ fn can_switch(p: &Plan, e: &Error, info: &Attempt) -> bool {
     {
         return false;
     }
+    if e.code == "empty_response" {
+        return p.model["tuning"]["emptyReply"] == "retry"
+            && p.request.body["tools"].is_null()
+            && p.request.body["functions"].is_null();
+    }
     matches!(
         e.code,
         "first_content_timeout" | "bad_upstream" | "upstream_unavailable"
@@ -342,18 +362,19 @@ async fn forward(
         let mut info = Attempt::default();
         let result = attempt(app, p, lane, output, &mut info, start, first).await;
         let elapsed = ms(start);
-        let tps = info.usage.and_then(|u| {
-            info.first.and_then(|f| {
-                let span = elapsed - f;
-                (span > 0 && u.output > 0)
-                    .then(|| (u.output as f64 * 10000.0 / span as f64).round() / 10.0)
-            })
-        });
+        let tps = info
+            .usage
+            .and_then(|u| crate::quality::speed(info.first, u.output, elapsed));
         let err = result.as_ref().err();
         let success = result.is_ok();
         if info.sent {
             sent += 1;
-            if err.is_none_or(|e| !matches!(e.code, "cancelled" | "upstream_rejected")) {
+            if err.is_none_or(|e| {
+                !matches!(
+                    e.code,
+                    "cancelled" | "upstream_rejected" | "content_filtered"
+                )
+            }) {
                 lease.report(Sample {
                     active: false,
                     at: now(),
@@ -368,7 +389,7 @@ async fn forward(
         let visible = output.tx.is_some();
         let retry = !visible && err.is_some_and(|e| can_switch(p, e, &info));
         let error = err.map(|e| e.code);
-        let trail = json!({"channel":lane.id,"upstream":lane.remote,"provider":lane.provider,"reason":lease.reason,"policy":p.policy,"status":if success{"ok"}else{"failed"},"code":info.code,"elapsed":elapsed,"ttft":info.first,"tps":tps,"error":error,"redactions":p.redactions,"version":lane.version,"sent":info.sent,"firstLimit":first,"bridge":crate::bridge::mode(&p.request,lane).converted()});
+        let trail = json!({"requestRules":p.extension_trace,"upstreamRequestId":info.trace,"channel":lane.id,"upstream":lane.remote,"provider":lane.provider,"reason":lease.reason,"policy":p.policy,"status":if success{"ok"}else{"failed"},"code":info.code,"elapsed":elapsed,"ttft":info.first,"tps":tps,"error":error,"redactions":p.redactions,"version":lane.version,"sent":info.sent,"firstLimit":first,"bridge":crate::bridge::mode(&p.request,lane).converted()});
         out.trail.push(trail);
         out.channel = Some(lane.id.clone());
         out.provider = Some(lane.provider.clone());
@@ -411,10 +432,10 @@ async fn forward(
         }
     }
     let e = last.unwrap_or_else(|| Error::new(503, "no_route", "没有可用线路"));
-    out.status = if out.delivered {
-        "partial"
-    } else if e.code == "cancelled" {
+    out.status = if e.code == "cancelled" {
         "cancelled"
+    } else if out.delivered {
+        "partial"
     } else {
         "failed"
     };

@@ -1,0 +1,227 @@
+// Optional real-browser acceptance suite. Only temporary local instances.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { launch, scratch, fresh } from './lab.mjs'
+const { chromium } = createRequire(import.meta.url)('playwright')
+async function openBrowser(t, app, admin = '', role = 0) {
+  const browser = await chromium.launch({
+    executablePath: process.env.NICEAPI_CHROMIUM || undefined,
+    headless: true,
+  })
+  t.after(() => browser.close())
+  const p = await browser.newPage({
+    locale: 'zh-CN',
+    viewport: { width: 1536, height: 960 },
+    reducedMotion: 'reduce',
+    permissions: ['clipboard-write', 'clipboard-read'],
+  })
+  p.setDefaultTimeout(20000)
+  const errors = []
+  p.on('pageerror', (e) => errors.push(e.name + ': ' + e.message.slice(0, 100)))
+  p.on('response', (r) => {
+    if (r.status() >= 400) errors.push([r.status(), new URL(r.url()).pathname])
+  })
+  const b = (name, n = -1) => p.getByRole('button', { name, exact: true }).nth(n)
+  const l = (selector) => p.locator(selector)
+  const go = async (path, sel) => {
+    await p.goto(app.url + '#/' + path)
+    if (sel) await l(sel).first().waitFor()
+  }
+  if (admin) {
+    const [name, value] = app.root.headers().cookie.split('=')
+    await p.context().addCookies([{ name, value, url: app.url }])
+    await go('admin/' + admin)
+  } else {
+    await p.goto(app.url)
+    await b('登录').click()
+    await l('.identity-option').nth(role).click()
+  }
+  await l('.deskbar').waitFor()
+  async function check() {
+    assert.deepEqual(errors, [])
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), p.viewportSize().width)
+  }
+  const shot = async (name) => {
+    await check()
+    const dir = process.env.NICEAPI_SCREENSHOTS
+    if (dir) await p.screenshot({ path: join(dir, name + '.png'), animations: 'disabled' })
+  }
+  const wh = (width, height) => p.setViewportSize({ width, height })
+  return { p, b, l, go, check, shot, wh }
+}
+
+test('migration assistant validates local spreadsheets before submitting disabled drafts', async (t) => {
+  const app = await fresh(t)
+  const { p, l, b, shot, check } = await openBrowser(t, app, 'settings/runtime')
+  await l('.dg-metrics').waitFor()
+  await b('迁入模型').click()
+  await l('.dm-wizard').waitFor()
+  await b('试用示例').waitFor()
+  const put = (raw) =>
+    p
+      .getByLabel('选择迁移清单', { exact: true })
+      .setInputFiles({ name: 'models.csv', mimeType: 'text/csv', buffer: Buffer.from(raw) })
+  const watched = []
+  p.on('request', (r) => {
+    if (r.method() === 'POST')
+      watched.push([new URL(r.url()).pathname, r.postData()?.includes('synthetic-unsafe')])
+  })
+  await put('name,type,models,key\nwest,1,hello,synthetic-unsafe')
+  await l('.dm-wizard')
+    .getByText(/列名缺失|凭据|敏感/)
+    .first()
+    .waitFor()
+  assert.equal(watched.length, 0)
+  await put(
+    '渠道名称,协议,基础地址,对外模型,上游模型,模型类型,权重,优先级,输入单价,输出单价\n华东主站,openai,https://gateway.example.com/v1,assistant,chat-1,chat,80,2,1.2,4.8\n华东主站,openai,https://gateway.example.com/v1,helper,chat-2,chat,80,2,1.2,4.8\n华南备站,openai,https://backup.example.com/v1,assistant,chat-b,chat,20,1,1.2,4.8',
+  )
+  await l('.dm-preview').waitFor()
+  await p.getByLabel('名称前缀', { exact: true }).fill('office-')
+  await p.getByLabel('迁入 华南备站', { exact: true }).uncheck()
+  await b('模型 · 2').click()
+  await p.getByText(/列名缺失|重复或含敏感字段/).first().waitFor({ state: 'hidden' })
+  await shot('import-models')
+  await b('检查冲突与价格').click()
+  await p.getByRole('checkbox', { name: /已核对地址/ }).check()
+  await shot('import-preview')
+  await b('保存到待核对列表').click()
+  await p.getByLabel('选择草稿 office-assistant', { exact: true }).waitFor()
+  const snapshot = await app.root.ok('state')
+  assert.equal(snapshot.models.length, 0)
+  assert.equal(snapshot.draftCount, 2)
+  assert.equal(snapshot.channels.length, 1)
+  assert.equal(snapshot.channels[0].enabled, false)
+  assert.equal(snapshot.channels[0].configured, false)
+  assert.ok(watched.every(([, sensitive]) => !sensitive))
+  await b('全选当前结果').click()
+  await b('移除所选 2').click()
+  await b('确认移除').click()
+  await p.getByText('暂无待核对草稿', { exact: true }).waitFor()
+  assert.equal((await app.root.ok('state')).draftCount, 0)
+  await check()
+})
+
+test('member desktop · connection, clipboard, masked balance, shortcut keys, accessibility and dark theme', async (t) => {
+  const app = await launch(t, scratch(t), {}, ['--demo'])
+  const { p, b, l, go, shot, wh, check } = await openBrowser(t, app)
+  await go('work/home', '.connect-home')
+  const paths = []
+  p.on('request', (r) => {
+    if (r.method() === 'POST') paths.push(new URL(r.url()).pathname)
+  })
+  const clipboard = () => p.evaluate(() => navigator.clipboard.readText())
+  await b('切换到完整调用地址').click()
+  await l('.connect-home .home-mini').first().click()
+  assert.equal(await clipboard(), app.url + '/v1/chat/completions')
+  await b('切换到根地址').click()
+  await l('.connect-home .home-mini').first().click()
+  assert.equal(await clipboard(), app.url + '/v1')
+  await b('隐藏余额').click()
+  await p.reload()
+  await b('显示余额').click()
+  await b('接入检查').click()
+  await b('检查接入').click()
+  await l('.home-check-feedback[data-state="pass"]').waitFor()
+  assert.ok(paths.includes('/api/play/estimate'))
+  assert.ok(!paths.some((x) => x.startsWith('/v1/') || x === '/api/play'))
+  await shot('member-start')
+  const search = async (word) => {
+    await p.keyboard.press('Control+k')
+    const input = l('.command-search input')
+    await input.waitFor()
+    await input.fill(word)
+    await p.waitForFunction(() => {
+      const el = document.querySelector('.command-dialog')
+      if (!el) return false
+      const r = el.getBoundingClientRect()
+      const hit = document.elementFromPoint(r.x + r.width / 2, r.y + 90)
+      return (
+        el.contains(hit) && +getComputedStyle(el).opacity > 0.95 && r.y >= 0 && r.bottom <= innerHeight + 1
+      )
+    })
+    return input
+  }
+  const field = await search('deepseek')
+  assert.ok((await l('.command-option').count()) >= 3)
+  await p.keyboard.press('ArrowDown')
+  assert.equal(await field.getAttribute('aria-activedescendant'), 'command-1')
+  await p.waitForTimeout(400)
+  await shot('workspace-search')
+  await field.fill('项目协议价')
+  assert.equal(await l('.command-option').count(), 0)
+  await field.fill('复制模型名 deepseek-chat')
+  await p.keyboard.press('Enter')
+  await l('.command-dialog').waitFor({ state: 'hidden' })
+  assert.equal(await clipboard(), 'deepseek-chat')
+  await search('切换到深色')
+  await p.keyboard.press('Enter')
+  await l('.command-dialog').waitFor({ state: 'hidden' })
+  await wh(1366, 820)
+  await shot('member-dark')
+  await wh(390, 845)
+  await check()
+})
+
+test('project model ranking · change output length, sort by speed and compare selected models', async (t) => {
+  const app = await launch(t, scratch(t), {}, ['--demo'])
+  const { p, b, l, go, shot, wh, check } = await openBrowser(t, app)
+  await go('work/models', '.market-rank-toggle')
+  await b('项目模型榜').click()
+  await l('.rank-pair').waitFor()
+  await shot('model-rank')
+  const length = p.getByRole('spinbutton', { name: '输出长度' })
+  await length.fill('1')
+  const before = await l('.rank-track-head strong').allInnerTexts()
+  await length.fill('2048')
+  await p.waitForFunction(
+    (prev) => [...document.querySelectorAll('.rank-track-head strong')].some((el, i) => el.innerText !== prev[i]),
+    before,
+  )
+  assert.equal(await l('.rank-length input[type=range]').inputValue(), '2048')
+  const speed = l('th[data-sort=speed]')
+  await speed.locator('button').click()
+  assert.equal(await speed.getAttribute('aria-sort'), 'descending')
+  await l('.rank-pair').click()
+  await l('.market-tray').getByRole('button', { name: '开始对比' }).click()
+  await l('.compare-model').nth(1).waitFor()
+  assert.equal(await l('.compare-model').count(), 2)
+  await p.keyboard.press('Escape')
+  await l('.model-compare').waitFor({ state: 'hidden' })
+  await wh(1366, 820)
+  await check()
+  await wh(390, 850)
+  await check()
+})
+
+test('operator desktop · inspect route paths and review a private price before changing it', async (t) => {
+  const app = await launch(t, scratch(t), {}, ['--demo'])
+  const { p, b, l, go, shot, wh, check } = await openBrowser(t, app, '', 2)
+  await go('admin/home', '.pulse-col')
+  await l('.pulse-col-1 button').first().click()
+  await b('对比明细').click()
+  await l('.pulse-detail tbody tr').first().waitFor()
+  await l('.pulse-detail tbody button').first().click()
+  await l('.pulse-focus').waitFor()
+  await l('.pulse-col button').first().waitFor()
+  await shot('path-drill')
+  await l('.pulse-focus').click()
+  await p.keyboard.press('Control+k')
+  await l('.command-search input').fill('项目协议价')
+  await p.keyboard.press('Enter')
+  await l('.agreement').waitFor()
+  await l('.agreement input[type=number]').fill('80')
+  await b('预览影响').click()
+  await l('.agreement-impact').waitFor()
+  assert.equal(await b('确认发布协议价').isDisabled(), true)
+  await shot('deal-review')
+  for (const input of await l('.agreement-ack input').all()) await input.check()
+  assert.equal(await b('确认发布协议价').isEnabled(), true)
+  await b('返回修改').click()
+  await l('.agreement input[type=number]').waitFor()
+  await b('关闭').click()
+  await go('admin/prices', '[data-layout=price]')
+  await wh(1280, 800)
+  await check()
+})

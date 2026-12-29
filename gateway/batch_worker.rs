@@ -73,7 +73,8 @@ fn admit(db: &Store, app: &App, key: &str) -> Result<Option<(Arc<Plan>, V)>> {
     if row["body"]["model"] != b["model"] || row["url"] != b["endpoint"] {
         return Err(Error::conflict());
     }
-    let admission = batches::admission(&row, identity, peer, Some(n(&b, "price")))?;
+    let mut admission = batches::admission(&row, identity, peer, Some(n(&b, "price")))?;
+    admission.headers.frozen_agreement = Some(grant["agreement"].clone());
     let Prepared::Forward(mut plan) =
         admission.prepare_at(db, &app.routes, n(&b, "created"), true)?
     else {

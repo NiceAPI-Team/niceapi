@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ModelDraft } from './imports'
-import { FileInput, Plus, Trash2, History, Coins, Route, ArrowUpRight, Star } from 'lucide-react'
-import { useSite, api, useAction } from './brain'
+import { FileInput, Plus, Trash2, History, Coins, Route, ArrowUpRight, BadgeInfo } from 'lucide-react'
+import { useSite } from './brain'
 import { Input } from './common'
 import {
   PageTitle,
@@ -22,75 +22,48 @@ import {
 } from './ui'
 import { options, kinds, policies, type Lane, type Rate, type Tuning } from './data'
 import { Table, Choices } from './access'
-import { ModelTile } from './public'
-import { BaseStrip } from './connect'
 import { Publisher, RateValue, RateEditor, defaultRate, canTokens } from './prices'
 
-export function Catalog({ outside = false }: { outside?: boolean }) {
-  const { s, pop, profile, role, inAdmin, workspace } = useSite(),
-    admin = !outside && inAdmin
+export function Catalog() {
+  const { s, pop, workspace } = useSite()
   const [query, set] = useState(''),
     [k, kind] = useState(''),
-    [filter, choose] = useState(''),
-    { busy, run } = useAction()
+    [filter, choose] = useState('')
   const choices = Object.fromEntries(s.models.map((m) => [m.kind, m.type]))
   const list = s.models.filter(
     (m) =>
       (!k || m.kind === k) &&
-      (m.name + ' ' + m.vendor).toLowerCase().includes(query.toLowerCase()) &&
-      (!filter || (filter === 'fav' ? profile.favorites.includes(m.name) : m.enabled === (filter === 'on'))),
+      [m.name, m.vendor, m.card?.description, ...(m.card?.tags || [])]
+        .join(' ')
+        .toLowerCase()
+        .includes(query.toLowerCase().trim()) &&
+      (!filter || m.enabled === (filter === 'on')),
   )
-  const favorite = (id: string) =>
-    run(async () => {
-      await api('profile', {
-        version: profile.version,
-        favorites: profile.favorites.includes(id)
-          ? profile.favorites.filter((n) => n !== id)
-          : [...profile.favorites, id],
-      })
-    })
   return (
     <>
-      {!outside && (
-        <PageTitle
-          title={admin ? '模型管理' : '模型广场'}
-          sub={
-            admin
-              ? '每个公开名称可以连接多个上游。调整线路时，用户的调用地址和模型名保持不变。'
-              : '选择模型即可体验，或复制名称和调用地址接入你的应用。'
-          }
-          action={
-            admin ? (
-              <>
-                <B icon={FileInput} variant="border" onClick={() => pop('imports')}>
-                  {s.draftCount ? '待核对 · ' + s.draftCount : '迁入模型'}
-                </B>
-                <B icon={Plus} onClick={() => (s.channels.length ? pop('editModel') : pop('channel'))}>
-                  {s.channels.length ? '接入模型' : '添加上游渠道'}
-                </B>
-              </>
-            ) : null
-          }
-        />
-      )}
-      {!admin && <BaseStrip />}
+      <PageTitle
+        title="模型管理"
+        sub="用一个模型名连接多条线路。展示资料、售价和路由可以分别更新。"
+        action={
+          <>
+            <B icon={FileInput} variant="border" onClick={() => pop('imports')}>
+              {s.draftCount ? '待核对 · ' + s.draftCount : '迁入模型'}
+            </B>
+            <B icon={Plus} onClick={() => pop(s.channels.length ? 'editModel' : 'channel')}>
+              {s.channels.length ? '接入模型' : '添加上游渠道'}
+            </B>
+          </>
+        }
+      />
       <div className="live-filters">
         <SearchBox placeholder="搜索模型或厂商" value={query} onChange={set} />
         <Select label="模型能力" value={k} options={{ '': '全部能力', ...choices }} onChange={kind} />
-        {admin ? (
-          <Select
-            label="发布状态"
-            value={filter}
-            options={{ '': '全部状态', on: '已启用', off: '已暂停' }}
-            onChange={choose}
-          />
-        ) : (
-          !outside && (
-            <B icon={Star} variant={filter ? 'soft' : 'border'} onClick={() => choose(filter ? '' : 'fav')}>
-              我的收藏
-            </B>
-          )
-        )}
+        <Select
+          label="发布状态"
+          value={filter}
+          options={{ '': '全部状态', on: '已启用', off: '已暂停' }}
+          onChange={choose}
+        />
       </div>
       {!list.length ? (
         <Empty
@@ -110,7 +83,7 @@ export function Catalog({ outside = false }: { outside?: boolean }) {
             ) : null
           }
         />
-      ) : admin ? (
+      ) : (
         <Box>
           <Table columns={['模型名称', '状态', '线路', '路由策略', '销售价', '管理']}>
             {list.map((m) => (
@@ -148,6 +121,11 @@ export function Catalog({ outside = false }: { outside?: boolean }) {
                 </td>
                 <td>
                   <div className="row justify-end gap-1">
+                    <IconBtn
+                      icon={BadgeInfo}
+                      label={'展示资料 ' + m.name}
+                      onClick={() => pop('modelCard', m.name)}
+                    />
                     <IconBtn icon={Coins} label={'调价 ' + m.name} onClick={() => pop('price', m.name)} />
                     <IconBtn
                       icon={History}
@@ -163,25 +141,6 @@ export function Catalog({ outside = false }: { outside?: boolean }) {
             ))}
           </Table>
         </Box>
-      ) : (
-        <div className="live-grid model-gallery" data-count={list.length}>
-          {list.map((m) => (
-            <div className="model-cell" key={m.name}>
-              <ModelTile m={m} />
-              {role && !outside && (
-                <button
-                  className="model-star"
-                  aria-pressed={profile.favorites.includes(m.name)}
-                  aria-label={'收藏 ' + m.name}
-                  disabled={busy}
-                  onClick={() => favorite(m.name)}
-                >
-                  <Star size={16} />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
       )}
     </>
   )
@@ -219,12 +178,23 @@ function LaneForm({
           <Select
             label="上游渠道"
             value={l.channel}
-            onChange={(channel) => patch({ channel, dialect: 'native' })}
+            onChange={(channel) =>
+              patch({
+                channel,
+                dialect: 'native',
+                constraints: { ...constraints, messagesViaChat: undefined },
+              })
+            }
             options={options(s.channels.filter((ch) => ch.id === l.channel || !used.includes(ch.id)))}
           />
         </Field>
         <Input
-          label="上游模型 ID"
+          label={c?.limits?.profile?.startsWith('azure') ? '上游部署名（Deployment）' : '上游模型 ID'}
+          hint={
+            c?.limits?.profile?.startsWith('azure')
+              ? '请填写 Azure 已创建的部署名称。目录中的模型 ID 可能与部署名不同。'
+              : undefined
+          }
           required
           v={l.upstream}
           maxLength={160}
@@ -262,9 +232,32 @@ function LaneForm({
                   responses: '转换为 Responses',
                 }}
                 value={l.dialect || 'native'}
-                onChange={(dialect) => patch({ dialect })}
+                onChange={(dialect) =>
+                  patch({
+                    dialect,
+                    constraints: {
+                      ...constraints,
+                      messagesViaChat: dialect === 'responses' ? undefined : constraints.messagesViaChat,
+                    },
+                  })
+                }
               />
             </Field>
+          )}
+          {kind === 'chat' && c?.provider === 'openai' && l.dialect !== 'responses' && (
+            <Row
+              name="也接收 Messages 请求"
+              desc="通过 Chat Completions 转换文本、用户图片和函数工具。缓存控制、思考和内置工具仍需原生线路。"
+              side={
+                <Toggle
+                  label={'Messages 接入 ' + (index + 1)}
+                  on={!!constraints.messagesViaChat}
+                  change={(on) =>
+                    patch({ constraints: { ...constraints, messagesViaChat: on || undefined } })
+                  }
+                />
+              }
+            />
           )}
           {canTokens(kind) && (
             <div className="live-fields">
@@ -352,7 +345,14 @@ export function EditModel() {
   const selectKind = (k: string) => {
     setKind(k)
     setRate(defaultRate(k))
-    change(lanes.map((l) => ({ ...l, cost: null, dialect: 'native' })))
+    change(
+      lanes.map((l) => ({
+        ...l,
+        cost: null,
+        dialect: 'native',
+        constraints: { ...l.constraints, messagesViaChat: undefined },
+      })),
+    )
   }
   const conflict = !m && s.models.some((existing) => existing.name === name)
   return (

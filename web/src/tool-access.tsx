@@ -8,6 +8,7 @@ type Payload = {
   data?: unknown
   idem?: string
   version?: number
+  agreement?: number
   window?: string
   reserve?: string
   signal?: AbortSignal
@@ -24,7 +25,7 @@ function accessClient(key: string): AccessClient {
   if (!/^nk_[A-Za-z0-9_-]{12,250}$/.test(key)) throw Error('请输入本站签发的访问密钥。')
   async function send(
     path: string,
-    { data, idem, version, window: band, reserve, signal }: Payload = {},
+    { data, idem, version, agreement, window: band, reserve, signal }: Payload = {},
   ): Promise<Response> {
     if (!/^\/v1(?:beta)?\//.test(path)) throw Error('无效的接口路径')
     const form = data instanceof FormData
@@ -32,6 +33,7 @@ function accessClient(key: string): AccessClient {
     if (data && !form) headers['content-type'] = 'application/json'
     if (idem) headers['idempotency-key'] = idem
     if (version !== undefined) headers['x-niceapi-price-version'] = String(version)
+    if (agreement !== undefined) headers['x-niceapi-agreement-version'] = String(agreement)
     if (band) headers['x-niceapi-price-window'] = band
     if (reserve !== undefined) headers['x-niceapi-max-usd'] = reserve
     const res = await fetch(path, {

@@ -258,11 +258,14 @@ pub(crate) fn admit_at(
             return Err(Error::new(429, rate_err, "每分钟请求次数已达到上限"));
         }
     }
+    let units = params.input.saturating_add(params.output);
+    crate::capacity::check(db, k, ts, units)?;
     let f = forecast(db, k, name, ts)?;
     f.check(reserved)?;
     let rid = id("req");
     db.execute("INSERT INTO requests(id,started,key,project,model,endpoint,stream,status,hold,reserved,price,rate,dedup,accountDay) VALUES(?,?,?,?,?,?,?,'pending',?,?,?,?,?,?)",
         params![rid,ts,k.id,k.project,name,params.endpoint,params.stream,reserved,reserved,m["priceId"].as_i64(),m["rate"].to_string(),dedup,boundary(ts,db.zone,"day")])?;
+    crate::capacity::hold(db, k, &rid, ts, units)?;
     plans::reserve(db, k, &rid, reserved, &f.funds)?;
     db.execute("UPDATE keys SET lastUsed=? WHERE id=?", params![ts, k.id])?;
     if let Some(until)=k.grace&&db.execute("UPDATE key_grace SET lastUsed=?1,accepted=accepted+1 WHERE key=?2 AND expires=?3 AND expires>?1",params![ts,k.id,until])?!=1{return Err(Error::new(401,"invalid_api_key","旧密钥过渡期已结束"))}
@@ -301,14 +304,28 @@ impl Outcome {
     }
 }
 fn receipt(rate: &V, usage: Usage, reserved: i64) -> Result<V> {
+    crate::media::verify(rate, usage)?;
     let bill = invoice(rate, usage)?;
     let mut receipt = json!({"amount":bill.amount.min(reserved),"uncovered":(bill.amount-reserved).max(0),"reserved":reserved,"tier":bill.tier,"lines":bill.lines});
     if let Some(n) = bill.threshold {
         receipt["threshold"] = json!(n)
     }
+    if rate["agreement"].is_object() {
+        let mut public = rate.clone();
+        crate::agreements::apply(&mut public, V::Null);
+        receipt["agreement"] = rate["agreement"].clone();
+        if let Ok(list) = invoice(&public, usage) {
+            receipt["listAmount"] = json!(list.amount);
+            receipt["savings"] = json!((list.amount - bill.amount).max(0))
+        }
+    }
     if rate["batchApplied"] == true {
         receipt["batchApplied"] = json!(true);
         receipt["factorBps"] = json!(crate::tariff::factor(rate) as i64);
+    }
+    if !usage.detail.service_tier.missing() || !rate["serviceBps"].is_null() {
+        receipt["serviceTier"] = json!(usage.detail.service_tier.label());
+        receipt["serviceBps"] = json!(crate::tariff::service_factor(rate, usage));
     }
     if !rate["priceWindow"].is_null() {
         for k in ["priceWindow", "timeZone", "pricedAt"] {
@@ -332,7 +349,7 @@ pub(crate) fn complete_at(db: &Store, ticket: &Ticket, out: &Outcome, ended: i64
     if let Some(wholesale) = out.wholesale.as_ref()
         && (out.usage.is_some() || wholesale["mode"] != "tokens" && out.status == "ok")
     {
-        match invoice(wholesale, used) {
+        match crate::media::verify(wholesale, used).and_then(|_| invoice(wholesale, used)) {
             Ok(b) => cost = Some(b.amount),
             Err(e) => {
                 review = true;
@@ -390,6 +407,7 @@ pub fn reconcile(db: &Store, actor: &str, rid: &str, d: &V) -> Result<V> {
         receipt(&row["rate"], usage, row["reserved"].as_i64().unwrap())?
     };
     let cost = if !release && !row["wholesale"].is_null() {
+        crate::media::verify(&row["wholesale"], usage)?;
         Some(invoice(&row["wholesale"], usage)?.amount)
     } else {
         None

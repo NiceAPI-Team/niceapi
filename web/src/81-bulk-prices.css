@@ -1,0 +1,65 @@
+.bulk-prices,
+.bulk-status,
+.bulk-diff {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+.bulk-status:empty {
+  display: none;
+}
+.bulk-actions,
+.bulk-delta,
+.bulk-delta > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.bulk-prices textarea.bulk-sheet {
+  height: 108px;
+  min-height: 88px;
+  resize: vertical;
+  overflow: auto;
+  white-space: pre;
+  tab-size: 6;
+  padding: 11px 12px;
+  font: 12px/1.7 var(--mono);
+}
+.bulk-issues {
+  max-height: 165px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.bulk-issues > div + div {
+  margin-top: 6px;
+}
+.bulk-diff {
+  padding: 14px;
+  background: var(--wash);
+  border-radius: 12px;
+  border: 1px solid var(--stroke);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.bulk-delta {
+  padding-top: 9px;
+  border-top: 1px solid var(--stroke);
+  justify-content: space-between;
+}
+.bulk-delta > div {
+  flex: 1 1 185px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bulk-delta small {
+  display: block;
+  margin-top: 2px;
+  color: var(--quiet);
+}
+.bulk-delta > span {
+  color: var(--copy);
+}
+.bulk-delta > span b {
+  color: var(--blue-ink);
+}

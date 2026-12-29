@@ -1,0 +1,179 @@
+.kit-shell summary {
+  color: var(--blue-ink);
+  cursor: pointer;
+}
+.client-kit.stack {
+  margin-top: 16px;
+  gap: 12px;
+}
+.client-kit .kit-bar,
+.kit-test,
+.kit-result {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.kit-test {
+  align-items: flex-end;
+}
+.kit-bar .selector,
+.kit-test .fld {
+  max-width: 340px;
+  flex: 1;
+  min-width: min(170px, 100%);
+}
+.kit-test .act {
+  min-height: 39px;
+}
+.kit-code {
+  border-radius: 12px;
+  background: #101b35;
+  color: #e7efff;
+  font: 12.5px/1.65 var(--mono);
+  white-space: pre-wrap;
+  padding: 15px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  max-height: 278px;
+}
+.client-kit p,
+.client-kit small {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--quiet);
+}
+.kit-result {
+  border-radius: 12px;
+  background: var(--good-low);
+  color: var(--good);
+  padding: 14px;
+  font-weight: 540;
+  font-size: 13px;
+}
+.kit-result[data-fail='true'] {
+  background: var(--warm-low);
+  color: var(--warm);
+}
+.kit-result span {
+  width: 100%;
+  font-weight: 430;
+  font-size: 12px;
+}
+@media (max-width: 520px) {
+  .kit-bar .selector {
+    flex: 1 0 100%;
+  }
+  .kit-test .act {
+    width: 100%;
+  }
+}
+
+.inspector-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr);
+  gap: 27px;
+  align-items: start;
+  min-height: 354px;
+}
+.model-overview {
+  display: grid;
+  align-content: start;
+  gap: 15px;
+  border: 1px solid var(--blue-br);
+  border-radius: 16px;
+  background: linear-gradient(120deg, var(--blue-low), color-mix(in srgb, var(--paper) 65%, var(--blue-low)));
+  padding: 19px;
+  overflow-wrap: anywhere;
+}
+.model-overview > p {
+  color: var(--copy);
+  line-height: 1.75;
+  font-size: 14px;
+}
+.model-overview .model-tags > span {
+  background: var(--paper);
+}
+.model-quote {
+  border-radius: 12px;
+  background: var(--paper);
+  padding: 16px;
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.model-quote :is(small, button) {
+  font-size: 12px;
+  text-align: left;
+}
+.model-quote small {
+  color: var(--quiet);
+}
+.model-quote b {
+  font-weight: 600;
+  color: var(--ink);
+}
+.model-facts {
+  display: grid;
+  gap: 12px;
+}
+.inspector-body {
+  display: grid;
+  min-width: 0;
+  gap: 20px;
+  align-content: start;
+}
+.inspector-body .kit-code {
+  max-height: 240px;
+}
+.model-inspector .modal-top h2 {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 790px) {
+  .inspector-grid {
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 20px;
+  }
+  .model-overview,
+  .inspector-body {
+    width: 100%;
+  }
+  .inspector-body [role='tab'] {
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+  .inspector-body .row {
+    flex-wrap: wrap;
+  }
+}
+
+.kit-protocol {
+  display: grid;
+  grid-template-columns: minmax(160px, 0.9fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+.kit-protocol code {
+  font: 12px/18px var(--mono);
+  color: var(--copy);
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: left;
+  text-overflow: ellipsis;
+  padding: 10px 0;
+}
+.kit-protocol .connect-copy {
+  align-self: end;
+  min-height: 38px;
+}
+@media (max-width: 640px) {
+  .kit-protocol {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 9px;
+  }
+  .kit-protocol .fld {
+    grid-column: 1/-1;
+  }
+}

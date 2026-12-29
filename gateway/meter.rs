@@ -4,9 +4,59 @@ use crate::money::Usage;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as V;
 
+// Service tier is an upstream fact. The client request (including auto or
+// priority) is never treated as proof that a particular tier was served.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Service {
+    #[default]
+    Unreported,
+    #[serde(alias = "default")]
+    Standard,
+    Priority,
+    Fast,
+    Flex,
+    Scale,
+    Batch,
+}
+impl Service {
+    pub fn missing(&self) -> bool {
+        *self == Self::Unreported
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Priority => "priority",
+            Self::Fast => "fast",
+            Self::Flex => "flex",
+            Self::Scale => "scale",
+            Self::Batch => "batch",
+            Self::Unreported => "unreported",
+        }
+    }
+    pub fn read(v: &V) -> Self {
+        match v.as_str() {
+            Some("default" | "standard") => Self::Standard,
+            Some("priority") => Self::Priority,
+            Some("fast") => Self::Fast,
+            Some("flex") => Self::Flex,
+            Some("scale") => Self::Scale,
+            Some("batch") => Self::Batch,
+            _ => Self::Unreported,
+        }
+    }
+}
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Detail {
+    #[serde(skip_serializing_if = "is_zero")]
+    pub images: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub characters: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub audio_seconds: i64,
+    #[serde(skip_serializing_if = "Service::missing")]
+    pub service_tier: Service,
     pub audio_input: i64,
     pub audio_read: i64,
     pub audio_output: i64,
@@ -35,6 +85,9 @@ pub const EXTRAS: [(&str, &str); 11] = [
     ("write30m", "write"),
     ("write12h", "write"),
 ];
+fn is_zero(n: &i64) -> bool {
+    *n == 0
+}
 impl Detail {
     pub fn empty(&self) -> bool {
         *self == Self::default()
@@ -55,10 +108,14 @@ impl Detail {
         ]
     }
     pub fn valid(self, u: Usage) -> bool {
-        self.counts()
-            .into_iter()
-            .chain([self.web_search, self.web_fetch])
-            .all(|n| (0..=100_000_000).contains(&n))
+        (0..=10).contains(&self.images)
+            && (0..=100_000_000).contains(&self.characters)
+            && (0..=86400).contains(&self.audio_seconds)
+            && self
+                .counts()
+                .into_iter()
+                .chain([self.web_search, self.web_fetch])
+                .all(|n| (0..=100_000_000).contains(&n))
             && self.audio_input + self.image_input + self.video_input <= u.input
             && self.audio_read + self.image_read + self.video_read <= u.read
             && self.reasoning + self.audio_output + self.image_output <= u.output
@@ -72,7 +129,10 @@ impl Detail {
                 value.as_i64().filter(|i| (0..=100_000_000).contains(i))
             }
         };
-        let mut d = Self::default();
+        let mut d = Self {
+            service_tier: Service::read(&v["service_tier"]),
+            ..Self::default()
+        };
         match family {
             "anthropic" => {
                 d.web_search = n(&v["server_tool_use"]["web_search_requests"])?;

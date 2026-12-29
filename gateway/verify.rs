@@ -56,6 +56,46 @@ const CHECKS:&[(&str,&str)]=&[
  (kind='purchase' AND NOT EXISTS(SELECT 1 FROM purchases WHERE id=ref)) LIMIT 1")
 ];
 
+pub(crate) fn table(db: &Connection, name: &str) -> Result<bool> {
+    Ok(db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")?
+        .exists([name])?)
+}
+
+// Optional v16 features are inspected only when present. Statistics are tied
+// to the database snapshot, not the verifier's clock. No identifiers, hashes,
+// application text or credentials belong in the backup manifest.
+fn recovery(db: &Connection) -> Result<V> {
+    let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0));
+    let holds = if table(db, "token_holds")? {
+        ensure!(!db.prepare("SELECT 1 FROM token_holds h JOIN requests r ON r.id=h.request WHERE h.units<0 OR h.at!=r.started LIMIT 1")?.exists([])?,"令牌容量预留与请求不一致");
+        count("SELECT count(*) FROM token_holds")?
+    } else {
+        0
+    };
+    let adjustments = if table(db, "finance_adjustments")? {
+        count("SELECT count(*) FROM finance_adjustments WHERE status='pending'")?
+    } else {
+        0
+    };
+    ensure!(!db.prepare("SELECT 1 FROM reservations v JOIN requests r ON r.id=v.request WHERE r.project!=v.project LIMIT 1")?.exists([])?,"余额预留归属不一致");
+    ensure!(!db.prepare("SELECT 1 FROM requests WHERE reserved<0 OR hold<0 OR hold>reserved OR charged<0 LIMIT 1")?.exists([])?,"请求预留与实际扣款不一致");
+    ensure!(!db.prepare("SELECT 1 FROM config c LEFT JOIN deposits d ON d.id=substr(c.key,16)
+      WHERE c.key GLOB 'backup:payment:*' AND (d.id IS NULL OR c.value->>'method' IS NOT d.method OR c.value->>'project' IS NOT d.project
+        OR c.value->>'amount' IS NOT d.amount OR d.status IN ('checkout','pending') OR d.method NOT IN ('stripe','test','creem','creem_test')) LIMIT 1")?.exists([])?,"恢复支付核对标记不一致");
+    ensure!(!db.prepare("SELECT 1 FROM config WHERE key GLOB 'identity:github:*' GROUP BY value->>'id' HAVING count(*)>1 OR (value->>'id') IS NULL LIMIT 1")?.exists([])?,"GitHub 身份存在无效或重复绑定");
+    Ok(json!({
+       "tokenHolds":holds,
+       "adjustments":adjustments,
+       "payments":count("SELECT count(*) FROM deposits WHERE status IN ('checkout','review') AND method IN ('stripe','test','creem','creem_test')")?,
+       "manualOrders":count("SELECT count(*) FROM deposits WHERE method='manual' AND status='pending'")?,
+       "applications":count("SELECT count(*) FROM config WHERE key GLOB 'identity:app:*'")?,
+       "automation":count("SELECT count(*) FROM config WHERE key GLOB 'automation:token:*'")?,
+       "resets":count("SELECT count(*) FROM config WHERE key GLOB 'identity:reset:*'")?,
+       "github":count("SELECT count(*) FROM config WHERE key GLOB 'identity:github:*'")?
+    }))
+}
+
 pub fn ledger(conn: &Connection) -> Result<V> {
     let txn = conn.unchecked_transaction()?;
     let version: i64 = txn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -79,7 +119,9 @@ pub fn ledger(conn: &Connection) -> Result<V> {
             "{label}不一致，请核对原数据库后再迁移"
         );
     }
-    let result=txn.query_row("SELECT count(*),coalesce(sum(charged),0),coalesce(sum(hold),0),coalesce(sum(status='pending'),0) FROM requests",[],|r|Ok(json!({"version":version,"requests":r.get::<_,i64>(0)?,"charged":r.get::<_,i64>(1)?,"held":r.get::<_,i64>(2)?,"pending":r.get::<_,i64>(3)?})))?;
+    crate::finance::verify(&txn)?;
+    let mut result=txn.query_row("SELECT count(*),coalesce(sum(charged),0),coalesce(sum(hold),0),coalesce(sum(status='pending'),0) FROM requests",[],|r|Ok(json!({"version":version,"requests":r.get::<_,i64>(0)?,"charged":r.get::<_,i64>(1)?,"held":r.get::<_,i64>(2)?,"pending":r.get::<_,i64>(3)?})))?;
+    result["recovery"] = recovery(&txn)?;
     txn.commit()?;
     Ok(result)
 }

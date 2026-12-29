@@ -29,6 +29,7 @@ pub struct Server {
     pub delivery: tokio::sync::Notify,
     pub alerts: crate::alerts::Scan,
     pub checkout: Option<crate::checkout::Payment>,
+    pub creem: Option<crate::finance::creem::Payment>,
     pub batches: tokio::sync::Notify,
     pub jobs: tokio::sync::Notify,
     pub status: crate::status::Cache,
@@ -38,10 +39,12 @@ pub struct Server {
     pub routes: Arc<Routes>,
     pub net: Network,
     pub memory: Arc<Semaphore>,
+    pub sockets: Arc<Semaphore>,
 }
 impl Server {
     pub fn create(cfg: Config, store: Store) -> anyhow::Result<App> {
         let checkout = crate::checkout::Payment::configure(&cfg)?;
+        let creem = crate::finance::creem::Payment::configure(&cfg)?;
         let destination = crate::notify::Destination::configure(&cfg)?;
         crate::notify::reset(&store, destination.as_ref())?;
         let routes = Arc::new(Routes::restore(&store)?);
@@ -52,6 +55,7 @@ impl Server {
             delivery: Default::default(),
             destination,
             checkout,
+            creem,
             batches: Default::default(),
             jobs: Default::default(),
             status: Default::default(),
@@ -61,6 +65,7 @@ impl Server {
             routes,
             net,
             memory: Arc::new(Semaphore::new(128 * 1024)),
+            sockets: Arc::new(Semaphore::new(32)),
         }))
     }
 }
@@ -250,9 +255,22 @@ async fn handle(app: App, peer: IpAddr, req: Request<Body>) -> Result<Response> 
     let q: Query = url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
         .into_owned()
         .collect();
+    if parts.method == Method::GET && path == "/auth/github/callback" {
+        return crate::auth::github_callback(&app, remote, h, q).await;
+    }
+    if parts.method == Method::GET && path == "/v1/responses" && h.contains_key("upgrade") {
+        return crate::socket::upgrade(app, remote, parts).await;
+    }
     let video = crate::video::suffix(path).is_some();
-    let webhook = path == "/webhooks/stripe";
-    if webhook && (app.checkout.is_none() || parts.method != Method::POST) {
+    let webhook = matches!(path, "/webhooks/stripe" | "/webhooks/creem");
+    if webhook
+        && (parts.method != Method::POST
+            || if path == "/webhooks/creem" {
+                app.creem.is_none()
+            } else {
+                app.checkout.is_none()
+            })
+    {
         return Err(Error::missing());
     }
     let max = if webhook {
@@ -295,6 +313,14 @@ async fn handle(app: App, peer: IpAddr, req: Request<Body>) -> Result<Response> 
             .map_err(|_| Error::new(408, "read_timeout", "请求读取超时"))?
             .map_err(|_| Error::new(413, "body_too_large", "请求体过大或中断"))?
     };
+    if path == "/webhooks/creem" {
+        return crate::finance::creem::notify(
+            &app,
+            header(h, "creem-signature").unwrap_or(""),
+            bytes,
+        )
+        .await;
+    }
     if webhook {
         return crate::checkout::notify(&app, header(h, "stripe-signature").unwrap_or(""), bytes)
             .await;
@@ -311,6 +337,9 @@ async fn handle(app: App, peer: IpAddr, req: Request<Body>) -> Result<Response> 
         return crate::relay::handle(&app, remote, h, path, q, bytes, read).await;
     }
     if let Some(p) = path.strip_prefix("/api/") {
+        if let Some(action) = p.strip_prefix("management/v1/") {
+            return crate::auth::automation_read(&app, h, action, q, read).await;
+        }
         if read && p == "session" {
             let hash = auth::cookie(h);
             let demo = app.cfg.demo;
@@ -322,6 +351,9 @@ async fn handle(app: App, peer: IpAddr, req: Request<Body>) -> Result<Response> 
             .into_response());
         }
         let d = if read { V::Null } else { json_body(&bytes)? };
+        if p.starts_with("identity/") {
+            return crate::auth::identity(&app, remote, h, p, d, read).await;
+        }
         if !read {
             if matches!(p, "login" | "setup" | "demo" | "join" | "enroll") {
                 return auth::signin(&app, remote, h, p, d).await;

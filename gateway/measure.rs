@@ -43,6 +43,9 @@ async fn read(app: &App, job: &Job, r: &mut Reading, t: Instant) -> Result<()> {
     if !req.stream {
         let answer = adapter::decode(reply, lane, req, &job.id).await?;
         r.usage = answer.usage;
+        if let Some(e) = answer.issue {
+            return Err(e);
+        }
         let data = axum::body::to_bytes(answer.response.into_body(), 2 << 20)
             .await
             .map_err(|_| adapter::invalid())?;
@@ -148,13 +151,7 @@ pub async fn execute(app: App, job: Job) -> Result<V> {
     let accounted = cost.unwrap_or(job.probe.planned);
     let input = r.usage.map(Usage::total_in);
     let output = r.usage.map(|v| v.output);
-    let tps = r.first.zip(output).and_then(|(first, n)| {
-        if elapsed > first && n > 1 {
-            Some((n - 1) as f64 * 1000.0 / (elapsed - first) as f64)
-        } else {
-            None
-        }
-    });
+    let tps = output.and_then(|n| crate::quality::speed(r.first, n, elapsed));
     let a = app.clone();
     app.db.write(move|db|{
         let plan=&job.plan;

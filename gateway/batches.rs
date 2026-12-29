@@ -226,6 +226,8 @@ pub fn admission(
         vector: 0,
     };
     let headers = Headers {
+        agreement: None,
+        frozen_agreement: None,
         version,
         window: None,
         idem: None,
@@ -281,7 +283,7 @@ fn quote(app: &App, db: &Store, s: &Submission, file: &V, endpoint: &str, t: i64
     let available = &item["available"];
     let within = available.is_null() || reserve <= amount(available)?;
     Ok(
-        json!({"object":"batch.preview","input_file_id":fid,"endpoint":endpoint,"model":item["model"],"price_version":item["price_version"],"price_window":item["price_window"],"batch_bps":item["batch_bps"],"total":total,"route_ready":ready,"reserve_usd":usd(reserve),"available_usd":available,"constraint":item["constraint"],"budget_ok":ok&&within,"expires_at":n(file,"expires")/1000}),
+        json!({"object":"batch.preview","input_file_id":fid,"endpoint":endpoint,"model":item["model"],"price_version":item["price_version"],"agreement":item["agreement"],"agreement_version":item["agreement_version"],"price_window":item["price_window"],"batch_bps":item["batch_bps"],"total":total,"route_ready":ready,"reserve_usd":usd(reserve),"available_usd":available,"constraint":item["constraint"],"budget_ok":ok&&within,"expires_at":n(file,"expires")/1000}),
     )
 }
 fn submit(db: &Store, app: &App, k: &Access, s: Submission) -> Result<V> {
@@ -296,6 +298,7 @@ fn submit(db: &Store, app: &App, k: &Access, s: Submission) -> Result<V> {
                     | "metadata"
                     | "output_expires_after"
                     | "price_version"
+                    | "agreement_version"
                     | "price_window"
                     | "max_total_usd"
             )
@@ -346,6 +349,12 @@ fn submit(db: &Store, app: &App, k: &Access, s: Submission) -> Result<V> {
             .ok_or_else(Error::internal)?
             .push(d["price_window"].clone())
     }
+    if !d["agreement_version"].is_null() {
+        fields
+            .as_array_mut()
+            .ok_or_else(Error::internal)?
+            .push(json!({"agreement_version":d["agreement_version"]}));
+    }
     let fingerprint = sha(&fields.to_string());
     if let Some(digest) = &s.idem
         && !s.preview
@@ -379,6 +388,7 @@ fn submit(db: &Store, app: &App, k: &Access, s: Submission) -> Result<V> {
         return Ok(q);
     }
     if (!d["price_version"].is_null() && d["price_version"] != q["price_version"])
+        || (!d["agreement_version"].is_null() && d["agreement_version"] != q["agreement_version"])
         || (!d["price_window"].is_null() && d["price_window"] != q["price_window"])
     {
         return Err(Error::new(409, "price_changed", "价格已变更，请重新预览"));
@@ -409,7 +419,7 @@ fn submit(db: &Store, app: &App, k: &Access, s: Submission) -> Result<V> {
     let output = store::new_file(db, k, "output", &format!("results-{bid}.jsonl"), DAY + ttl)?;
     let errors = store::new_file(db, k, "error", &format!("errors-{bid}.jsonl"), DAY + ttl)?;
     let grant = db.vault.seal(
-        &json!({"digest":s.digest,"peer":s.peer}).to_string(),
+        &json!({"digest":s.digest,"peer":s.peer,"agreement":q["agreement"]}).to_string(),
         &format!("grant:{bid}"),
     )?;
     let sealed = if meta.is_null() {

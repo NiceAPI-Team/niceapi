@@ -2,6 +2,10 @@
 
 这份记录用于解释取舍。它不把功能建议、历史问题和当前缺陷混为一谈，也不以功能数量判定某个网关更好。
 
+## v0.3 的复查
+
+追加核对了 [06d1b71 的管理路由](https://github.com/QuantumNous/new-api/blob/06d1b71dee9c73b632ad6082d982b5d2cea1b4ab/router/api-router.go)与[中转路由](https://github.com/QuantumNous/new-api/blob/06d1b71dee9c73b632ad6082d982b5d2cea1b4ab/router/relay-router.go)。将实际使用问题、对应实现、测试位置与仍需独立对接的协议集中在[功能对照](coverage.md)。
+
 ## 样本与方法
 
 2026 年 12 月 27 日读取 [New API 源码快照](https://github.com/QuantumNous/new-api/tree/47c24526664ac48bb851670f39020f603bc1064b)，用 GitHub 搜索语句 `repo:QuantumNous/new-api is:issue in:title 关键词` 分两轮收集需求。每个关键词按更新时间倒序取前 50 条，排除 PR。61 组检索共命中 1,570 次，按编号去重为 1,180 条，当时 299 条开放。以下是挑选后对照阅读的重点案例。标题搜索容易遗漏问题，无法据此推断故障率。关闭可能意味着已修复、重复、已有替代方案或不计划支持。

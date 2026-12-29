@@ -179,7 +179,7 @@ function useBrain() {
   // performs its own decision at admission and can reject a stale estimate.
   const adjustedClock = useRef(0)
   const [, refreshBand] = useState(0)
-  const timed = modelList.some((m) => m.rate.schedule)
+  const timed = modelList.some((m) => m.rate.schedule || m.rate.agreement?.expires)
   useEffect(() => {
     if (!timed) return
     let handle = 0
@@ -233,6 +233,7 @@ function useBrain() {
     settings: {
       site: publicSite.name || 'NiceAPI',
       notice: publicSite.notice || '',
+      bulletins: publicSite.bulletins,
       headline: publicSite.intro || '让每一次调用，都更好',
       enablePlugins: true,
       showStatus: !!session.statusPage,
@@ -431,6 +432,12 @@ function useBrain() {
     load,
     reload,
     syncSite,
+    setBulletins: (id: string, bulletins: NonNullable<RawState['bulletins']>) =>
+      setRaw((v) =>
+        v?.viewerId === id && (!v.bulletins || v.bulletins.clock <= bulletins.clock)
+          ? { ...v, bulletins }
+          : v,
+      ),
     epoch,
     base,
     view,

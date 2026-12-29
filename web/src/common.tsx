@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type FormEvent, type InputHTMLAttributes } from 'react'
+import { lazy, Suspense, useState, type ReactNode, type FormEvent, type InputHTMLAttributes } from 'react'
 import {
   ArrowRight,
   Check,
@@ -112,12 +112,19 @@ const demoAccounts = [
   ['admin', '许知遥', '管理后台', '管理上游、路由、价格和用户', 'violet'],
   ['viewer', '只读体验', '只读成员', '查看项目用量和费用明细', 'sky'],
 ]
+const IdentityLogin = lazy(() => import('./identity-login'))
 export function Login() {
   const { session, popup, user, login, privatePage, go, dismiss, base } = useSite()
   const { run, busy, error } = useAction()
   const [factor, show] = useState(false)
   const { demo, setup } = session
   const next = popup?.id || 'home'
+  if (!setup && !demo && !user)
+    return (
+      <Suspense fallback={<LoadState />}>
+        <IdentityLogin next={next} close={() => (privatePage || base === 'login' ? go('') : dismiss())} />
+      </Suspense>
+    )
   const name = setup ? '初始化 NiceAPI' : user ? '切换演示账号' : '欢迎使用 NiceAPI'
   return (
     <Overlay
@@ -342,10 +349,30 @@ export function Info() {
       return null
   }
 }
+const ClientKit = lazy(() => import('./client-kit'))
+function Kit({ model, expanded = false }: { model: import('./data').Model; expanded?: boolean }) {
+  const [open, set] = useState(expanded)
+  return (
+    <details className="live-detail kit-shell" open={open} onToggle={(e) => set(e.currentTarget.open)}>
+      <summary>客户端配置与接入检查</summary>
+      {open && (
+        <Suspense fallback={<LoadState />}>
+          <ClientKit key={model.id} m={model} />
+        </Suspense>
+      )}
+    </details>
+  )
+}
 export function Docs() {
-  const { s, role, access, privatePage, workspace } = useSite()
+  const { s, role, access, privatePage, workspace, target } = useSite()
   const list = s.models.filter((m) => m.enabled)
-  const [id, select] = useState('')
+  const [id, select] = useState(() => {
+    try {
+      return decodeURIComponent(target)
+    } catch {
+      return ''
+    }
+  })
   const selected = list.find((m) => m.id === id) || list.find((m) => m.kind === 'chat') || list[0]
   const chat = !selected || selected.kind === 'chat'
   const model = selected?.id || 'your-model'
@@ -387,7 +414,8 @@ from openai import OpenAI
 
 client = OpenAI(
     api_key=os.environ["NICEAPI_KEY"],
-    base_url="${url}"
+    base_url="${url}",
+    max_retries=0
 )
 answer = client.chat.completions.create(
     model=${JSON.stringify(model)},
@@ -399,7 +427,7 @@ print(answer.choices[0].message.content)`
 
 const client = new OpenAI({
   apiKey: process.env.NICEAPI_KEY,
-  baseURL: "${url}"
+  baseURL: "${url}", maxRetries: 0
 })
 const result = await client.chat.completions.create({
   model: ${JSON.stringify(model)},
@@ -433,7 +461,10 @@ console.log(result.choices[0].message.content)`
       >
         <div className="live-pad">
           {selected ? (
-            <ConnectionBox list={list} selected={selected} select={select} />
+            <div className="stack">
+              <ConnectionBox list={list} selected={selected} select={select} />
+              <Kit model={selected} expanded />
+            </div>
           ) : (
             <Hint>当前没有公开的模型。登录后可以查看项目支持的模型和地址。</Hint>
           )}
@@ -551,6 +582,7 @@ export function PublicPlugins() {
 export function ModelDetail() {
   const { s, popup, role, workspace, access, readOnly } = useSite(),
     m = s.models.find((m) => m.name === popup?.id)
+  const [tab, select] = useState('connect')
   if (!m)
     return (
       <Overlay title="模型不可用">
@@ -567,7 +599,8 @@ export function ModelDetail() {
         </div>
       }
       subtitle={m.vendor + ' · ' + m.type}
-      width={586}
+      width={985}
+      className="model-inspector"
       foot={
         role === 'admin' ? (
           <B onClick={() => workspace('prices/' + encodeURIComponent(m.id))}>管理价格</B>
@@ -578,37 +611,115 @@ export function ModelDetail() {
         ) : null
       }
     >
-      <div className="stack">
-        <EndpointRows model={m} />
-        {m.available === false && <Hint tone="orange">当前没有开放的可用线路，请联系管理员。</Hint>}
-        <Pair
-          k="计费方式"
-          v={
-            { free: '免费', tokens: '按用量 · 美元 / 百万 tokens', request: '按次', variants: '按规格' }[
-              r.mode
-            ]
-          }
-        />
-        {m.rate.schedule ? (
-          <RateDetails rate={m.rate} band={m.priceWindow} />
-        ) : r.mode === 'tokens' ? (
-          Object.entries({
-            input: '输入',
-            read: '缓存读取',
-            write: '缓存写入',
-            write1h: '一小时缓存写入',
-            output: '输出',
-          }).map(([k, label]) => <Pair key={k} k={label} v={'$' + r[k as 'input']} />)
-        ) : (
-          <p>{m.info}</p>
-        )}
-        <OtherRates rate={m.rate} />
-        {r.values && Object.entries(r.values).map(([k, v]) => <Pair k={k} key={k} v={'$' + v} />)}
-        <Pair k="当前价表" v={'#' + m.priceId} />
-        <Pair k="模型能力" v={m.context} />
-        {m.routingPreferences?.length > 0 && (
-          <Pair k="可选策略" v={m.routingPreferences.map((k) => policies[k]).join('、')} />
-        )}
+      <div className="inspector-grid">
+        <aside className="model-overview">
+          {m.card?.description && <p>{m.card.description}</p>}
+          {!!m.card?.tags.length && (
+            <div className="model-tags">
+              {m.card.tags.map((t) => (
+                <span key={t}>{t}</span>
+              ))}
+            </div>
+          )}
+          <div className="model-quote">
+            <small>当前售价 · USD</small>
+            <b>{m.info}</b>
+            <button type="button" className="text-action" onClick={() => select('rates')}>
+              价表 #{m.priceId} ↗
+            </button>
+          </div>
+          <div className="model-facts">
+            {['chat', 'completion', 'responses'].includes(m.kind) && (
+              <>
+                <Pair
+                  k="上下文"
+                  v={m.contextLimit ? m.contextLimit.toLocaleString('zh-CN') + ' tokens' : '未标注'}
+                />
+                <Pair k="输出上限" v={m.maxOutput.toLocaleString('zh-CN') + ' tokens'} />
+              </>
+            )}
+            <Pair k="可选策略" v={m.routingPreferences?.map((k) => policies[k]).join('、') || '站点默认'} />
+            {!!m.card?.tools && !m.blocked?.includes('tools') && <Pair k="工具调用" v="已声明支持" />}
+            {!!m.card?.vision && !m.blocked?.includes('vision') && <Pair k="图片输入" v="已声明支持" />}
+          </div>
+          {m.available === false && <Hint tone="orange">当前没有可用线路，请联系管理员。</Hint>}
+        </aside>
+        <section className="inspector-body">
+          <Seg
+            options={{ connect: '快速接入', client: '客户端配置', rates: '计价明细' }}
+            value={tab}
+            onChange={select}
+            name="模型详情"
+            style="line"
+          />
+          {tab === 'connect' ? (
+            <div className="stack">
+              <EndpointRows model={m} />
+              <Hint>使用 SDK 时填写根地址。完整调用地址已经包含接口路径，不必重复拼接。</Hint>
+              <div className="row gap-2">
+                <B variant="soft" icon={Check} onClick={() => select('client')}>
+                  配置与接入检查
+                </B>
+                <B variant="border" onClick={() => access('start')}>
+                  接入指南
+                </B>
+              </div>
+            </div>
+          ) : tab === 'client' ? (
+            <Suspense fallback={<LoadState />}>
+              <ClientKit key={m.id} m={m} />
+            </Suspense>
+          ) : (
+            <div className="stack">
+              <Pair
+                k="计费方式"
+                v={
+                  {
+                    free: '免费',
+                    tokens: '按用量 · 美元 / 百万 tokens',
+                    request: '按次',
+                    variants: '按规格',
+                    metered: '按实际数量',
+                  }[r.mode]
+                }
+              />
+              {r.agreement && (
+                <Hint>
+                  {r.agreement.label} · 按原价的 {r.agreement.bps / 100}%
+                  收取，工具费、附加费与最低消费仍按原标准。
+                  {r.mode === 'tokens' || m.rate.schedule ? '下方列出站点原价。' : '下方单价已计入优惠。'}
+                </Hint>
+              )}
+              {m.rate.schedule ? (
+                <RateDetails rate={m.rate} band={m.priceWindow} />
+              ) : r.mode === 'tokens' ? (
+                Object.entries({
+                  input: '输入',
+                  read: '缓存读取',
+                  write: '缓存写入',
+                  write1h: '一小时缓存写入',
+                  output: '输出',
+                }).map(([k, label]) => (
+                  <Pair
+                    key={k}
+                    k={label}
+                    v={r[k as 'input'] != null ? '$' + r[k as 'input'] : '沿用输入价'}
+                  />
+                ))
+              ) : (
+                <p>{m.info}</p>
+              )}
+              {r.mode === 'metered' && r.unit === 'audioSecond' && (
+                <Pair k="单次预留" v={'按 ' + r.maxQuantity + ' 秒，结算以实际时长为准'} />
+              )}
+              {r.unit === 'image' && <Pair k="每次最多" v={(r.maxQuantity || 1) + ' 张，按有效返回计费'} />}
+              {r.unit === 'character' && <Pair k="单次输入" v={'最多 ' + r.maxQuantity + ' 个字符'} />}
+              <OtherRates rate={m.rate} />
+              {r.values && Object.entries(r.values).map(([k, v]) => <Pair k={k} key={k} v={'$' + v} />)}
+              <Pair k="当前价表" v={'#' + m.priceId} />
+            </div>
+          )}
+        </section>
       </div>
     </Overlay>
   )

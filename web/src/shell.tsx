@@ -36,9 +36,10 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useSite, roleStart } from './brain'
+import { useBulletinCount, InboxBulletins } from './site-feed'
 import { AccountMenu, SpaceMenu } from './actions'
 import { money, roles, type State } from './data'
-import { B, Avatar, Brand, ThemeBtn, IconBtn, SearchBox, Empty, Overlay, cx } from './ui'
+import { B, Avatar, Brand, ThemeBtn, IconBtn, Empty, Overlay, cx } from './ui'
 type Nav = [string, string, LucideIcon, string?, number?]
 type Group = [string, Nav[]]
 export function menus(s: State): Group[] {
@@ -102,6 +103,7 @@ export function menus(s: State): Group[] {
 }
 function messages(s: State) {
   const rows: { title: string; detail: string; view: string }[] = []
+  if (s.reminders) return rows
   if (s.profile.review && s.hasReview)
     rows.push({ title: '有待核对的请求', detail: '查看预留金额和上游实际用量。', view: 'logs' })
   if (s.depositQueue)
@@ -199,7 +201,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [fold, setFold] = useState<string[]>([])
   const expand = (label: string) =>
     setFold((g) => (g.includes(label) ? g.filter((v) => v !== label) : [...g, label]))
-  const fresh = messages(s).length + (s.openAlerts || 0)
+  const fresh = messages(s).length + (s.openAlerts || 0) + useBulletinCount()
   const dock = flat.filter((a) =>
     (inAdmin ? ['home', 'channels', 'routing', 'settings'] : ['home', 'models', 'play', 'wallet']).includes(
       a[0],
@@ -210,6 +212,14 @@ export function Shell({ children }: { children: ReactNode }) {
     if (id === view) window.scrollTo(0, 0)
     workspace(id)
   }
+  useEffect(() => {
+    const box = document.querySelector<HTMLElement>('.left-zone .rail-main')
+    const active = box?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!active || !box) return
+    const a = active.getBoundingClientRect(),
+      b = box.getBoundingClientRect()
+    if (a.top < b.top || a.bottom > b.bottom) box.scrollTop += a.top - b.top - (b.height - a.height) / 2
+  }, [view, navOpen, slim])
   useEffect(() => {
     document.title = heading + ' · ' + org.org + ' · NiceAPI'
   }, [heading, role])
@@ -391,37 +401,6 @@ export function Shell({ children }: { children: ReactNode }) {
   )
 }
 
-export function SearchPanel() {
-  const { s, workspace, pop } = useSite(),
-    [query, set] = useState('')
-  const q = query.toLowerCase().trim()
-  const pages = menus(s)
-    .flatMap(([_, items]) => items)
-    .filter(([key, title]) => (key + title).toLowerCase().includes(q))
-  const models = s.models.filter((m) => q && (m.id + m.vendor).toLowerCase().includes(q))
-  return (
-    <Overlay title="搜索功能和设置" width={540}>
-      <SearchBox auto value={query} onChange={set} placeholder="输入功能、模型名或厂商…" />
-      <div className="nice-list">
-        {pages.map(([id, title, Icon]) => (
-          <button className="live-row" onClick={() => workspace(id)} key={id}>
-            <Icon size={17} />
-            <b>{title}</b>
-            <ChevronRight size={15} />
-          </button>
-        ))}
-        {models.map((m) => (
-          <button className="live-row" key={m.id} onClick={() => pop('model', m.id)}>
-            <Box size={17} />
-            <b>{m.name}</b>
-            <small>{m.vendor}</small>
-          </button>
-        ))}
-        {!pages.length && !models.length && <Empty title="没有符合条件的功能" />}
-      </div>
-    </Overlay>
-  )
-}
 export function Inbox() {
   const { s, workspace, pop, inAdmin } = useSite(),
     rows = messages(s)
@@ -439,6 +418,7 @@ export function Inbox() {
           </B>
         </div>
       )}
+      <InboxBulletins />
       {rows.length ? (
         rows.map((r, i) => (
           <div className="live-row" key={i}>
@@ -452,7 +432,7 @@ export function Inbox() {
             </B>
           </div>
         ))
-      ) : (
+      ) : s.bulletins?.items.length || s.reminders ? null : (
         <Empty icon={Bell} title="暂无新提醒" detail="新的预算、密钥或账务提醒会出现在这里。" />
       )}
     </Overlay>

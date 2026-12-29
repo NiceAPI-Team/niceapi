@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, useEffect, useState } from 'react'
 import {
   Activity,
   ArrowUpRight,
@@ -24,115 +24,18 @@ import {
 } from 'lucide-react'
 import { api, useAction, useLoad, useSite } from './brain'
 import { stamp, options, type Protection, type Project } from './data'
-import {
-  B,
-  Box,
-  PageTitle,
-  Hint,
-  Label,
-  Row,
-  Overlay,
-  Pair,
-  Select,
-  Field,
-  Toggle,
-  Empty,
-  SearchBox,
-  IconBtn,
-  art,
-} from './ui'
-import { Input, LoadState, Form } from './common'
-import { Choices, ProtectionEditor, Table, rulesDefault } from './access'
+import { B, Box, PageTitle, Label, Overlay, Pair, Select, Empty, SearchBox, IconBtn } from './ui'
+import { LoadState, Form } from './common'
+import { ProtectionEditor, Table, rulesDefault } from './access'
 import { StatusSettings } from './status'
 
 const links: [string, string, LucideIcon, string][] = [
   ['site', '首页与公告', Globe2, '网站 标语 展示 模型'],
   ['status', '服务状态页', Activity, '公告 维护 可用性 对外 订阅'],
   ['business', '运营设置', SlidersHorizontal, '价格 资金 账户 账单 充值 邀请 套餐 兑换码 奖励'],
-  ['runtime', '运行信息', Server, '接口 安全 请求 时区 引擎'],
+  ['runtime', '运行诊断', Server, '运行信息 接口 安全 请求 时区 引擎 迁入 迁移 自检 脱敏 排障'],
 ]
-function SiteConfig() {
-  const { s, go, syncSite } = useSite(),
-    { busy, run } = useAction(),
-    c = s.site
-  const [enabled, enable] = useState(c.published),
-    [models, set] = useState(c.models),
-    [intro, change] = useState(c.intro),
-    [name, rename] = useState(c.name),
-    [notice, update] = useState(c.notice)
-  const visible = s.models.filter((m) => m.enabled)
-  return (
-    <Box title="公开首页" sub="这些信息对未登录的访客可见。">
-      <div className="live-pad pt-0">
-        <Form
-          onSubmit={() =>
-            run(async () => {
-              await api('homepage', { version: c.version, name, notice, intro, models, published: enabled })
-              await syncSite()
-            }, '首页设置已保存')
-          }
-          busy={busy}
-          submit="保存首页"
-          secondary={
-            <B variant="border" end={ArrowUpRight} onClick={() => go('')}>
-              查看网站
-            </B>
-          }
-        >
-          <Row
-            name="展示站点内容"
-            desc="关闭后恢复默认首页，隐藏自定义公告和公开模型列表。"
-            side={<Toggle label="展示站点内容" on={enabled} change={enable} />}
-          />
-          <div className="live-fields">
-            <Input label="站点名称" v={name} change={rename} maxLength={36} placeholder="NiceAPI" />
-            <Input
-              label="首页主标题"
-              v={intro}
-              change={change}
-              maxLength={140}
-              placeholder="让每一次调用，都更好"
-            />
-          </div>
-          <Input
-            label="公告内容"
-            v={notice}
-            change={update}
-            maxLength={260}
-            placeholder="点击主标题上方的通知即可查看全文"
-          />
-          <div className="brand-banner">
-            <img src={art.weave} alt="" />
-            <small>{name || 'NiceAPI'}</small>
-            <b>{intro || '让每一次调用，都更好'}</b>
-            {notice && <p>{notice}</p>}
-          </div>
-          <Field label="访客可见的模型" hint="展示调用名、能力与销售价，最多 36 个。不会展示上游或采购成本。">
-            <Choices
-              label="公开模型"
-              selected={models}
-              change={set}
-              all="不公开"
-              options={options(visible)}
-            />
-          </Field>
-          {models.some((id) => !visible.some((m) => m.id === id)) && (
-            <Hint tone="orange">
-              部分模型已经暂停。
-              <button
-                className="route-link"
-                type="button"
-                onClick={() => set(models.filter((id) => visible.some((m) => m.id === id)))}
-              >
-                移除失效项
-              </button>
-            </Hint>
-          )}
-        </Form>
-      </div>
-    </Box>
-  )
-}
+const SiteConfig = lazy(() => import('./site-editor'))
 function Business() {
   const { pop, workspace } = useSite()
   const items: [string, string, LucideIcon, () => void][] = [
@@ -160,45 +63,7 @@ function Business() {
     </Box>
   )
 }
-function Runtime() {
-  const { session, s, workspace } = useSite()
-  return (
-    <div className="stack">
-      <Box title="服务实例" action={<Label tone="green">Rust {session.version}</Label>}>
-        <div className="settings-list">
-          <Pair k="当前模式" v={s.demo ? '本机演示 · 重启后重置' : '持久化实例'} />
-          <Pair k="统计时区" v={s.zone} />
-          <Pair k="请求体上限" v={(s.maxBody / 1048576).toFixed(1) + ' MiB'} />
-          <Pair k="API 地址" v={<code>{location.origin}/v1</code>} />
-          <Pair k="存储" v={s.demo ? 'SQLite · 内存' : 'SQLite · WAL'} />
-          <Hint>站点地址、监听端口、可信代理和主密钥由实例部署配置管理。修改这些设置后需重启服务。</Hint>
-        </div>
-      </Box>
-      <Box title="管理安全">
-        <div className="settings-list">
-          <Row
-            name="登录安全"
-            desc="两步验证、密码与设备管理"
-            side={
-              <B size="sm" variant="border" onClick={() => workspace('profile')}>
-                个人设置
-              </B>
-            }
-          />
-          <Row
-            name="配置变更"
-            desc="查看操作者、时间与变更详情"
-            side={
-              <B size="sm" variant="border" onClick={() => workspace('audit')}>
-                审计日志
-              </B>
-            }
-          />
-        </div>
-      </Box>
-    </div>
-  )
-}
+const Runtime = lazy(() => import('./diagnostics').then((m) => ({ default: m.Runtime })))
 export function SettingsPage() {
   const { s, workspace, target } = useSite(),
     [query, set] = useState('')
@@ -297,6 +162,8 @@ function Safeguards({ project: p, close }: { project: Project; close: () => void
     </Overlay>
   )
 }
+
+const ExtensionPage = lazy(() => import('./extensions').then((m) => ({ default: m.ExtensionPage })))
 type Plugin = [string, string, string, LucideIcon, string, string, () => void]
 export function Plugins() {
   const { s, current: p, switchProject, workspace } = useSite(),
@@ -403,14 +270,11 @@ export function Plugins() {
       (name + desc).toLowerCase().includes(query.toLowerCase()) && (!filter || cat === filter),
   )
   return (
-    <>
-      <PageTitle
-        title="插件中心"
-        sub="内置扩展按项目、渠道或全站生效。项目安全规则只影响右侧选中的项目。"
-        action={
-          <Select label="配置项目" value={s.project} onChange={switchProject} options={options(s.projects)} />
-        }
-      />
+    <ExtensionPage
+      selector={
+        <Select label="配置项目" value={s.project} onChange={switchProject} options={options(s.projects)} />
+      }
+    >
       <div className="live-filters">
         <SearchBox value={query} onChange={set} placeholder="搜索内置扩展" />
         <Select
@@ -444,7 +308,7 @@ export function Plugins() {
       </div>
       {!visible.length && <Empty title="没有匹配的扩展" />}
       {editing && p && <Safeguards key={p.id + ':' + p.version} project={p} close={() => edit(false)} />}
-    </>
+    </ExtensionPage>
   )
 }
 
@@ -492,8 +356,55 @@ const names: Record<string, string> = {
   password: '修改密码',
   confirm: '确认',
   discover: '拉取',
+  pause: '暂停',
+  enable: '启用',
+  return: '退回',
+  bulk: '批量变更',
+  retired: '结束过渡',
+  retire: '结束过渡',
+  github: 'GitHub 登录',
+  automation: '管理凭证',
+  identity: '注册与身份',
+  access: '访问',
+  policy: '策略',
+  group: '分组',
+  rollout: '应用',
+  recover: '找回',
+  resetMfa: '重置验证器',
+  disable: '停用',
+  reviewed: '复核',
+  creem: 'Creem',
+  finance: '资金',
+  apply: '应用',
+  void: '作废',
+  decision: '审批',
+  approval: '审核',
+  template: '模板',
+  request: '申请',
+  cancel: '取消',
+  link: '关联',
+  unlink: '解除关联',
+  activate: '激活',
+  restore: '恢复',
+  extensions: '请求规则',
+  rollback: '恢复',
+  card: '模型介绍',
+  batch: '批处理',
+}
+const fullAction: Record<string, string> = {
+  'extensions.publish': '发布请求规则',
+  'extensions.rollback': '恢复请求规则',
+  'channel.bulk': '批量变更渠道',
+  'key.revoke': '撤销密钥',
+  'key.rotate': '轮换密钥',
+  'key.pause': '暂停密钥',
+  'key.enable': '启用密钥',
+  'key.retire': '结束密钥过渡期',
+  'pricing.agreement': '调整项目协议价',
+  'models.card': '更新模型介绍',
 }
 const translate = (id: string) =>
+  fullAction[id] ||
   id
     .split('.')
     .map((part) => names[part] || part)

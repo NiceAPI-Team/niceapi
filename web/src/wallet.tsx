@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { lazy, Suspense, useState, useEffect } from 'react'
 import { Plus, Coins, Wallet as WalletIcon, Settings2, ArrowUpRight, Gift, Ticket } from 'lucide-react'
 import { useSite, useAction, useLoad, api } from './brain'
 import { DownloadCSV, periods } from './insights'
@@ -33,44 +33,20 @@ import {
 } from './ui'
 import { Ribbon } from './visual'
 import { Table } from './access'
+import { intent as makeIntent, movementNames as movements, precise, portal } from './finance-tools'
+import { FinanceOverview } from './finance-overview'
+import { Timeline, type Schedule } from './finance-renewals'
+import { Deposits } from './finance-orders'
+import type { Catalog } from './finance-creem'
+const CreemEditor = lazy(() => import('./finance-creem').then((m) => ({ default: m.CreemEditor })))
+const Offers = lazy(() => import('./finance-creem').then((m) => ({ default: m.Offers })))
+export { Deposit } from './finance-orders'
+const Approvals = lazy(() => import('./finance-approval').then((m) => ({ default: m.Approvals })))
+const AdjustmentDialog = lazy(() => import('./finance-approval').then((m) => ({ default: m.Adjust })))
+export function Adjust() {
+  return <AdjustmentDialog />
+}
 type Checkout = { url?: string; id: string; status: string }
-type Deposit = {
-  method: 'manual' | 'test' | 'stripe'
-  id: string
-  applicant: string
-  applicantName: string
-  project: string
-  amount: number
-  created: number
-  note: string
-  decision?: string
-  status: string
-}
-const movements: Record<string, string> = {
-  credit: '余额增加',
-  debit: '余额扣减',
-  usage: '模型调用',
-  refund: '调用退款',
-  settled: '充值入账',
-  deposit: '余额充值',
-  reward: '奖励转入',
-  voucher: '兑换入账',
-  purchase: '购买套餐',
-  charge: '模型调用',
-  redeem: '兑换入账',
-  payment: '在线充值',
-  adjust: '余额调整',
-}
-const decisions: Record<string, string> = {
-  settled: '已入账',
-  pending: '待审核',
-  declined: '已拒绝',
-  cancelled: '已撤销',
-  checkout: '待支付',
-  expired: '已失效',
-  review: '待核对',
-  test: '测试完成',
-}
 const cycles: Record<string, string> = {
   term: '有效期内',
   day: '每日',
@@ -93,14 +69,23 @@ const describe = (t: Terms) =>
   money(t.quota)
 function useWallet() {
   const { s, epoch } = useSite()
-  return useLoad<WalletData>('wallet?project=' + encodeURIComponent(s.project), epoch)
+  return useLoad<WalletData & { hasMovements?: boolean; creem?: Catalog | null }>(
+    'wallet?compact=1&project=' + encodeURIComponent(s.project),
+    epoch,
+  )
 }
 export function Wallet() {
-  const { s, inAdmin, readOnly, pop, current, switchProject, workspace, target } = useSite()
+  const { s, inAdmin, readOnly, pop, current, switchProject, workspace, target: routeTarget } = useSite()
+  // Some providers append a return query to the fragment. Only the local
+  // order id helps navigation. Never use redirect fields to settle a payment.
+  const target = routeTarget.split(/[?&]/, 1)[0]
   const { data: w, error, reload } = useWallet()
-  const [tab, select] = useState(
-    (inAdmin && s.depositQueue) || target.startsWith('nco_') ? 'deposits' : 'history',
-  )
+  const [tab, select] = useState(target.startsWith('nco_') ? 'deposits' : 'overview')
+  const [details, filter] = useState({ range: 'all', kind: '' })
+  const showHistory = (range: string, kind: string) => {
+    filter({ range, kind })
+    select('history')
+  }
   useEffect(() => {
     if (/^nco_[a-zA-Z0-9_-]{8,64}$/.test(target)) {
       select('deposits')
@@ -110,7 +95,11 @@ export function Wallet() {
   if (!w) return <LoadState error={error} retry={reload} />
   const currentPlan = w.current,
     active = currentPlan?.active,
-    cap = credit(current)
+    cap = credit(current),
+    budget = current?.budget,
+    used = current?.usage.spent || 0,
+    held = current?.usage.held || 0,
+    planRequired = currentPlan?.paused || w.policy.billing === 'plan'
   return (
     <>
       <PageTitle
@@ -123,7 +112,10 @@ export function Wallet() {
                 label="结算项目"
                 options={options(s.projects)}
                 value={s.project}
-                onChange={switchProject}
+                onChange={(v) => {
+                  select('overview')
+                  switchProject(v)
+                }}
               />
               <B icon={Settings2} variant="border" onClick={() => pop('billing')}>
                 扣费设置
@@ -164,12 +156,14 @@ export function Wallet() {
             </div>
           </Ribbon>
           <Box
-            title="当前套餐"
+            title={active ? '当前套餐' : '扣费与预算'}
             action={
               inAdmin ? (
                 <LinkBtn onClick={() => workspace('plans')}>管理套餐</LinkBtn>
               ) : (
-                <Label tone={active ? 'green' : 'muted'}>{active ? '生效中' : '暂无套餐'}</Label>
+                <Label tone={active ? 'green' : planRequired ? 'orange' : 'muted'}>
+                  {active ? '生效中' : planRequired ? '等待套餐' : '按量计费'}
+                </Label>
               )
             }
           >
@@ -189,55 +183,80 @@ export function Wallet() {
                 </>
               ) : (
                 <>
-                  <p>
-                    {currentPlan?.paused
-                      ? '套餐到期，项目调用已暂停。'
-                      : w.active
-                        ? '当前按实际用量从项目余额扣费。'
-                        : '当前项目按预算控制调用，没有启用预付费钱包。'}
-                  </p>
-                  {inAdmin ? (
-                    <B variant="border" onClick={() => pop('assign')}>
-                      分配套餐
-                    </B>
-                  ) : (
-                    !!w.plans.length &&
-                    !readOnly &&
-                    w.active && (
+                  <div className="fin-budget">
+                    <div>
+                      <span>本月已用</span>
+                      <b>{precise(used)}</b>
+                    </div>
+                    <div>
+                      <span>在途预留</span>
+                      <b>{precise(held)}</b>
+                    </div>
+                    <div>
+                      <span>月度预算</span>
+                      <b>{budget == null ? '不限' : precise(budget)}</b>
+                    </div>
+                  </div>
+                  {budget != null && (
+                    <Meter v={budget === 0 ? 100 : Math.min(100, (100 * (used + held)) / budget)} />
+                  )}
+                  <div className="fin-plan-action">
+                    <p>
+                      {planRequired
+                        ? '项目等待套餐生效，调用已暂停。'
+                        : w.active
+                          ? '当前按实际用量从项目余额扣费。'
+                          : '当前项目通过预算控制调用，未启用预付费钱包。'}
+                    </p>
+                    {inAdmin ? (
+                      <B variant="border" onClick={() => pop('assign')}>
+                        分配套餐
+                      </B>
+                    ) : !!w.plans.length && w.policy.billing !== 'wallet' && !readOnly && w.active ? (
                       <B variant="soft" onClick={() => select('plans')}>
                         浏览可用套餐
                       </B>
-                    )
-                  )}
+                    ) : null}
+                  </div>
                 </>
               )}
             </div>
           </Box>
         </div>
-        <div className="live-tabs">
+        <div className="live-tabs fin-tabs">
           <Seg
             name="钱包视图"
             value={tab}
-            onChange={select}
+            onChange={(v) => {
+              if (v === 'history') filter({ range: 'all', kind: '' })
+              select(v)
+            }}
             options={{
-              history: current?.rules.prepaid || w.movements.length ? '收支明细' : '预算明细',
-              ...(inAdmin || w.policy.requests || w.policy.checkout || w.hasOrders
+              overview: '概览',
+              history:
+                current?.rules.prepaid || w.hasMovements || w.movements.length ? '收支明细' : '预算明细',
+              ...(inAdmin || w.policy.requests || w.policy.checkout || w.creem?.enabled || w.hasOrders
                 ? {
                     deposits: inAdmin
                       ? '充值审批' + (s.depositQueue ? ' · ' + s.depositQueue : '')
-                      : w.policy.checkout
+                      : w.policy.checkout || w.creem?.enabled
                         ? '充值记录'
                         : '充值申请',
                   }
                 : {}),
-              ...(w.plans.length && w.active ? { plans: '可用套餐' } : {}),
+              ...(inAdmin ? { approvals: '余额复核' } : {}),
+              ...(w.plans.length && w.active && w.policy.billing !== 'wallet' ? { plans: '可用套餐' } : {}),
               timeline: '订阅记录',
             }}
           />
         </div>
-        {tab === 'history' ? (
-          w.wallet && (w.active || w.movements.length > 0) ? (
-            <Statement key={s.project} />
+        {tab === 'overview' ? (
+          <FinanceOverview key={s.project} history={showHistory} review={() => select('approvals')} />
+        ) : tab === 'approvals' && inAdmin ? (
+          <Approvals />
+        ) : tab === 'history' ? (
+          w.wallet && (w.active || w.hasMovements || w.movements.length > 0) ? (
+            <Statement key={s.project} initial={details} />
           ) : (
             <Box>
               <Pair k="本月已用" v={money(current?.usage.spent, 9)} />
@@ -255,9 +274,9 @@ export function Wallet() {
             </Box>
           )
         ) : tab === 'deposits' ? (
-          <Deposits />
+          <Deposits key={s.project} />
         ) : tab === 'timeline' ? (
-          <Timeline />
+          <Timeline key={s.project} />
         ) : (
           <PlanCards plans={w.plans} buy />
         )}
@@ -268,12 +287,19 @@ export function Wallet() {
 type StatementData = {
   rows: Movement[]
   more: boolean
-  totals: { incoming: number; outgoing: number; net: number; n: number }
+  totals: {
+    incoming: number
+    outgoing: number
+    incomingNano?: string
+    outgoingNano?: string
+    net: number
+    n: number
+  }
 }
-function Statement() {
+function Statement({ initial }: { initial: { range: string; kind: string } }) {
   const { s, epoch, pop, inAdmin } = useSite()
-  const [range, set] = useState('all'),
-    [kind, choose] = useState(''),
+  const [range, set] = useState(initial.range),
+    [kind, choose] = useState(initial.kind),
     [pages, turn] = useState<number[]>([])
   const filter = new URLSearchParams({ project: s.project, range, kind })
   const { data, error, reload } = useLoad<StatementData>(
@@ -288,9 +314,9 @@ function Statement() {
         data
           ? data.totals.n +
             ' 笔 · 收入 ' +
-            money(data.totals.incoming, 6) +
+            precise(data.totals.incomingNano ?? data.totals.incoming) +
             ' · 支出 ' +
-            money(data.totals.outgoing, 6)
+            precise(data.totals.outgoingNano ?? data.totals.outgoing)
           : ''
       }
       action={
@@ -313,6 +339,7 @@ function Statement() {
               deposit: '余额充值',
               voucher: '兑换入账',
               purchase: '购买套餐',
+              plan_return: '套餐退回',
               reward: '奖励转入',
               credit: '余额增加',
               debit: '余额扣减',
@@ -352,7 +379,7 @@ function Statement() {
                   {x.amount > 0 ? '+' : ''}
                   {money(x.amount, 9)}
                 </td>
-                <td data-hint="结余">{money(x.balance, 6)}</td>
+                <td data-hint="结余">{precise(x.balance)}</td>
                 <td>
                   {x.ref.startsWith('req_') ? (
                     <B size="sm" variant="ghost" onClick={() => pop('receipt', x.ref)}>
@@ -427,20 +454,33 @@ export function Balance() {
 export function Fund() {
   const { s, dismiss, pop } = useSite(),
     { data, error, reload } = useWallet(),
-    [method, select] = useState('')
-  const [intent] = useState(() => crypto.randomUUID()),
+    [method, select] = useState(''),
+    [tier, chooseTier] = useState('')
+  const [intent] = useState(makeIntent),
     { busy, run } = useAction()
-  const m = method || (data?.policy.requests ? 'manual' : data?.policy.checkout ? 'online' : 'voucher')
+  const offers = data?.creem?.enabled ? data.creem : undefined
+  const picked = offers?.tiers.find((t) => t.product === tier) || offers?.tiers[0]
+  const m =
+    method ||
+    (offers ? 'creem' : data?.policy.requests ? 'manual' : data?.policy.checkout ? 'online' : 'voucher')
   const title =
-    m === 'manual'
-      ? '提交充值申请'
-      : m === 'online'
-        ? data?.provider === 'test'
-          ? '前往测试支付'
-          : '前往 Stripe 支付'
-        : '确认兑换'
+    m === 'creem'
+      ? offers?.mode === 'test'
+        ? '前往 Creem 测试支付'
+        : '前往 Creem 支付'
+      : m === 'manual'
+        ? '提交充值申请'
+        : m === 'online'
+          ? data?.provider === 'test'
+            ? '前往测试支付'
+            : '前往 Stripe 支付'
+          : '确认兑换'
   return (
-    <Overlay title="为项目充值" subtitle={s.projects.find((p) => p.id === s.project)?.name}>
+    <Overlay
+      title="为项目充值"
+      width={offers ? 576 : 480}
+      subtitle={s.projects.find((p) => p.id === s.project)?.name}
+    >
       {!data ? (
         <LoadState error={error} retry={reload} />
       ) : (
@@ -451,6 +491,22 @@ export function Fund() {
             run(
               async () => {
                 const body = { ...Object.fromEntries(d), project: s.project, intent }
+                if (m === 'creem') {
+                  if (!picked || !offers) throw new Error('充值档位已变更，请刷新后重试')
+                  const order = await api<Checkout>('creem/start', {
+                    ...body,
+                    product: picked.product,
+                    version: offers.version,
+                    mode: offers.mode,
+                    credit: picked.credit,
+                    bonus: picked.bonus,
+                    currency: picked.currency,
+                    price: picked.price,
+                  })
+                  if (order.url && portal(order.url)) location.assign(order.url)
+                  else pop('deposit', order.id)
+                  return
+                }
                 if (m === 'online') {
                   const order = await api<Checkout>('checkout/start', { ...body, provider: data.provider })
                   if (order.url && new URL(order.url).origin === 'https://checkout.stripe.com')
@@ -461,23 +517,32 @@ export function Fund() {
                 await api(m === 'manual' ? 'deposits' : 'redeem', body)
                 dismiss()
               },
-              m === 'manual' ? '充值申请已提交，等待管理员核对' : m === 'online' ? '' : '兑换成功',
+              m === 'manual'
+                ? '充值申请已提交，等待管理员核对'
+                : m === 'online' || m === 'creem'
+                  ? ''
+                  : '兑换成功',
             )
           }
         >
-          {(data.policy.requests || data.policy.checkout) && (
+          {(data.policy.requests || data.policy.checkout || offers) && (
             <Seg
               name="充值方式"
               options={{
+                ...(offers ? { creem: '固定档充值' } : {}),
                 ...(data.policy.requests ? { manual: '充值申请' } : {}),
-                ...(data.policy.checkout ? { online: '在线支付' } : {}),
+                ...(data.policy.checkout ? { online: offers ? 'Stripe' : '在线支付' } : {}),
                 voucher: '兑换码',
               }}
               value={m}
               onChange={select}
             />
           )}
-          {m !== 'voucher' ? (
+          {m === 'creem' && offers ? (
+            <Suspense fallback={<p role="status">正在加载档位…</p>}>
+              <Offers catalog={offers} selected={picked} pick={chooseTier} />
+            </Suspense>
+          ) : m !== 'voucher' ? (
             <>
               <Input
                 label="充值金额 · USD"
@@ -517,195 +582,30 @@ export function Fund() {
     </Overlay>
   )
 }
-function Deposits() {
-  const { s, epoch, inAdmin, pop } = useSite(),
-    { data: orders, error, reload } = useLoad<Deposit[]>('deposits', epoch)
-  const [status, choose] = useState(inAdmin ? 'open' : '')
-  const list = orders?.filter(
-    (d) => !status || d.status === status || (status === 'open' && ['pending', 'review'].includes(d.status)),
-  )
-  return (
-    <Box
-      title={inAdmin ? '全站充值申请' : '我的充值申请'}
-      action={
-        <Select
-          label="申请状态"
-          value={status}
-          options={{ '': '全部申请', ...(inAdmin ? { open: '待处理' } : {}), ...decisions }}
-          onChange={choose}
-        />
-      }
-    >
-      {!list ? (
-        <LoadState error={error} retry={reload} />
-      ) : list.length ? (
-        <Table columns={['申请人', '项目', '申请时间', '金额', '状态', '操作']}>
-          {list.map((d) => (
-            <tr key={d.id}>
-              <td>{d.applicantName}</td>
-              <td>{s.projects.find((p) => p.id === d.project)?.name}</td>
-              <td>{stamp(d.created, true)}</td>
-              <td>{money(d.amount)}</td>
-              <td>
-                <Label tone={d.status === 'settled' ? 'green' : d.status === 'pending' ? 'orange' : 'muted'}>
-                  {decisions[d.status]}
-                </Label>
-              </td>
-              <td>
-                <B size="sm" variant="ghost" onClick={() => pop('deposit', d.id)}>
-                  {inAdmin && d.status === 'pending' ? '核对' : '查看'}
-                </B>
-              </td>
-            </tr>
-          ))}
-        </Table>
-      ) : (
-        <Empty title="暂无符合条件的申请" />
-      )}
-    </Box>
-  )
-}
-export function Deposit() {
-  const { s, popup, dismiss, inAdmin } = useSite(),
-    { data, error, reload } = useLoad<Deposit[]>('deposits')
-  const order = data?.find((v) => v.id === popup?.id),
-    [status, select] = useState(inAdmin ? 'settled' : 'cancelled'),
-    { busy, run } = useAction()
-  return (
-    <Overlay title="充值申请">
-      {order ? (
-        <div className="stack">
-          <Pair k="申请人" v={order.applicantName} />
-          <Pair k="入账项目" v={s.projects.find((p) => p.id === order.project)?.name} />
-          <Pair k="申请金额" v={money(order.amount)} />
-          <Pair k="当前状态" v={decisions[order.status]} />
-          {order.method === 'manual' ? (
-            <div className="live-block">
-              <b>到账依据</b>
-              <p>{order.note}</p>
-            </div>
-          ) : (
-            <>
-              <Pair k="支付渠道" v={order.method === 'test' ? 'Stripe 测试环境' : 'Stripe'} />
-              <Pair k="订单号" v={order.id} />
-              {['checkout', 'review'].includes(order.status) && (
-                <SyncPayment order={order} refresh={reload} />
-              )}
-            </>
-          )}
-          {order.decision && <p>{order.decision}</p>}
-          {order.status === 'pending' && (
-            <Form
-              busy={busy}
-              submit={status === 'settled' ? '确认入账' : status === 'declined' ? '拒绝申请' : '撤销申请'}
-              onSubmit={(f) =>
-                run(async () => {
-                  await api('deposits/decide', {
-                    id: order.id,
-                    project: order.project,
-                    expected: order.amount,
-                    status,
-                    decision: f.get('decision'),
-                  })
-                  dismiss()
-                }, '申请状态已更新')
-              }
-            >
-              {inAdmin && (
-                <>
-                  <Field label="审批决定">
-                    <Select
-                      label="审批决定"
-                      value={status}
-                      onChange={select}
-                      options={{ settled: '核对通过，入账', declined: '拒绝申请' }}
-                    />
-                  </Field>
-                  <Input label="核对说明" name="decision" required maxLength={240} />
-                </>
-              )}
-            </Form>
-          )}
-        </div>
-      ) : data ? (
-        <Empty title="未找到该订单" detail="请核对登录账号和充值记录。" />
-      ) : (
-        <LoadState error={error} retry={reload} />
-      )}
-    </Overlay>
-  )
-}
-function SyncPayment({ order, refresh }: { order: Deposit; refresh: () => void }) {
-  const { busy, run } = useAction(),
-    [resume, set] = useState('')
-  return (
-    <>
-      <Hint>支付结果以服务端核对为准。状态未更新时请先查询原订单，避免重复支付。</Hint>
-      <B
-        busy={busy}
-        variant="border"
-        onClick={() =>
-          void run(async () => {
-            set('')
-            const info = await api<Checkout>('checkout/sync', { id: order.id })
-            if (info.url && new URL(info.url).origin === 'https://checkout.stripe.com') set(info.url)
-            refresh()
-          }, '已核对支付状态')
-        }
-      >
-        核对支付状态
-      </B>
-      {resume && (
-        <B end={ArrowUpRight} onClick={() => location.assign(resume)}>
-          继续原订单支付
-        </B>
-      )}
-    </>
-  )
-}
-export function Adjust() {
-  const { current, dismiss } = useSite(),
-    { busy, run } = useAction(),
-    [direction, select] = useState('credit')
-  if (!current?.wallet)
-    return (
-      <Overlay title="调整余额">
-        <Hint>请先启用项目钱包。</Hint>
-      </Overlay>
-    )
-  const version = current.wallet.version
-  return (
-    <Overlay title="调整余额" subtitle={current.name}>
-      <Form
-        submit="确认调整"
-        busy={busy}
-        onSubmit={(f) =>
-          run(async () => {
-            await api('adjust', { ...Object.fromEntries(f), project: current.id, version, direction })
-            dismiss()
-          }, '余额已调整')
-        }
-      >
-        <Pair k="当前可用" v={money(current.wallet?.available, 9)} />
-        <Seg
-          name="调整方向"
-          value={direction}
-          options={{ credit: '增加余额', debit: '扣减余额' }}
-          onChange={select}
-        />
-        <Input name="amount" label="调整金额 · USD" required inputMode="decimal" />
-        <Input label="调整依据" name="note" maxLength={240} required />
-      </Form>
-    </Overlay>
-  )
-}
 export function Billing() {
   const { current, pop } = useSite(),
-    { data, error, reload } = useWallet()
+    { data, error, reload } = useWallet(),
+    [tab, select] = useState('billing')
   return (
-    <Overlay title="扣费设置" subtitle={current?.name}>
+    <Overlay title="扣费设置" subtitle={current?.name} width={tab === 'creem' ? 680 : 512}>
       {data?.active ? (
-        <BillingForm data={data} />
+        <div className="stack">
+          {data.creem && (
+            <Seg
+              options={{ billing: '扣费方式', creem: 'Creem 充值档位' }}
+              value={tab}
+              onChange={select}
+              name="扣费设置"
+            />
+          )}
+          {tab === 'creem' && data.creem ? (
+            <Suspense fallback={<p role="status">正在加载档位…</p>}>
+              <CreemEditor catalog={data.creem} project={data.project} />
+            </Suspense>
+          ) : (
+            <BillingForm data={data} />
+          )}
+        </div>
       ) : data ? (
         <Empty title="尚未启用预付费" action={<B onClick={() => pop('project', current?.id)}>配置项目</B>} />
       ) : (
@@ -753,7 +653,7 @@ function BillingForm({ data }: { data: WalletData }) {
         />
       ) : (
         <details className="live-detail">
-          <summary>在线支付未配置</summary>
+          <summary>Stripe 在线支付未配置</summary>
           <p>
             需要在服务器上配置 HTTPS 站点、Stripe 环境、服务端密钥和 Webhook 签名密钥。重启后在此为项目开启。
           </p>
@@ -765,60 +665,6 @@ function BillingForm({ data }: { data: WalletData }) {
         side={<Toggle label="开放套餐自助购买" on={p.plans} change={(plans) => set({ ...p, plans })} />}
       />
     </Form>
-  )
-}
-function Timeline() {
-  const { s, epoch, inAdmin, pop } = useSite()
-  const { data, error, reload } = useLoad<{
-    items: {
-      id: string
-      starts: number
-      ends: number
-      cancelled?: number
-      snapshot: { name: string; terms: Terms }
-    }[]
-  }>('subscriptions?project=' + s.project, epoch)
-  return (
-    <Box
-      title="订阅记录"
-      action={
-        inAdmin && (
-          <B size="sm" variant="border" onClick={() => pop('assign')}>
-            分配套餐
-          </B>
-        )
-      }
-    >
-      {data ? (
-        data.items.length ? (
-          <Table columns={['套餐', '开始', '结束', '状态']}>
-            {data.items.map((x) => (
-              <tr key={x.id}>
-                <td>
-                  {x.snapshot.name}
-                  <small>{describe(x.snapshot.terms)}</small>
-                </td>
-                <td>{stamp(x.starts, true)}</td>
-                <td>{stamp(x.ends, true)}</td>
-                <td>
-                  {x.cancelled
-                    ? '已停止'
-                    : s.clock >= x.ends
-                      ? '已结束'
-                      : x.starts > s.clock
-                        ? '待生效'
-                        : '生效中'}
-                </td>
-              </tr>
-            ))}
-          </Table>
-        ) : (
-          <Empty title="暂无订阅" />
-        )
-      ) : (
-        <LoadState error={error} retry={reload} />
-      )}
-    </Box>
   )
 }
 function PlanCards({ plans, buy = false }: { plans: Plan[]; buy?: boolean }) {
@@ -999,7 +845,7 @@ type Purchase = { terms: Preview; amount: number; available: number }
 export function PurchasePlan() {
   const { s, popup, dismiss } = useSite(),
     { data: w, error, reload } = useWallet(),
-    [intent] = useState(() => crypto.randomUUID())
+    [intent] = useState(makeIntent)
   const { busy, run } = useAction(),
     [preview, set] = useState<Purchase | null>(null)
   const p = w?.plans.find((v) => v.id === popup?.id)
@@ -1032,17 +878,20 @@ export function PurchasePlan() {
           }
         >
           <p>{describe(p.terms)}</p>
-          <Pair k="项目可用余额" v={money(w?.wallet?.available)} />
-          <Pair k="购买价格" v={money(p.terms.price)} />
+          <Pair k="项目可用余额" v={precise(w?.wallet?.available)} />
+          <Pair k="购买价格" v={precise(p.terms.price)} />
           {preview && (
             <>
+              {preview.available >= preview.amount && (
+                <Pair k="扣款后可用" v={precise(preview.available - preview.amount)} />
+              )}
               <Pair k="生效时间" v={stamp(preview.terms.starts, true)} />
               <Pair k="到期时间" v={stamp(preview.terms.ends, true)} />
               <Hint>
                 {preview.available < preview.amount
                   ? '余额不足，请先充值。'
                   : preview.terms.queued
-                    ? '新套餐将在已有套餐结束后生效。'
+                    ? '新套餐将在现有套餐结束后生效。生效前可在订阅记录中从队尾退回项目余额。'
                     : '确认后将从项目余额中扣款。'}
               </Hint>
             </>
@@ -1062,11 +911,12 @@ export function Assign() {
     [selected, set] = useState(''),
     [fallback, pick] = useState(current?.subscription?.fallback || 'base'),
     [preview, show] = useState<Preview | null>(null)
+  const queued = useLoad<Schedule>(stop ? 'subscriptions?project=' + encodeURIComponent(s.project) : null)
   const plans = data?.filter((p) => p.enabled) || [],
     plan = plans.find((p) => p.id === selected) || plans[0]
   const req = {
     project: s.project,
-    version: current?.subscription?.version || 0,
+    version: (stop ? queued.data?.current?.version : current?.subscription?.version) || 0,
     plan: plan?.id,
     planVersion: plan?.version,
     fallback,
@@ -1075,6 +925,8 @@ export function Assign() {
     <Overlay title={stop ? '停止项目订阅' : '分配套餐'} subtitle={current?.name}>
       {!data ? (
         <LoadState error={error} retry={reload} />
+      ) : stop && !queued.data ? (
+        <LoadState error={queued.error} retry={queued.reload} />
       ) : !plan && !stop ? (
         <Empty title="没有已上架的套餐" />
       ) : (
@@ -1090,6 +942,7 @@ export function Assign() {
                 }
                 await api(stop ? 'subscriptions/stop' : 'subscriptions/assign', {
                   ...req,
+                  ...(stop ? { refunds: queued.data?.refunds } : {}),
                   note: d.get('note'),
                 })
                 dismiss()
@@ -1100,7 +953,15 @@ export function Assign() {
           }
         >
           {stop ? (
-            <Hint tone="orange">当前与排队中的套餐都会立即停止，历史结算不变。</Hint>
+            <>
+              <Hint tone="orange">当前与排队套餐都会立即停止。已生效套餐不退费，历史结算不变。</Hint>
+              {!!queued.data?.refunds.count && (
+                <div className="fin-sum">
+                  <span>退回 {queued.data.refunds.count} 份未生效续购</span>
+                  <strong>{precise(queued.data.refunds.totalNano)}</strong>
+                </div>
+              )}
+            </>
           ) : (
             <>
               <Field label="套餐">

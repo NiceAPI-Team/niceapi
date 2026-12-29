@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 async function checker(doc, errors) {
@@ -99,6 +100,39 @@ export async function publicContract(t, s, chat, hidden, refundFirst) {
   const response = await run('responses', { ...input, store: true })
   await run('forgetResponse', { id: response.id })
   await run('countResponses', input)
+  // The legacy Node API only exposes HTTP. Exercise the upgrade whenever advertised.
+  const socket = operations.get('connectResponseSocket')
+  if (socket) {
+    assert.equal(socket.method, 'get')
+    assert.ok(socket.op.responses[101])
+    const ws = new WebSocket(s.url.replace(/^http/, 'ws') + socket.path, {
+      headers: { authorization: 'Bearer ' + s.k1.token },
+    })
+    const signal = AbortSignal.timeout(10000)
+    try {
+      await once(ws, 'open', { signal })
+      const result = new Promise((resolve, reject) => {
+        ws.onmessage = (event) => {
+          try {
+            const message = JSON.parse(event.data)
+            if (message.type === 'response.completed') resolve(message)
+            if (message.type === 'error') reject(new Error('WS ' + message.error?.code))
+          } catch (error) {
+            reject(error)
+          }
+        }
+        ws.onerror = () => reject(new Error('Response socket failed'))
+        ws.onclose = () => reject(new Error('Response socket ended early'))
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+      ws.send(JSON.stringify({ type: 'response.create', ...input, generate: false, store: false }))
+      const message = await result
+      assert.deepEqual(message.response.output, [])
+      completed.add(socket.op.operationId)
+    } finally {
+      ws.close()
+    }
+  }
   for (const action of ['generateContent', 'streamGenerateContent', 'countTokens'])
     await run(action, { contents })
   for (const prefix of ['', 'v1_', 'express_', 'expressBeta_']) {

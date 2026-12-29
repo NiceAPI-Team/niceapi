@@ -128,32 +128,45 @@ pub(crate) fn base_price(raw: &V) -> Result<V> {
             crate::tariff::normalize_rates(raw, &mut p)?;
             Ok(p)
         }
+        Some("metered") => crate::media::normalize(raw),
         Some("variants") => {
             let unit = choice(text(raw, "unit", 12)?, &["image", "second"])?;
             let entries = raw["values"]
                 .as_object()
                 .filter(|x| (1..=64).contains(&x.len()))
                 .ok_or_else(|| Error::invalid("请填写 1 至 64 个规格"))?;
+            let max = if unit == "image" {
+                number(raw, "maxQuantity", 1, 1, 10)?
+            } else {
+                30
+            };
             let mut values = json!({});
             for (key, val) in entries {
                 if !valid_spec(unit, key) || units(val)? <= 0 {
                     return Err(Error::invalid("规格或价格无效"));
                 }
-                bound(units(val)? * 1000 * if unit == "image" { 1 } else { 30 })?;
+                bound(units(val)? * 1000 * i128::from(max))?;
                 values[key] = canonical(val)?;
             }
-            Ok(json!({"mode":"variants","unit":unit,"values":values}))
+            let mut card = json!({"mode":"variants","unit":unit,"values":values});
+            if unit == "image" && max > 1 {
+                card["maxQuantity"] = json!(max)
+            }
+            Ok(card)
         }
         _ => Err(Error::invalid("计价方式无效")),
     }
 }
 pub fn selection(rate: &V, spec: &str, qty: i64) -> Result<V> {
+    if rate["mode"] == "metered" {
+        return crate::media::select(rate, qty);
+    }
     if rate["mode"] != "variants" {
         return Ok(rate.clone());
     }
     if rate["values"][spec].is_null()
         || !(if rate["unit"] == "image" {
-            1..=1
+            1..=rate["maxQuantity"].as_i64().unwrap_or(1)
         } else {
             4..=30
         })
@@ -311,15 +324,23 @@ pub fn invoice(rate: &V, usage: Usage) -> Result<Invoice> {
             threshold: None,
             lines: vec![json!({"kind":"free","quantity":1,"unit":"0","amount":0})],
         }),
+        Some("metered") => crate::media::invoice(rate, usage),
         Some("variant") => {
-            let q = number(rate, "quantity", 0, 1, 30)?;
-            let n = bound(units(&rate["each"])? * 1000 * q as i128)?;
+            let mut q = number(rate, "quantity", 0, 1, 30)?;
+            if rate["unit"] == "image" && usage.detail.images > 0 {
+                q = q.min(usage.detail.images);
+            }
+            let n = bound(
+                (units(&rate["each"])? * 1000 * i128::from(q) * crate::agreements::factor(rate)
+                    + 5000)
+                    / 10_000,
+            )?;
             Ok(Invoice {
                 amount: n,
                 tier: false,
                 threshold: None,
                 lines: vec![
-                    json!({"kind":rate["unit"],"spec":rate["spec"],"quantity":q,"unit":rate["each"],"amount":n}),
+                    json!({"kind":rate["unit"],"spec":rate["spec"],"quantity":q,"unit":rate["each"],"factorBps":rate["agreement"]["bps"],"amount":n}),
                 ],
             })
         }

@@ -1,6 +1,16 @@
 import { useState } from 'react'
 import { Clock3, Plus, Sunrise, Moon, X, ExternalLink } from 'lucide-react'
-import { examples, extras, fees, tiers, templateNames, sources, type Fee, type Extra } from './rate-options'
+import {
+  serviceTiers,
+  examples,
+  extras,
+  fees,
+  tiers,
+  templateNames,
+  sources,
+  type Fee,
+  type Extra,
+} from './rate-options'
 import { Toggle, B, Field, IconBtn, Select } from './ui'
 import { Timeline, days } from './rate-windows'
 import type { Schedule, Rate } from './data'
@@ -325,6 +335,45 @@ function DetailPrices({
     </details>
   )
 }
+function ServiceRules({ rate, set }: { rate: Rate; set: (r: Rate) => void }) {
+  const settings = rate.serviceBps || {}
+  const changed = Object.values(settings).filter((n) => n !== 10000)
+  return (
+    <details className="extra-prices fee-rules service-rules">
+      <summary>上游服务档位{changed.length ? ' · ' + changed.length + ' 项' : ''}</summary>
+      <small>
+        按上游最终回报的服务档位结算。标准单价为 100%，例如优先档填 150，弹性档填
+        50。留空、未识别或未回报时按标准价。
+      </small>
+      <div className="live-fields">
+        {Object.entries(serviceTiers).map(([k, label]) => (
+          <Field key={k} label={label + ' · %'}>
+            <input
+              className="entry"
+              type="number"
+              min={0.01}
+              max={10000}
+              step="0.01"
+              placeholder="100"
+              aria-label={label + ' · %'}
+              defaultValue={settings[k] === undefined ? '' : settings[k] / 100}
+              onChange={(e) => {
+                const next = { ...settings }
+                if (e.currentTarget.value === '') delete next[k]
+                else next[k] = Math.round(Number(e.currentTarget.value) * 100)
+                set({ ...rate, serviceBps: Object.keys(next).length ? next : undefined })
+              }}
+            />
+          </Field>
+        ))}
+      </div>
+      <small>
+        预留取最高档位（当前 {Math.max(10000, ...changed) / 100}%），完成后释放差额。档位调整仅用于 Token
+        金额，与站内批处理折扣相乘。按次附加费、工具和最低消费保持原价。
+      </small>
+    </details>
+  )
+}
 function Fees({ rate, set }: { rate: Rate; set: (r: Rate) => void }) {
   const options = rate.fees || {}
   const count = Object.values(options).filter(Boolean).length
@@ -438,7 +487,7 @@ export function PriceMatrix({ rate, set, label, templates }: { templates: boolea
     if (!previous) save(rate)
     pick(id)
     const draft = rateTemplate(id)
-    set({ ...draft, fees: rate.fees, batch: rate.batch })
+    set({ ...draft, fees: rate.fees, batch: rate.batch, serviceBps: rate.serviceBps })
     bump((n) => n + 1)
   }
   const update = (base: Rate, high?: Rate) =>
@@ -523,7 +572,7 @@ export function PriceMatrix({ rate, set, label, templates }: { templates: boolea
           on={!!rule}
           change={(on) => {
             const { schedule: _, ...base } = rate
-            const { fees: fee, batch: batchRule, ...high } = base
+            const { fees: fee, batch: batchRule, serviceBps: serviceRule, ...high } = base
             set(on ? { ...base, schedule: schedule(high) } : base)
           }}
         />
@@ -584,6 +633,7 @@ export function PriceMatrix({ rate, set, label, templates }: { templates: boolea
               增加阶梯
             </B>
           )}
+          {templates && <ServiceRules key={revision} rate={rate} set={set} />}
           <Fees rate={rate} set={set} />
         </>
       )}

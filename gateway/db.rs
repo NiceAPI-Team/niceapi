@@ -189,6 +189,8 @@ impl Store {
             next_release: std::cell::Cell::new(0),
         };
         store.tx(|db|{
+            crate::finance::ensure(db)?;
+            crate::capacity::ensure(db)?;
             let t=now();
             let recovered=db.execute("UPDATE requests SET status='review',ended=?1,elapsed=?1-started,error='restart_unknown' WHERE status='pending' AND NOT EXISTS(SELECT 1 FROM video_tasks j WHERE j.request=requests.id AND j.next IS NOT NULL)",[t])?;
             crate::batch_store::recover(db)?;

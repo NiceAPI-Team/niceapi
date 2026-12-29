@@ -144,9 +144,16 @@ pub fn active(db: &Store, project: &str, t: i64) -> Result<V> {
 }
 pub fn timeline(db: &Store, s: &Session, project: &str) -> Result<V> {
     s.scope(project)?;
-    let rows=db.all("SELECT id,plan,snapshot AS 'snapshot:json',starts,ends,cancelled,created FROM subscriptions WHERE project=? ORDER BY starts DESC LIMIT 100",[project])?;
+    let ts = now();
+    let refunds = crate::finance::queued(db, project, ts)?;
+    let rows=db.all("SELECT t.id,t.plan,t.snapshot AS 'snapshot:json',t.starts,t.ends,t.cancelled,t.created,b.amount,r.at AS returned,
+      CASE WHEN t.id=?2 AND b.amount>0 AND (b.buyer=?3 OR ?4) THEN 1 ELSE 0 END AS canReturn
+      FROM subscriptions t LEFT JOIN purchases b ON b.id=t.id LEFT JOIN finance_returns r ON r.subscription=t.id
+      WHERE t.project=?1 ORDER BY (t.ends>?5 AND t.cancelled IS NULL) DESC,t.starts DESC,t.created DESC LIMIT 100",params![project,refunds["tail"].as_str(),s.id,s.is_admin(),ts])?;
     let usage=db.all("SELECT c.* FROM cycles c JOIN subscriptions s ON s.id=c.subscription WHERE s.project=? ORDER BY start DESC LIMIT 100",[project])?;
-    Ok(json!({"current":active(db,project,now())?,"items":rows,"usage":usage}))
+    Ok(
+        json!({"current":active(db,project,ts)?,"items":rows,"usage":usage,"refunds":refunds,"at":ts}),
+    )
 }
 pub fn assign(db: &Store, actor: &str, d: &V, action: &str) -> Result<V> {
     let project = text(d, "project", 128)?;
@@ -162,11 +169,12 @@ pub fn assign(db: &Store, actor: &str, d: &V, action: &str) -> Result<V> {
     let ts = now();
     let result = if action == "stop" {
         let note = text(d, "note", 240)?;
+        let refunds = crate::finance::stop_returns(db, actor, project, d, ts)?;
         let count=db.execute("UPDATE subscriptions SET cancelled=?1 WHERE project=?2 AND ends>?1 AND cancelled IS NULL",params![ts,project])?;
         if count == 0 {
             return Err(Error::conflict());
         }
-        json!({"count":count,"note":note})
+        json!({"count":count,"note":note,"refunds":refunds})
     } else {
         let plan = text(d, "plan", 128)?;
         let template = db.one(

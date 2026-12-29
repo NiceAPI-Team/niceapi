@@ -10,6 +10,11 @@ import {
   ChevronRight,
   Settings2,
   ShieldCheck,
+  CopyPlus,
+  CalendarClock,
+  Layers3,
+  Fingerprint,
+  Gauge,
 } from 'lucide-react'
 import { useSite, api, useAction } from './brain'
 import {
@@ -22,11 +27,13 @@ import {
   money,
   type Project,
   type Windows,
+  type Capacity,
   type Protection,
 } from './data'
 import { Input, Form } from './common'
 import { BaseStrip } from './connect'
 import { ExpiryPicker } from './expiry'
+import { CapacityPanel, KeySelection, IssuedKeys, depleted, limitInfo, type Issued } from './key-controls'
 import {
   PageTitle,
   Box,
@@ -103,6 +110,9 @@ export function Choices({
   )
 }
 const endDate = (str: string) => (str ? new Date(str + 'T23:59:59.999').getTime() : null)
+import { lazy, Suspense } from 'react'
+const IdentityHub = lazy(() => import('./identity-hub'))
+const Assistance = lazy(() => import('./identity-hub').then((m) => ({ default: m.Assistance })))
 export function Accounts() {
   const { s, pop } = useSite(),
     [query, set] = useState(''),
@@ -132,58 +142,70 @@ export function Accounts() {
           </>
         }
       />
-      <div className="live-filters">
-        <SearchBox value={query} onChange={set} placeholder="搜索用户名" />
-        <Select label="角色" value={role} options={{ '': '全部角色', ...roles }} onChange={select} />
-        <Select
-          label="项目"
-          value={project}
-          options={{ '': '全部项目', ...options(s.projects) }}
-          onChange={pick}
-        />
-        <Select
-          label="状态"
-          value={status}
-          options={{ '': '全部状态', on: '已启用', off: '已暂停' }}
-          onChange={filter}
-        />
-      </div>
-      <Box>
-        {list.length ? (
-          <Table columns={['用户', '角色', '所属项目', '创建时间', '状态', '操作']}>
-            {list.map((u) => (
-              <tr key={u.id}>
-                <td>
-                  <div className="row gap-3">
-                    <Avatar name={u.name} tone={u.role === 'admin' ? 'violet' : 'sky'} />
-                    <strong>{u.name}</strong>
-                    {u.id === s.viewerId && <Label>我</Label>}
-                  </div>
-                </td>
-                <td>
-                  <Label tone={u.role === 'admin' ? 'purple' : 'muted'}>{roles[u.role]}</Label>
-                </td>
-                <td>
-                  {u.role === 'admin' ? '全部项目' : s.projects.find((p) => p.id === u.project)?.name || '—'}
-                </td>
-                <td>{stamp(u.created, true)}</td>
-                <td>
-                  <Label tone={u.enabled ? 'green' : 'orange'} dot>
-                    {u.enabled ? '已启用' : '已暂停'}
-                  </Label>
-                </td>
-                <td>
-                  <B variant="ghost" size="sm" onClick={() => pop('account', u.id)}>
-                    管理
-                  </B>
-                </td>
-              </tr>
-            ))}
-          </Table>
-        ) : (
-          <Empty title="没有符合条件的用户" />
-        )}
-      </Box>
+      <Suspense
+        fallback={
+          <div className="live-loading" role="status">
+            载入用户管理…
+          </div>
+        }
+      >
+        <IdentityHub>
+          <div className="live-filters">
+            <SearchBox value={query} onChange={set} placeholder="搜索用户名" />
+            <Select label="角色" value={role} options={{ '': '全部角色', ...roles }} onChange={select} />
+            <Select
+              label="项目"
+              value={project}
+              options={{ '': '全部项目', ...options(s.projects) }}
+              onChange={pick}
+            />
+            <Select
+              label="状态"
+              value={status}
+              options={{ '': '全部状态', on: '已启用', off: '已暂停' }}
+              onChange={filter}
+            />
+          </div>
+          <Box>
+            {list.length ? (
+              <Table columns={['用户', '角色', '所属项目', '创建时间', '状态', '操作']}>
+                {list.map((u) => (
+                  <tr key={u.id}>
+                    <td>
+                      <div className="row gap-3">
+                        <Avatar name={u.name} tone={u.role === 'admin' ? 'violet' : 'sky'} />
+                        <strong>{u.name}</strong>
+                        {u.id === s.viewerId && <Label>我</Label>}
+                      </div>
+                    </td>
+                    <td>
+                      <Label tone={u.role === 'admin' ? 'purple' : 'muted'}>{roles[u.role]}</Label>
+                    </td>
+                    <td>
+                      {u.role === 'admin'
+                        ? '全部项目'
+                        : s.projects.find((p) => p.id === u.project)?.name || '—'}
+                    </td>
+                    <td>{stamp(u.created, true)}</td>
+                    <td>
+                      <Label tone={u.enabled ? 'green' : 'orange'} dot>
+                        {u.enabled ? '已启用' : '已暂停'}
+                      </Label>
+                    </td>
+                    <td>
+                      <B variant="ghost" size="sm" onClick={() => pop('account', u.id)}>
+                        管理
+                      </B>
+                    </td>
+                  </tr>
+                ))}
+              </Table>
+            ) : (
+              <Empty title="没有符合条件的用户" />
+            )}
+          </Box>
+        </IdentityHub>
+      </Suspense>
     </>
   )
 }
@@ -194,6 +216,7 @@ export function AccountForm() {
   const [project, pick] = useState(u?.project || s.project),
     [enabled, toggle] = useState(u?.enabled ?? true)
   const { busy, run } = useAction()
+  const [assist, show] = useState(false)
   if (u?.id === s.viewerId)
     return (
       <Overlay title="我的账号">
@@ -202,6 +225,12 @@ export function AccountForm() {
           <B onClick={() => workspace('profile')}>前往个人设置</B>
         </div>
       </Overlay>
+    )
+  if (u && assist)
+    return (
+      <Suspense fallback={null}>
+        <Assistance user={u} back={() => show(false)} />
+      </Suspense>
     )
   return (
     <Overlay title={u ? '管理用户' : '新建用户'} subtitle={u?.name} width={484}>
@@ -241,16 +270,29 @@ export function AccountForm() {
             <Select label="所属项目" value={project} onChange={pick} options={options(s.projects)} />
           </Field>
         )}
-        <Input
-          label={u ? '重置密码' : '初始密码'}
-          name="password"
-          type="password"
-          minLength={12}
-          maxLength={256}
-          required={!u}
-          autoComplete="new-password"
-          placeholder={u ? '留空则保留现有密码' : '至少 12 位'}
-        />
+        {!u && (
+          <Input
+            label="初始密码"
+            name="password"
+            type="password"
+            minLength={12}
+            maxLength={256}
+            required
+            autoComplete="new-password"
+            placeholder="至少 12 位"
+          />
+        )}
+        {u && u.role !== 'admin' && (
+          <Row
+            name="登录安全"
+            desc="退出设备，或签发一次性找回码。"
+            side={
+              <B variant="border" size="sm" onClick={() => show(true)} disabled={busy}>
+                协助用户
+              </B>
+            }
+          />
+        )}
         <Row
           name="允许登录"
           desc={enabled ? '账号启用中' : '保存后将立即退出所有设备'}
@@ -271,9 +313,14 @@ export function Projects() {
         title="项目与预算"
         sub="月度预算、成员权限和上游范围按项目隔离。"
         action={
-          <B icon={Plus} onClick={() => pop('project')}>
-            新建项目
-          </B>
+          <>
+            <B icon={Settings2} variant="border" onClick={() => workspace('accounts/groups')}>
+              策略模板
+            </B>
+            <B icon={Plus} onClick={() => pop('project')}>
+              新建项目
+            </B>
+          </>
         }
       />
       <div className="live-filters">
@@ -447,6 +494,7 @@ export function ProjectForm() {
   const [enabled, toggle] = useState(p?.enabled ?? true),
     [prepaid, setPrepaid] = useState(r?.prepaid ?? false),
     [protect, change] = useState(r?.protection || rulesDefault)
+  const [capacity, setCapacity] = useState<Capacity>(r?.capacity || {})
   const [models, setModels] = useState(r?.models || []),
     [windows, setWindows] = useState(budgetValues(r?.windows)),
     [perKey, limit] = useState(budgetValues(r?.perKey))
@@ -468,6 +516,7 @@ export function ProjectForm() {
               rpm: Number(f.get('rpm')),
               parallel: Number(f.get('parallel')),
               protection: protect,
+              capacity,
               perKey: cleaned(perKey),
               windows: cleaned(windows, 'month'),
             })
@@ -519,6 +568,7 @@ export function ProjectForm() {
             <WindowsEditor values={perKey} set={limit} />
           </div>
         </details>
+        <CapacityPanel value={capacity} onChange={setCapacity} usage={p?.capacityUsage} project />
         <details className="live-detail" open={popup?.value === 'protection'}>
           <summary>渠道、来源与输入保护</summary>
           <ProtectionEditor p={protect} change={change} />
@@ -532,12 +582,44 @@ export function Keys() {
     [project, filter] = useState(inAdmin ? '' : s.project),
     [query, set] = useState(''),
     [group, pick] = useState('active')
+  const [selected, mark] = useState<string[]>([])
+  const [status, match] = useState('')
+  const stateOf = (k: (typeof s.keys)[number]) => {
+    const p = s.projects.find((x) => x.id === k.project)
+    if (k.revoked) return '已撤销'
+    if (k.expires && k.expires <= s.clock) return '已到期'
+    if (!k.enabled) return '已暂停'
+    if (!p?.enabled || (p.rules.expires && p.rules.expires <= s.clock)) return '项目不可用'
+    if (k.capacityUsage?.open === false || p.capacityUsage?.open === false) return '时段外'
+    if (depleted(k.capacityUsage) || depleted(p.capacityUsage)) return '次数已用完'
+    return '使用中'
+  }
+  const statusOptions = {
+    '': '全部状态',
+    使用中: '使用中',
+    已暂停: '已暂停',
+    已到期: '已到期',
+    临近到期: '7 天内到期',
+    时段外: '时段外',
+    次数已用完: '次数已用完',
+    项目不可用: '项目不可用',
+    未使用: '从未调用',
+  }
   const list = s.keys.filter(
     (k) =>
       (!project || k.project === project) &&
-      (!query || (k.name + k.prefix).toLowerCase().includes(query.toLowerCase())) &&
+      (!query ||
+        [k.name, k.prefix, ...k.models].some((x) => x.toLowerCase().includes(query.toLowerCase().trim()))) &&
+      (group === 'old' ||
+        !status ||
+        (status === '临近到期'
+          ? k.expires && k.expires > s.clock && k.expires <= s.clock + 604800000
+          : status === '未使用'
+            ? !k.lastUsed
+            : stateOf(k) === status)) &&
       Boolean(k.revoked) === (group === 'old'),
   )
+  const picked = list.filter((k) => selected.includes(k.id))
   return (
     <>
       <PageTitle
@@ -549,6 +631,11 @@ export function Keys() {
               接入指南
             </B>
             {!readOnly && (
+              <B variant="border" icon={Layers3} onClick={() => pop('key', 'bulk', project || s.project)}>
+                批量创建
+              </B>
+            )}
+            {!readOnly && (
               <B icon={Plus} onClick={() => pop('key', undefined, project || s.project)}>
                 新建密钥
               </B>
@@ -558,17 +645,47 @@ export function Keys() {
       />
       {!inAdmin && <BaseStrip />}
       <div className="live-filters">
-        <SearchBox value={query} onChange={set} placeholder="搜索名称或密钥前缀" />
+        <SearchBox
+          value={query}
+          onChange={(v) => {
+            set(v)
+            mark([])
+          }}
+          placeholder="搜索名称、前缀或模型"
+        />
+        {group === 'active' && (
+          <Select
+            label="筛选密钥"
+            value={status}
+            onChange={(v) => {
+              mark([])
+              match(v)
+            }}
+            options={statusOptions}
+          />
+        )}
         {inAdmin && (
           <Select
             label="项目"
             value={project}
-            onChange={filter}
+            onChange={(v) => {
+              filter(v)
+              mark([])
+            }}
             options={{ '': '全部项目', ...options(s.projects) }}
           />
         )}
-        <Seg name="密钥状态" value={group} onChange={pick} options={{ active: '当前密钥', old: '已撤销' }} />
+        <Seg
+          name="密钥状态"
+          value={group}
+          onChange={(v) => {
+            pick(v)
+            mark([])
+          }}
+          options={{ active: '当前密钥', old: '已撤销' }}
+        />
       </div>
+      {group === 'active' && !readOnly && <KeySelection rows={picked} select={mark} choices={list} />}
       <Box>
         {list.length ? (
           <Table
@@ -584,17 +701,45 @@ export function Keys() {
             ]}
           >
             {list.map((k) => {
-              const expired = !!k.expires && k.expires <= s.clock,
-                ok = !k.revoked && !expired && k.enabled
+              const state = stateOf(k),
+                ok = state === '使用中',
+                info = limitInfo(k),
+                checked = selected.includes(k.id)
               return (
                 <tr key={k.id}>
                   <td>
-                    <div className="row gap-3">
-                      <KeyRound size={18} />
+                    <div className="key-label">
+                      {!readOnly && !k.revoked ? (
+                        <input
+                          type="checkbox"
+                          aria-label={'选择 ' + k.name}
+                          checked={checked}
+                          disabled={
+                            !checked &&
+                            (picked.length >= 100 || (!!picked.length && picked[0].project !== k.project))
+                          }
+                          onChange={(e) =>
+                            mark(
+                              e.currentTarget.checked
+                                ? [...selected, k.id]
+                                : selected.filter((id) => id !== k.id),
+                            )
+                          }
+                        />
+                      ) : (
+                        <KeyRound size={18} />
+                      )}
                       <div>
                         <strong>{k.name}</strong>
                         <small className="live-code">{k.prefix}••••••</small>
                       </div>
+                      {!readOnly && !k.revoked && (
+                        <IconBtn
+                          label={'沿用 ' + k.name + ' 的配置'}
+                          icon={CopyPlus}
+                          onClick={() => pop('key', k.id, 'clone')}
+                        />
+                      )}
                     </div>
                   </td>
                   {inAdmin && (
@@ -602,9 +747,10 @@ export function Keys() {
                   )}
                   <td>
                     <Label tone={ok ? 'green' : 'orange'} dot>
-                      {k.revoked ? '已撤销' : expired ? '已到期' : ok ? '使用中' : '已暂停'}
+                      {state}
                     </Label>
                     {!!k.graceUntil && k.graceUntil > s.clock && <small>轮换过渡中</small>}
+                    {!!info && <small>{info}</small>}
                   </td>
                   <td>
                     {money(k.spent)} / {k.budget == null ? '不限' : money(k.budget)}
@@ -663,102 +809,167 @@ export function Keys() {
 }
 export function KeyForm() {
   const { s, popup, pop, dismiss } = useSite(),
-    k = s.keys.find((x) => x.id === popup?.id)
+    source = s.keys.find((x) => x.id === popup?.id),
+    clone = popup?.value === 'clone',
+    k = clone ? undefined : source
   const { busy, run } = useAction()
-  const [project, pick] = useState(k?.project || popup?.value || s.project),
-    [period, select] = useState(k?.period || 'month')
-  const [models, setModels] = useState(k?.models || []),
-    [expiry, setExpiry] = useState(k?.expires ? day(k.expires) : ''),
+  const [issued, deliver] = useState<Issued[]>([])
+  const [multiple, setMultiple] = useState(popup?.id === 'bulk')
+  const [labels, setLabels] = useState('')
+  const names = labels
+    .split(/\r?\n/g)
+    .map((n) => n.trim())
+    .filter(Boolean)
+  const [capacity, setCapacity] = useState<Capacity>(source?.capacity || {})
+  const [project, pick] = useState(source?.project || popup?.value || s.project),
+    [period, select] = useState(source?.period || 'month')
+  const [models, setModels] = useState(source?.models || []),
+    [expiry, setExpiry] = useState(source?.expires ? day(source.expires) : ''),
     [enabled, toggle] = useState(k?.enabled ?? true)
-  const [windows, setWindows] = useState(budgetValues(k?.windows)),
-    [caps, setCaps] = useState(budgetValues(k?.modelCaps))
+  const [windows, setWindows] = useState(budgetValues(source?.windows)),
+    [caps, setCaps] = useState(budgetValues(source?.modelCaps))
   const p = s.projects.find((p) => p.id === project),
     allowed = s.models.filter((m) => !p?.rules.models.length || p.rules.models.includes(m.id))
+  if (issued.length) return <IssuedKeys rows={issued} />
   return (
     <Overlay
-      title={k ? '管理密钥' : '新建密钥'}
-      sheet
-      width={506}
-      subtitle={k ? k.prefix + '••••••' : '只在创建完成时显示一次完整密钥。'}
+      title={k ? '管理密钥' : multiple ? '批量创建密钥' : '新建密钥'}
+      width={960}
+      className="key-control"
+      close={() => {
+        if (!busy) dismiss()
+      }}
+      subtitle={
+        k
+          ? k.prefix + '••••••'
+          : clone
+            ? '已沿用 ' + source?.name + ' 的配置，新密钥将单独计量。'
+            : '仅在创建完成时显示一次完整密钥。'
+      }
     >
       <Form
         busy={busy}
-        submit={k ? '保存变更' : '创建密钥'}
+        submit={k ? '保存变更' : multiple ? '创建 ' + names.length + ' 把密钥' : '创建密钥'}
+        disabled={multiple && (!names.length || names.length > 25 || names.length !== new Set(names).size)}
         onSubmit={(d) =>
           run(
             async () => {
-              const result = await api<{ id: string; token?: string }>(k ? 'keys/' + k.id : 'keys', {
-                name: d.get('name'),
-                version: k?.version || 0,
-                project,
-                budget: d.get('budget'),
-                period,
-                models,
-                expires: endDate(expiry),
-                enabled,
-                rpm: Number(d.get('rpm')),
-                parallel: Number(d.get('parallel')),
-                windows: cleaned(windows, period),
-                modelCaps: Object.fromEntries(
-                  Object.entries(cleaned(caps)).filter(([id]) => !models.length || models.includes(id)),
-                ),
-              })
-              if (result.token) pop('secret', result.token, '密钥已创建')
+              const result = await api<{ id: string; token?: string; keys?: Issued[] }>(
+                k ? 'keys/' + k.id : multiple ? 'keys/bulk' : 'keys',
+                {
+                  ...(multiple ? { action: 'create', names } : { name: d.get('name') }),
+                  capacity,
+                  version: k?.version || 0,
+                  project,
+                  budget: d.get('budget'),
+                  period,
+                  models,
+                  expires: endDate(expiry),
+                  enabled,
+                  rpm: Number(d.get('rpm')),
+                  parallel: Number(d.get('parallel')),
+                  windows: cleaned(windows, period),
+                  modelCaps: Object.fromEntries(
+                    Object.entries(cleaned(caps)).filter(([id]) => !models.length || models.includes(id)),
+                  ),
+                },
+              )
+              if (result.keys) deliver(result.keys)
+              else if (result.token) pop('secret', result.token, '密钥已创建')
               else dismiss()
             },
             k ? '密钥已更新' : '',
           )
         }
       >
-        <Input
-          label="密钥名称"
-          name="name"
-          defaultValue={k?.name}
-          placeholder="例如 智能助手生产环境"
-          required
-          maxLength={96}
-        />
-        <Field label="所属项目">
-          <Select
-            label="所属项目"
-            value={project}
-            onChange={(p) => {
-              pick(p)
-              setModels([])
-              setCaps({})
-            }}
-            disabled={!!k || s.projects.length === 1}
-            options={options(s.projects)}
-          />
-        </Field>
-        <div className="live-fields">
-          <Input
-            label="预算 · USD"
-            name="budget"
-            inputMode="decimal"
-            placeholder="留空不另设限制"
-            defaultValue={decimal(k?.budget)}
-          />
-          <Field label="重置周期">
-            <Select label="重置周期" value={period} options={periods} onChange={select} />
-          </Field>
-        </div>
-        <Field label="到期日">
-          <ExpiryPicker value={expiry} onChange={setExpiry} />
-        </Field>
-        <Field label="模型权限" hint="仅能使用项目允许的模型。">
-          <Choices label="模型权限" options={options(allowed)} selected={models} change={setModels} />
-        </Field>
-        {k && (
-          <Row
-            name="启用密钥"
-            desc="可临时暂停，恢复后无需更换密钥。"
-            side={<Toggle label="启用密钥" on={enabled} change={toggle} />}
-          />
-        )}
-        <details className="live-detail">
-          <summary>频率、并发和子预算</summary>
+        <div className="key-control-fields">
           <div className="stack">
+            {k ? (
+              <div className="key-controls-heading">
+                <Fingerprint size={17} />
+                <b>用途与权限</b>
+              </div>
+            ) : (
+              <Seg
+                name="发放方式"
+                value={multiple ? 'bulk' : 'one'}
+                onChange={(v) => setMultiple(v === 'bulk')}
+                options={{ one: '单把密钥', bulk: '批量创建' }}
+              />
+            )}
+            {multiple ? (
+              <Field
+                label="密钥名称，每行一个"
+                hint={
+                  names.length !== new Set(names).size
+                    ? '请先移除重复名称'
+                    : names.length + ' / 25 把，共用下方配置，每把密钥单独计算预算与次数。'
+                }
+              >
+                <textarea
+                  className="entry"
+                  aria-label="批量密钥名称"
+                  rows={4}
+                  maxLength={2600}
+                  value={labels}
+                  onChange={(e) => setLabels(e.target.value)}
+                  placeholder={'智能助手 · 生产环境\n智能助手 · 测试环境'}
+                />
+              </Field>
+            ) : (
+              <Input
+                label="密钥名称"
+                name="name"
+                defaultValue={clone ? source?.name + ' · 副本' : k?.name}
+                placeholder="例如 智能助手生产环境"
+                required
+                maxLength={96}
+              />
+            )}
+            <Field label="所属项目">
+              <Select
+                label="所属项目"
+                value={project}
+                onChange={(p) => {
+                  pick(p)
+                  setModels([])
+                  setCaps({})
+                }}
+                disabled={!!k || s.projects.length === 1}
+                options={options(s.projects)}
+              />
+            </Field>
+            <div className="live-fields">
+              <Input
+                label="预算 · USD"
+                name="budget"
+                inputMode="decimal"
+                placeholder="留空不另设限制"
+                defaultValue={decimal(source?.budget)}
+              />
+              <Field label="重置周期">
+                <Select label="重置周期" value={period} options={periods} onChange={select} />
+              </Field>
+            </div>
+            <Field label="到期日">
+              <ExpiryPicker value={expiry} onChange={setExpiry} />
+            </Field>
+            <Field label="模型权限" hint="仅能使用项目允许的模型。">
+              <Choices label="模型权限" options={options(allowed)} selected={models} change={setModels} />
+            </Field>
+            {k && (
+              <Row
+                name="启用密钥"
+                desc="可临时暂停，恢复后无需更换密钥。"
+                side={<Toggle label="启用密钥" on={enabled} change={toggle} />}
+              />
+            )}
+          </div>
+          <div className="stack">
+            <div className="key-controls-heading">
+              <Gauge size={17} />
+              <b>用量控制</b>
+            </div>
             <div className="live-fields">
               <Input
                 label="每分钟请求数"
@@ -766,7 +977,7 @@ export function KeyForm() {
                 type="number"
                 min={1}
                 max={100000}
-                defaultValue={k?.rpm || 60}
+                defaultValue={source?.rpm || 60}
               />
               <Input
                 label="并发上限"
@@ -774,39 +985,53 @@ export function KeyForm() {
                 type="number"
                 min={1}
                 max={256}
-                defaultValue={k?.parallel || 8}
+                defaultValue={source?.parallel || 8}
               />
             </div>
-            <b>附加周期上限</b>
-            <WindowsEditor values={windows} set={setWindows} skip={period} />
-            <b>单个模型预算 · USD</b>
-            <div className="live-fields">
-              {allowed
-                .filter((m) => !models.length || models.includes(m.id))
-                .map((m) => (
-                  <Input
-                    key={m.id}
-                    label={m.name}
-                    v={caps[m.id] ?? ''}
-                    change={(v) => setCaps({ ...caps, [m.id]: v })}
-                    inputMode="decimal"
-                    placeholder="不限"
-                  />
-                ))}
+            <CapacityPanel value={capacity} onChange={setCapacity} usage={k?.capacityUsage} />
+            <details className="live-detail cap-edit">
+              <summary>附加预算与模型子预算</summary>
+              <div className="stack">
+                <b>附加周期上限</b>
+                <WindowsEditor values={windows} set={setWindows} skip={period} />
+                <b>单个模型预算 · USD</b>
+                <div className="live-fields">
+                  {allowed
+                    .filter((m) => !models.length || models.includes(m.id))
+                    .map((m) => (
+                      <Input
+                        key={m.id}
+                        label={m.name}
+                        v={caps[m.id] ?? ''}
+                        change={(v) => setCaps({ ...caps, [m.id]: v })}
+                        inputMode="decimal"
+                        placeholder="不限"
+                      />
+                    ))}
+                </div>
+              </div>
+            </details>
+            <div className="key-flag">
+              <CalendarClock size={16} />
+              {p?.name} · {s.zone}
             </div>
+            <Hint>
+              {p?.rules.rpm ? '项目合计每分钟最多 ' + p.rules.rpm + ' 次请求。' : ''}
+              密钥还受项目统一限制。留空表示沿用项目范围，预算填 0 时只能使用免费模型。
+            </Hint>
+            {k?.graceUntil && k.graceUntil > s.clock ? (
+              <Row
+                name="旧密钥过渡中"
+                desc={'已使用 ' + (k.graceUses || 0) + ' 次，将于 ' + stamp(k.graceUntil, true) + ' 失效'}
+                side={
+                  <B size="sm" variant="dangerSoft" onClick={() => pop('retire', k.id)}>
+                    提前结束
+                  </B>
+                }
+              />
+            ) : null}
           </div>
-        </details>
-        {k?.graceUntil && k.graceUntil > s.clock ? (
-          <Row
-            name="旧密钥过渡中"
-            desc={'已使用 ' + (k.graceUses || 0) + ' 次，将于 ' + stamp(k.graceUntil, true) + ' 失效'}
-            side={
-              <B size="sm" variant="dangerSoft" onClick={() => pop('retire', k.id)}>
-                提前结束
-              </B>
-            }
-          />
-        ) : null}
+        </div>
       </Form>
     </Overlay>
   )

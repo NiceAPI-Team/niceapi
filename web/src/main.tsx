@@ -42,7 +42,7 @@ class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean 
 const Shell = lazy(() => import('./shell').then((m) => ({ default: m.Shell })))
 const shellViews = screens(() => import('./shell'))
 const Inbox = shellViews('Inbox')
-const SearchPanel = shellViews('SearchPanel')
+const SearchPanel = screens(() => import('./command'))('Command')
 const sharedViews = screens(() => import('./common'))
 const Login = sharedViews('Login')
 const Info = sharedViews('Info')
@@ -85,6 +85,7 @@ const Assign = walletViews('Assign')
 const Deposit = walletViews('Deposit')
 const rewardsViews = screens(() => import('./rewards'))
 const IssueCode = rewardsViews('IssueCode')
+const Voucher = screens(() => import('./finance-vouchers'))('Voucher')
 const Rewards = rewardsViews('Rewards')
 const Transfer = rewardsViews('Transfer')
 const JoinPage = rewardsViews('JoinPage')
@@ -98,6 +99,7 @@ const Prices = pricesViews('Prices')
 const Versions = pricesViews('Versions')
 const calendarViews = screens(() => import('./calendar'))
 const PriceForm = calendarViews('PriceForm')
+const Agreements = lazy(() => import('./agreements'))
 const Simulator = screens(() => import('./simulator'))('Simulator')
 const Calendar = calendarViews('Calendar')
 const ReleaseDetail = calendarViews('ReleaseDetail')
@@ -107,6 +109,9 @@ const importsViews = screens(() => import('./imports'))
 const Imports = importsViews('Imports')
 const catalogViews = screens(() => import('./catalog'))
 const Catalog = catalogViews('Catalog')
+const GithubReturn = screens(() => import('./identity-github'))('GithubReturn')
+const Market = screens(() => import('./market'))('Market')
+const ModelCardForm = screens(() => import('./model-card'))('ModelCardForm')
 const EditModel = catalogViews('EditModel')
 const routingViews = screens(() => import('./routing'))
 const Routing = routingViews('Routing')
@@ -129,7 +134,7 @@ function Pane() {
     case 'profile':
       return <ProfilePage />
     case 'start':
-      return <Docs />
+      return <Docs key={target} />
     case 'lab':
       return <Lab key={s.project + target} />
     case 'batch':
@@ -174,7 +179,7 @@ function Pane() {
       if (inAdmin) return <Plans />
       break
     case 'models':
-      return <Catalog />
+      return inAdmin ? <Catalog /> : <Market key={s.project} />
     case 'prices':
       if (inAdmin) return <Prices key={s.user?.id} />
       break
@@ -190,7 +195,9 @@ function Public() {
   return (
     <main className="public-page">
       <div className="wrap">
-        {['join', 'enroll'].includes(base) ? (
+        {base === 'github' ? (
+          <GithubReturn />
+        ) : ['join', 'enroll'].includes(base) ? (
           <JoinPage />
         ) : base === 'status' ? (
           <PublicStatus />
@@ -201,16 +208,7 @@ function Public() {
         ) : base === 'plugins' ? (
           <PublicPlugins />
         ) : base === 'models' ? (
-          <>
-            <div className="public-intro">
-              <div>
-                <small>MODELS</small>
-                <h1>模型广场</h1>
-                <p>复制模型名和接口地址，也可以先在线体验。</p>
-              </div>
-            </div>
-            <Catalog outside />
-          </>
+          <Market outside />
         ) : (
           <Empty title="页面不可用" />
         )}
@@ -229,8 +227,9 @@ function Layers() {
     case 'fund':
       return <Fund />
     case 'invite':
-    case 'voucher':
       return <IssueCode />
+    case 'voucher':
+      return <Voucher />
     case 'transfer':
       return <Transfer />
     case 'balance':
@@ -258,6 +257,8 @@ function Layers() {
       return <Calendar />
     case 'release':
       return <ReleaseDetail />
+    case 'agreements':
+      return <Agreements />
     case 'simulator':
       return <Simulator />
     case 'price':
@@ -291,6 +292,8 @@ function Layers() {
       return <Inbox />
     case 'tour':
       return <Tour />
+    case 'modelCard':
+      return <ModelCardForm />
     case 'model':
       return <ModelDetail />
     default:

@@ -24,6 +24,11 @@ fn profile(db: &Store, user: &Session) -> Result<V> {
     if let V::Object(data) = db.setting(&format!("profile:{}", user.id))? {
         v.as_object_mut().unwrap().extend(data)
     }
+    // A reassigned account can still have its old project saved. Fall back to
+    // its current assignment so unrelated profile edits do not resubmit it.
+    if !user.is_admin() && v["project"].as_str() != user.project.as_deref() {
+        v["project"] = json!("");
+    }
     Ok(v)
 }
 fn set_profile(db: &Store, s: &Session, d: &V) -> Result<V> {
@@ -86,64 +91,14 @@ fn set_profile(db: &Store, s: &Session, d: &V) -> Result<V> {
     )?;
     Ok(next)
 }
-fn homepage(db: &Store) -> Result<V> {
-    let v = db.setting("landingPage")?;
-    Ok(if v.is_null() {
-        json!({"version":0,"published":false,"name":"","intro":"","notice":"","models":[]})
-    } else {
-        v
-    })
+pub(crate) fn homepage(db: &Store) -> Result<V> {
+    crate::site::settings(db)
 }
 fn set_home(db: &Store, s: &Session, d: &V) -> Result<V> {
-    let old = homepage(db)?;
-    catalog::revision(&old, d)?;
-    let names = strings(&d["models"], 36)?;
-    let mut v = json!({"published":flag(d,"published",false)?,"version":old["version"].as_i64().unwrap_or(0)+1,"models":names,"updated":now()});
-    for name in names {
-        if v["published"] == true
-            && !db.exists(
-                "SELECT 1 FROM models WHERE name=? AND enabled AND NOT archived",
-                [name],
-            )?
-        {
-            return Err(Error::invalid("仅允许展示已启用的模型"));
-        }
-    }
-    for (key, len) in [("name", 36), ("intro", 140), ("notice", 260)] {
-        let input = d[key].as_str().unwrap_or("").trim();
-        if input.chars().count() > len || input.chars().any(char::is_control) {
-            return Err(Error::invalid("首页文案过长或包含控制字符"));
-        }
-        v[key] = json!(crate::status::clean(input, len)?);
-    }
-    db.set("landingPage", &v)?;
-    db.audit(
-        &s.name,
-        "site.update",
-        "home",
-        json!({"published":v["published"]}),
-    )?;
-    Ok(v)
+    crate::site::save(db, s, d)
 }
 fn public_site(db: &Store) -> Result<V> {
-    let site = homepage(db)?;
-    let mut models = vec![];
-    if site["published"] != true {
-        return Ok(json!({"name":"","intro":"","notice":"","models":[]}));
-    }
-    let live = catalog::live_channels(db)?;
-    for name in strings(&site["models"], 36)? {
-        if let Ok(m) = catalog::get(db, &name)
-            && m["enabled"] == true
-        {
-            let mut v = catalog::public_model(&m, &live, &V::Null);
-            v["price"] = m["rate"].clone();
-            models.push(v)
-        }
-    }
-    Ok(
-        json!({"name":site["name"],"notice":site["notice"],"intro":site["intro"],"models":models,"clock":now()}),
-    )
+    crate::site::public(db)
 }
 fn state(db: &Store, app: &App, s: &Session) -> Result<V> {
     let root = s.is_admin();
@@ -153,7 +108,13 @@ fn state(db: &Store, app: &App, s: &Session) -> Result<V> {
     for mut m in catalog::models(db)? {
         if root {
             let summary = catalog::public_model(&m, &live, &V::Null);
-            for k in ["available", "contextLimit", "routingPreferences"] {
+            for k in [
+                "available",
+                "contextLimit",
+                "routingPreferences",
+                "blocked",
+                "endpoints",
+            ] {
                 m[k] = summary[k].clone();
             }
             catalog.push(m)
@@ -167,11 +128,21 @@ fn state(db: &Store, app: &App, s: &Session) -> Result<V> {
             ))
         }
     }
+    if !root {
+        crate::agreements::annotate(db, s.project(), &mut catalog)?;
+    }
+    for m in &mut catalog {
+        crate::market::attach(db, m)?;
+    }
     let scope = if root { None } else { s.project.as_deref() };
     let mut v = json!({"clock":now(),"date":date(now(),db.zone),"zone":db.zone.name(),"demo":app.cfg.demo,"maxBody":app.cfg.limit,
         "viewerId":s.id,"user":s.user(),"profile":profile(db,s)?,"projects":access::projects(db,s)?,"keys":access::keys(db,s)?,"models":catalog,
         "rewards":rewards::state(db,s)?,"hasReview":db.exists("SELECT 1 FROM requests WHERE status='review' AND (?1 IS NULL OR project=?1)",[scope])?,
         "hasRequests":db.exists("SELECT 1 FROM requests WHERE ?1 IS NULL OR project=?1",[scope])?,"desk":crate::reports::desk(db,scope)?});
+    v["bulletins"] = crate::site::inbox(db, s)?;
+    if s.role == "member" {
+        v["reminders"] = crate::site::reminders(db, s, &v)?;
+    }
     if root {
         v["channels"] = json!(catalog::channels(db)?);
         v["health"] = app.routes.health();
@@ -179,7 +150,7 @@ fn state(db: &Store, app: &App, s: &Session) -> Result<V> {
         v["openAlerts"]=json!(db.scalar("SELECT count(*) FROM incidents WHERE resolved IS NULL AND owner IS NULL AND muted IS NULL",[])?);
         v["draftCount"] = json!(db.scalar("SELECT count(*) FROM model_drafts", [])?);
         v["depositQueue"] = json!(db.scalar(
-            "SELECT count(*) FROM deposits WHERE status IN ('pending','review')",
+            "SELECT (SELECT count(*) FROM deposits WHERE status IN ('pending','review'))+(SELECT count(DISTINCT f.deposit) FROM finance_creem_cases f JOIN deposits d ON d.id=f.deposit WHERE f.status='open' AND d.status NOT IN ('pending','review'))",
             []
         )?);
         v["site"] = homepage(db)?;
@@ -195,6 +166,7 @@ fn read(db: &Store, app: &App, s: &Session, p: &str, q: &Query) -> Result<V> {
     s.scope(project)?;
     match p {
         "state" => return state(db, app, s),
+        "site/news" => return crate::site::inbox(db, s),
         "profile" => return profile(db, s),
         "security" => return mfa::info(db, s),
         "projects" => return Ok(json!(access::projects(db, s)?)),
@@ -211,7 +183,8 @@ fn read(db: &Store, app: &App, s: &Session, p: &str, q: &Query) -> Result<V> {
             );
         }
         "commerce" | "wallet" => {
-            return commerce::detail(db, s, project, crate::checkout::mode(app));
+            let compact = q.get("compact").is_some_and(|v| v == "1");
+            return commerce::detail(db, s, project, app, compact);
         }
         "deposits" => return commerce::deposits(db, s),
         "subscriptions" => return plans::timeline(db, s, project),
@@ -227,6 +200,10 @@ fn read(db: &Store, app: &App, s: &Session, p: &str, q: &Query) -> Result<V> {
             .unwrap_or(i64::MAX)
     };
     match p{
+        "diagnostics"=>crate::diagnostics::report(db,app),
+        "extensions"=>crate::extensions::overview(db),
+        "extensions/channels" => crate::extensions::channel_overview(db),
+        "pricing/agreements"=>crate::agreements::detail(db,project),
         "pricing"=>crate::pricing::history(db,q),
         _ if p.starts_with("pricing/")=>crate::pricing::detail(db,&p[8..]),
         "status-page"=>crate::status::settings(db),
@@ -285,6 +262,14 @@ pub(crate) fn simulate(db: &Store, app: &App, d: &V) -> Result<V> {
         .unwrap_or("");
     let qty = if m["rate"]["unit"] == "second" {
         number(d, "quantity", 5, 4, 30)?
+    } else if m["rate"]["mode"] == "metered" || m["rate"]["unit"] == "image" {
+        number(
+            d,
+            "quantity",
+            1,
+            1,
+            m["rate"]["maxQuantity"].as_i64().unwrap_or(1),
+        )?
     } else {
         1
     };
@@ -320,7 +305,11 @@ fn write(db: &Store, app: &App, s: &Session, p: &str, d: &V) -> Result<V> {
     }
     match p {
         "profile" => return set_profile(db, s, d),
+        "profile/reminders" => return crate::site::save_reminders(db, s, d),
+        "site/news" => return crate::site::acknowledge(db, s, d),
+        "keys/bulk" => return crate::capacity::bulk(db, s, d),
         "redeem" => return commerce::redeem(db, s, d),
+        "finance/return" => return crate::finance::return_plan(db, s, d),
         "deposits" => return commerce::deposit(db, s, d, None),
         "deposits/decide" => return commerce::decide(db, s, d),
         "purchase/preview" | "purchase/confirm" => {
@@ -351,8 +340,16 @@ fn write(db: &Store, app: &App, s: &Session, p: &str, d: &V) -> Result<V> {
             } else {
                 crate::error::number(d, "at", 0, 1, 253402300799999)?
             };
-            let selected = crate::tariff::select(&rate, ts, flag(d, "batch", false)?)?;
+            let mut selected = crate::tariff::select(&rate, ts, flag(d, "batch", false)?)?;
+            if !s.is_admin() || d["project"].is_string() {
+                let project = d["project"].as_str().unwrap_or_else(|| s.project());
+                s.scope(project)?;
+                crate::agreements::bind(db, project, text(d, "model", 160)?, ts, &mut selected)?;
+            }
             let mut bill = json!(money::invoice(&selected, usage)?);
+            if selected["agreement"].is_object() {
+                bill["agreement"] = selected["agreement"].clone();
+            }
             if selected["priceWindow"].is_string() {
                 bill["priceWindow"] = selected["priceWindow"].clone();
                 bill["timeZone"] = selected["timeZone"].clone();
@@ -367,12 +364,22 @@ fn write(db: &Store, app: &App, s: &Session, p: &str, d: &V) -> Result<V> {
     }
     s.admin()?;
     match p {
+        "models/card" => crate::market::publish(db, &s.name, d),
+        "finance/policy" | "finance/decide" | "finance/void" => crate::finance::write(db, s, p, d),
+        "extensions/preview"
+        | "extensions/publish"
+        | "extensions/rollback"
+        | "extensions/channels/preview"
+        | "extensions/channels/apply" => crate::extensions::write(db, &s.name, p, d),
         "inventory/configure" => crate::inventory::configure(db, &s.name, d),
         "monitor/preview" | "monitor/configure" => {
             crate::monitor::configure(db, app, &s.name, d, p.ends_with("preview"))
         }
         "monitor/pause" | "monitor/ack" => {
             crate::monitor::pause(db, app, &s.name, d, p.ends_with("ack"))
+        }
+        "pricing/agreements/preview" | "pricing/agreements/publish" => {
+            crate::agreements::write(db, &s.name, d, p.ends_with("preview"))
         }
         "pricing/simulate" => crate::pricing::simulate(d),
         "pricing/preview" | "pricing/submit" | "pricing/cancel" | "pricing/ack" => {
@@ -405,6 +412,7 @@ fn write(db: &Store, app: &App, s: &Session, p: &str, d: &V) -> Result<V> {
         }
         "models/rollback" => catalog::restore(db, &s.name, d),
         "models/archive" => catalog::archive(db, &s.name, d),
+        "creem/catalog" | "creem/review" => crate::finance::creem::manage(db, app, s, p, d),
         "commerce" => commerce::save_policy(db, s, d, crate::checkout::mode(app)),
         "homepage" => set_home(db, s, d),
         "status-page/preview" | "status-page/publish" => {
@@ -452,6 +460,20 @@ pub async fn handle(
     let a = app.clone();
     let key = auth::cookie(h);
     let csrf = header(h, "x-csrf-token").unwrap_or_default().to_owned();
+    if !get && matches!(path, "market/compare" | "site/compare") {
+        let private = path == "market/compare";
+        return app
+            .db
+            .report(move |db| {
+                let s = if private {
+                    Some(auth::require(db, &key, Some(&csrf))?)
+                } else {
+                    None
+                };
+                Ok(Json(crate::market::compare(db, s.as_ref(), &d)?).into_response())
+            })
+            .await;
+    }
     if get && crate::reports::handles(path) {
         let p = path.to_owned();
         return app
@@ -461,6 +483,16 @@ pub async fn handle(
                 crate::reports::handle(db, &s, &p, &q)
             })
             .await;
+    }
+    if !get && matches!(path, "creem/start" | "creem/sync") {
+        let job = tokio::spawn(crate::finance::creem::resolve(
+            a,
+            key,
+            csrf,
+            d,
+            path == "creem/start",
+        ));
+        return Ok(Json(job.await.map_err(|_| Error::internal())??).into_response());
     }
     if !get && matches!(path, "checkout/start" | "checkout/sync") {
         let job = tokio::spawn(crate::checkout::resolve(

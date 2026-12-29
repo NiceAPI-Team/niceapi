@@ -1,17 +1,8 @@
-import { useState } from 'react'
-import {
-  Bell,
-  Plus,
-  RefreshCw,
-  ShieldCheck,
-  Network,
-  ArrowUpRight,
-  CloudDownload,
-  Settings2,
-} from 'lucide-react'
-import { useSite, useAction, useLoad, api } from './brain'
-import { Input, Form, LoadState } from './common'
-import { number, stamp, options, type Channel } from './data'
+import { lazy, useState } from 'react'
+import { Bell, RefreshCw, ShieldCheck, ArrowUpRight, Settings2 } from 'lucide-react'
+import { useSite, useAction, api } from './brain'
+import { Input, Form } from './common'
+import { number, options } from './data'
 import {
   PageTitle,
   B,
@@ -20,183 +11,88 @@ import {
   Overlay,
   Row,
   Select,
-  Label,
   Empty,
   Field,
   Logo,
-  SearchBox,
   Toggle,
   IconBtn,
   LinkBtn,
 } from './ui'
+import { PauseReview } from './extensions-impact'
 import { Table } from './access'
 import { MonitorList } from './monitor'
 import { Status } from './summary'
-const providers: Record<string, string> = {
-  openai: 'OpenAI 兼容',
-  anthropic: 'Anthropic',
-  gemini: 'Google Gemini',
-}
-type Catalog = {
-  channel: string
-  version: number
-  minutes: number
-  next?: number
-  checked?: number
-  revision: number
-  latency?: number
-  error?: string
-  models: string[]
-  added: string[]
-  removed: string[]
-  missing: string[]
-}
+import {
+  findTemplate,
+  templates,
+  TemplateInfo,
+  providers,
+  initialUrl,
+  credentialsName,
+  azureUrl,
+} from './extensions-providers'
+const ChannelList = lazy(() => import('./extensions-channels').then((m) => ({ default: m.Channels })))
+const InventoryPanel = lazy(() => import('./extensions-inventory').then((m) => ({ default: m.Inventory })))
+// The application shell already lazy-loads these exports. Keep the exported
+// values as ordinary components and split the expensive panels inside them.
 export function Channels() {
-  const { s, pop, workspace } = useSite()
-  const [q, set] = useState(''),
-    [vendor, pick] = useState(''),
-    [status, filter] = useState('')
-  const list = s.channels.filter(
-    (c) =>
-      (!vendor || vendor === c.provider) &&
-      (!status || status === (c.enabled ? 'on' : 'off')) &&
-      (c.name + ' ' + c.url).toLowerCase().includes(q.toLowerCase()),
-  )
-  return (
-    <>
-      <PageTitle
-        title="上游渠道"
-        sub="一个上游地址只配置一次。模型别名、渠道组合和采购价在模型管理里统一维护。"
-        action={
-          <>
-            <B variant="border" icon={Network} onClick={() => workspace('health')}>
-              服务监控
-            </B>
-            <B icon={Plus} onClick={() => pop('channel')}>
-              新增渠道
-            </B>
-          </>
-        }
-      />
-      <div className="live-filters">
-        <SearchBox value={q} onChange={set} placeholder="搜索渠道或上游地址" />
-        <Select label="上游协议" options={{ '': '全部协议', ...providers }} value={vendor} onChange={pick} />
-        <Select
-          label="渠道状态"
-          options={{ '': '全部状态', on: '已启用', off: '已暂停' }}
-          value={status}
-          onChange={filter}
-        />
-      </div>
-      <Box>
-        {list.length ? (
-          <Table columns={['渠道', '上游协议', '健康度', '并发', '模型', '超时', '操作']}>
-            {list.map((c) => {
-              const h = s.health[c.id],
-                models = s.models.filter((m) => m.lanes?.some((l) => l.channel === c.id))
-              return (
-                <tr key={c.id}>
-                  <td>
-                    <div className="row gap-3">
-                      <span className="icon-tile">
-                        <Network size={17} />
-                      </span>
-                      <div>
-                        <strong>{c.name}</strong>
-                        <small className="live-clip" style={{ maxWidth: 230 }} title={c.url}>
-                          {c.url}
-                        </small>
-                      </div>
-                    </div>
-                  </td>
-                  <td>{providers[c.provider]}</td>
-                  <td>
-                    <Status value={!c.enabled ? 'disabled' : h?.state || 'unknown'} />
-                  </td>
-                  <td>
-                    {h?.inFlight || 0} / {c.parallel}
-                  </td>
-                  <td>{models.length} 个</td>
-                  <td>{c.timeout} s</td>
-                  <td>
-                    <div className="row gap-2 justify-end">
-                      <IconBtn
-                        icon={Plus}
-                        label={'添加同服务商账号 ' + c.name}
-                        onClick={() => pop('pool', c.id)}
-                      />
-                      <B
-                        variant="ghost"
-                        size="sm"
-                        icon={CloudDownload}
-                        onClick={() => pop('inventory', c.id)}
-                      >
-                        拉取目录
-                      </B>
-                      <B size="sm" variant="border" onClick={() => pop('channel', c.id)}>
-                        配置
-                      </B>
-                    </div>
-                  </td>
-                </tr>
-              )
-            })}
-          </Table>
-        ) : (
-          <Empty
-            icon={Network}
-            title="暂无匹配的渠道"
-            action={
-              <B icon={Plus} onClick={() => pop('channel')}>
-                新增渠道
-              </B>
-            }
-          />
-        )}
-      </Box>
-      {s.demo && (
-        <div className="mt-4">
-          <Hint>演示环境只允许连接内置上游。可用已有渠道测试拉取目录、增删模型和切换策略。</Hint>
-        </div>
-      )}
-    </>
-  )
+  return <ChannelList />
+}
+export function Inventory() {
+  return <InventoryPanel />
 }
 export function ChannelForm() {
   const { s, popup, dismiss, pop } = useSite(),
     old = s.channels.find((v) => v.id === popup?.id)
-  const [provider, choose] = useState(old?.provider || 'openai'),
-    [url, setUrl] = useState(old?.url || (s.demo ? s.channels[0]?.url : '') || ''),
+  const preset = old || s.demo ? undefined : templates.find((t) => t.id === popup?.value)
+  const [provider, choose] = useState(old?.provider || preset?.provider || 'openai'),
+    [url, setUrl] = useState(old?.url || (s.demo ? s.channels[0]?.url : initialUrl(preset)) || ''),
     [enabled, toggle] = useState(old?.enabled ?? true)
-  const [noKey, skip] = useState(s.demo),
+  const [profile, mode] = useState(old?.limits.profile || preset?.profile || '')
+  const [quotaProject, setProject] = useState(old?.limits.quotaProject || '')
+  const azure = profile === 'azure' || profile === 'azure-entra'
+  const resolved = azure ? azureUrl(url) : url.trim()
+  const [noKey, skip] = useState(s.demo || profile === 'ollama'),
     [archiving, ask] = useState(false)
   const { busy, run } = useAction()
-  const changed = !old || old.url !== url.trim() || provider !== old.provider || !old.configured
-  const examples: Record<string, string> = {
-    openai: 'https://api.openai.com/v1',
-    anthropic: 'https://api.anthropic.com/v1',
-    gemini: 'https://generativelanguage.googleapis.com/v1beta',
-  }
+  const changed =
+    !old ||
+    old.url !== resolved ||
+    provider !== old.provider ||
+    !old.configured ||
+    profile !== (old.limits.profile || '') ||
+    quotaProject !== (old.limits.quotaProject || '')
+  const examples = Object.fromEntries(
+    templates.filter((t) => t.id === t.provider).map((t) => [t.provider, t.url]),
+  )
+  const template = findTemplate(provider, url, profile)
+  const base = url
+    .trim()
+    .replace(/\/(?:chat\/completions|completions|responses|embeddings|messages|models)\/?$/i, '')
+  const [pauseReview, ack] = useState<string>()
+  const [channelName, rename] = useState(old?.name || preset?.name || '')
   const related = s.models.filter((m) => m.lanes?.some((l) => l.channel === old?.id))
   return (
     <Overlay title={old ? '配置渠道' : '新增渠道'} sheet width={540}>
       <Form
         busy={busy}
+        disabled={Boolean(old?.enabled && !enabled && !pauseReview)}
         submit={old ? '保存配置' : '创建并查看目录'}
         onSubmit={(d) =>
           run(
             async () => {
               const payload = {
                 name: d.get('name'),
-                url: url.trim(),
+                url: resolved,
                 provider,
                 apiKey: noKey ? '' : d.get('apiKey') || '',
-                noKey: noKey && (!old || changed || !s.demo),
+                noKey: noKey && (!old || changed || (!s.demo && profile !== 'ollama')),
                 enabled,
+                ...(old?.enabled && !enabled ? { pauseReview, confirmImpact: true } : {}),
                 version: old?.version || 0,
                 timeout: Number(d.get('timeout')),
                 parallel: Number(d.get('parallel')),
-                limits: { rpm: Number(d.get('rpm')), tpm: Number(d.get('tpm')) },
+                limits: { rpm: Number(d.get('rpm')), tpm: Number(d.get('tpm')), profile, quotaProject },
               }
               const result = await api<{ id: string }>(old ? 'channels/' + old.id : 'channels', payload)
               if (old) dismiss()
@@ -206,25 +102,59 @@ export function ChannelForm() {
           )
         }
       >
+        {!old && !s.demo && (
+          <Field label="接入模板" hint="填入基础地址、协议和认证方式。切换模板会清空已输入的密钥。">
+            <Select
+              label="接入模板"
+              options={{ '': '自定义地址', ...Object.fromEntries(templates.map((t) => [t.id, t.name])) }}
+              value={template?.id || ''}
+              onChange={(id) => {
+                const t = templates.find((v) => v.id === id)
+                if (!channelName.trim() || channelName === template?.name) rename(t?.name || '')
+                choose(t?.provider || 'openai')
+                setUrl(initialUrl(t))
+                mode(t?.profile || '')
+                setProject('')
+                skip(t?.profile === 'ollama')
+              }}
+            />
+          </Field>
+        )}
         <Input
           name="name"
           label="渠道名称"
           required
-          defaultValue={old?.name}
+          v={channelName}
+          change={rename}
           maxLength={96}
           placeholder="例如 国内主线路"
         />
-        <Field label="上游协议">
-          <Select
-            label="上游协议"
-            value={provider}
-            onChange={(p) => {
-              choose(p)
-              if (url === examples[provider]) setUrl(examples[p])
-            }}
-            options={s.demo ? { openai: providers.openai } : providers}
-          />
-        </Field>
+        {!profile && (
+          <Field label="上游协议">
+            <Select
+              label="上游协议"
+              value={provider}
+              onChange={(p) => {
+                choose(p)
+                if (template) {
+                  if (channelName === template.name) rename(templates.find((t) => t.id === p)?.name || '')
+                  setUrl(examples[p])
+                }
+              }}
+              options={s.demo ? { openai: providers.openai } : providers}
+            />
+          </Field>
+        )}
+        {azure && (
+          <Field label="Azure 认证">
+            <Select
+              label="Azure 认证"
+              options={{ azure: 'API 密钥', 'azure-entra': 'Microsoft Entra 访问令牌' }}
+              value={profile}
+              onChange={mode}
+            />
+          </Field>
+        )}
         {s.demo ? (
           <Field label="模拟上游">
             <Select
@@ -237,34 +167,70 @@ export function ChannelForm() {
         ) : (
           <>
             <Input
-              label="API 基础地址"
-              type="url"
+              label={azure ? 'Azure 资源名或基础地址' : 'API 基础地址'}
+              type={azure ? 'text' : 'url'}
               v={url}
               change={setUrl}
               maxLength={500}
               required
-              placeholder={examples[provider]}
+              placeholder={azure ? '例如 niceapi-eastus' : template?.url || examples[provider]}
+              readOnly={profile === 'openrouter'}
               tip={
-                <button className="text-action" type="button" onClick={() => setUrl(examples[provider])}>
-                  填入官方地址
-                </button>
+                base !== url.trim() ? (
+                  <button type="button" className="text-action" onClick={() => setUrl(base)}>
+                    移除接口后缀
+                  </button>
+                ) : !template ? (
+                  <button className="text-action" type="button" onClick={() => setUrl(examples[provider])}>
+                    填入官方地址
+                  </button>
+                ) : null
               }
-              hint="包含 API 版本路径，无需填写具体接口。更改地址时需重新提供密钥。"
+              hint={
+                azure && resolved !== url.trim()
+                  ? resolved
+                  : '包含 API 版本路径，无需填写具体接口。更改地址或认证方式后请重新填写凭据。'
+              }
             />
-            <Row
-              name="上游无需认证"
-              desc="仅用于明确允许匿名调用的服务。"
-              side={<Toggle label="上游无需认证" on={noKey} change={skip} />}
-            />
+            {template && <TemplateInfo tpl={template} />}
+            {template?.help && (
+              <Hint>
+                {template.help}
+                {profile === 'azure-entra' ? ' 使用短期访问令牌，请在过期前手动更新。' : ''}
+              </Hint>
+            )}
+            {profile === 'gemini-oauth' && (
+              <Input
+                label="Google Cloud 配额项目 ID"
+                placeholder="例如 niceapi-gateway"
+                v={quotaProject}
+                change={setProject}
+                minLength={6}
+                maxLength={30}
+                pattern="[a-z](?:[a-z0-9]|-){4,28}[a-z0-9]"
+                required
+              />
+            )}
+            {base !== url.trim() && (
+              <Hint tone="orange">检测到具体接口路径。网关会自动补齐该路径，请确认基础地址。</Hint>
+            )}
+            {!profile && (
+              <Row
+                name="上游无需认证"
+                desc="仅用于明确允许匿名调用的服务。"
+                side={<Toggle label="上游无需认证" on={noKey} change={skip} />}
+              />
+            )}
             {!noKey && (
               <Input
+                key={[provider, profile, resolved, quotaProject].join(' ')}
                 name="apiKey"
-                label="上游 API 密钥"
+                label={credentialsName(profile)}
                 type="password"
                 autoComplete="new-password"
                 required={changed}
                 maxLength={8192}
-                placeholder={changed ? '填写上游密钥' : '留空保留原密钥'}
+                placeholder={changed ? '填写凭据，不含 Bearer 前缀' : '留空保留原凭据'}
                 hint="凭据加密储存，保存后无法回显。"
               />
             )}
@@ -273,8 +239,18 @@ export function ChannelForm() {
         <Row
           name="启用渠道"
           desc={old && related.length ? '影响 ' + related.length + ' 个关联模型。' : '启用后才会参与调度。'}
-          side={<Toggle label="启用渠道" on={enabled} change={toggle} />}
+          side={
+            <Toggle
+              label="启用渠道"
+              on={enabled}
+              change={(v) => {
+                toggle(v)
+                ack(undefined)
+              }}
+            />
+          }
         />
+        {old?.enabled && !enabled && <PauseReview id={old.id} version={old.version} accept={ack} />}
         <div className="live-fields">
           <Input
             name="parallel"
@@ -361,131 +337,6 @@ export function ChannelForm() {
         )}
       </Form>
     </Overlay>
-  )
-}
-export function Inventory() {
-  const { s, popup } = useSite(),
-    c = s.channels.find((x) => x.id === popup?.id)
-  if (!c) return null
-  return (
-    <Overlay title="上游模型目录" subtitle={c.name} sheet width={570}>
-      <InventoryBody c={c} />
-    </Overlay>
-  )
-}
-function InventoryBody({ c }: { c: Channel }) {
-  const { s, epoch, pop } = useSite(),
-    { data, error, reload } = useLoad<Catalog>('inventory?channel=' + c.id, epoch),
-    { busy, run } = useAction()
-  const [query, set] = useState('')
-  if (!data) return <LoadState error={error} retry={reload} />
-  const configure = (minutes: number, ack = false) =>
-    run(
-      async () => {
-        await api('inventory/configure', {
-          channel: c.id,
-          minutes,
-          ack,
-          revision: data.revision,
-          version: c.version,
-        })
-        reload()
-      },
-      ack ? '目录变动已确认' : '目录检查间隔已保存',
-      false,
-    )
-  const seen = new Set(
-    s.models.flatMap((m) => m.lanes?.filter((l) => l.channel === c.id).map((l) => l.upstream) || []),
-  )
-  const rows = data.models.filter((n) => n.toLowerCase().includes(query.toLowerCase()))
-  return (
-    <div className="stack">
-      <Hint>仅请求上游模型列表，不发送对话内容，也不会自动发布或调整价格。</Hint>
-      <Row
-        name={data.checked ? data.models.length + ' 个模型' : '尚未拉取'}
-        desc={
-          data.checked
-            ? stamp(data.checked, true) + ' · ' + (data.error ? '拉取失败' : data.latency + ' ms')
-            : '只读取已保存的上游配置。'
-        }
-        side={
-          <B
-            size="sm"
-            icon={CloudDownload}
-            busy={busy}
-            onClick={() =>
-              run(
-                async () => {
-                  try {
-                    await api('channels/' + c.id + '/discover', { version: c.version })
-                  } finally {
-                    reload()
-                  }
-                },
-                '目录已更新',
-                false,
-              )
-            }
-          >
-            立即拉取
-          </B>
-        }
-      />
-      <Field label="周期检查">
-        <Select
-          label="周期检查"
-          disabled={busy}
-          options={{
-            '0': '仅手动',
-            '10': '每 10 分钟',
-            '30': '每 30 分钟',
-            '60': '每小时',
-            '360': '每 6 小时',
-            '1440': '每天',
-          }}
-          value={String(data.minutes)}
-          onChange={(v) => configure(Number(v))}
-        />
-      </Field>
-      {data.missing.length > 0 && (
-        <Hint tone="orange">当前线路引用了上游目录中没有的模型。请核对 {data.missing.join('、')}。</Hint>
-      )}
-      {!!(data.added.length + data.removed.length) && (
-        <Row
-          name={'新增 ' + data.added.length + ' · 移除 ' + data.removed.length}
-          side={
-            <B variant="border" size="sm" onClick={() => configure(data.minutes, true)}>
-              确认变动
-            </B>
-          }
-          desc={data.removed.slice(0, 10).join('、')}
-        />
-      )}
-      <SearchBox value={query} onChange={set} placeholder="筛选上游模型" />
-      <div>
-        {rows.slice(0, 120).map((name) => (
-          <div className="live-row" key={name}>
-            <div>
-              <b>{name}</b>
-            </div>
-            {data.added.includes(name) && <Label tone="green">新增</Label>}
-            {seen.has(name) ? (
-              <Label>已关联</Label>
-            ) : (
-              <B
-                size="sm"
-                variant="soft"
-                icon={Plus}
-                onClick={() => pop('editModel', undefined, JSON.stringify({ channel: c.id, name }))}
-              >
-                接入
-              </B>
-            )}
-          </div>
-        ))}
-      </div>
-      {rows.length > 120 && <small>显示前 120 个结果，请输入名称缩小范围。</small>}
-    </div>
   )
 }
 export function Health() {

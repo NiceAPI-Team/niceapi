@@ -17,6 +17,8 @@ pub struct Lane {
     pub id: String,
     pub name: String,
     pub provider: String,
+    pub profile: String,
+    pub quota_project: String,
     pub base: String,
     pub key: Zeroizing<String>,
     pub remote: String,
@@ -69,6 +71,7 @@ pub fn lanes_at(
             let cost=if l["cost"].is_null(){None}else{Some(crate::bands::at(&selection(&l["cost"],spec,quantity)?,price_time)?)};
             out.push(Lane{
                 key:Zeroizing::new(db.vault.open(&secret,&id)?),id,name:st(&ch,"name"),provider:st(&ch,"provider"),base:st(&ch,"url"),
+                profile:st(&ch["limits"],"profile"),quota_project:st(&ch["limits"],"quotaProject"),
                 remote:st(l,"upstream"),dialect:st(l,"dialect"),cost,timeout:n(&ch,"timeout",90).clamp(2,600) as u64,version:n(&ch,"version",1),
                 parallel:n(&ch,"parallel",32),rpm:n(&ch["limits"],"rpm",0),tpm:n(&ch["limits"],"tpm",0),
                 weight:n(l,"weight",100),priority:n(l,"priority",1),constraints:l["constraints"].clone()
@@ -285,7 +288,10 @@ impl Routes {
                     continue;
                 }
                 if !matches!(a["status"].as_str(), Some("ok" | "failed"))
-                    || matches!(a["error"].as_str(), Some("cancelled" | "upstream_rejected"))
+                    || matches!(
+                        a["error"].as_str(),
+                        Some("cancelled" | "upstream_rejected" | "content_filtered")
+                    )
                     || a["sent"] == false
                 {
                     continue;

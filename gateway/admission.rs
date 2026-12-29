@@ -82,6 +82,7 @@ fn usage(db: &Store, k: &Access) -> Result<V> {
             models[name] = display(since, cap.as_i64(), Some(name))?
         }
     }
+    result["capacity"] = crate::capacity::summary(db, k, t)?;
     let more = json!({"id":k.id,"name":k.record["name"],"prefix":k.record["prefix"],"period":period,"since":since,"currency":"USD","zone":db.zone.name(),"rotated":k.grace.is_some(),"expires":k.grace.or_else(||k.record["expires"].as_i64()),"windows":windows,"subscription":subscription,"models":models});
     if let (V::Object(r), V::Object(extra)) = (&mut result, more) {
         r.extend(extra)
@@ -89,28 +90,39 @@ fn usage(db: &Store, k: &Access) -> Result<V> {
     Ok(result)
 }
 fn models(db: &Store, k: &Access, path: &str) -> Result<V> {
-    let gemini = path.starts_with("/v1beta");
+    let gemini = path.starts_with("/v1beta") && !path.contains("/openai/");
+    let mut eligible = HashMap::new();
+    let providers = db.all(
+        "SELECT id,provider FROM channels WHERE enabled AND NOT archived AND length(secret)>0",
+        [],
+    )?;
+    for c in &providers {
+        if let Some(id) = c["id"].as_str()
+            && k.channel(id)
+            && (!gemini || c["provider"] == "gemini")
+        {
+            eligible.insert(
+                id.to_owned(),
+                c["provider"].as_str().unwrap_or_default().to_owned(),
+            );
+        }
+    }
+    let agreement = crate::agreements::read(db, &k.project)?;
     let mut rows = Vec::new();
-    let single = path.split_once("/models/").map(|v| v.1);
+    let single = path
+        .split_once("/models/")
+        .map(|(_, v)| catalog::path_model(v))
+        .transpose()?;
     for m in catalog::models(db)? {
         let name = m["name"].as_str().ok_or_else(Error::internal)?;
-        if m["enabled"] != true || !k.allows(name) || single.is_some_and(|s| s != name) {
+        if m["enabled"] != true || !k.allows(name) || single.as_deref().is_some_and(|s| s != name) {
             continue;
         }
-        let Some(items) = m["lanes"].as_array() else {
-            continue;
-        };
-        let mut enabled = 0;
-        for lane in items {
-            let channel = lane["channel"].as_str().unwrap_or_default();
-            if lane["weight"] == 0 || !k.channel(channel) {
-                continue;
-            }
-            if db.exists("SELECT 1 FROM channels WHERE id=? AND enabled AND archived=0 AND (?=0 OR provider='gemini')",params![channel,gemini])?{enabled+=1;}
-        }
-        if enabled == 0 {
+        let mut meta = catalog::public_model(&m, &eligible, &V::Null);
+        if meta["available"] != true {
             continue;
         }
+        crate::market::attach(db, &mut meta)?;
         let val = if gemini {
             let mut methods = match m["kind"].as_str() {
                 Some("chat") => vec!["generateContent", "streamGenerateContent"],
@@ -120,11 +132,13 @@ fn models(db: &Store, k: &Access, path: &str) -> Result<V> {
             if m["tuning"]["allowCount"] == true && m["kind"] == "chat" {
                 methods.push("countTokens")
             }
-            json!({"name":format!("models/{name}"),"displayName":name,"outputTokenLimit":m["maxOutput"],"supportedGenerationMethods":methods})
+            json!({"name":format!("models/{name}"),"displayName":name,"outputTokenLimit":meta["maxOutput"],"inputTokenLimit":meta["contextLimit"],"supportedGenerationMethods":methods})
         } else {
             let mut price = m["rate"].clone();
+            let terms = crate::agreements::select(&agreement, name, now());
+            crate::agreements::apply(&mut price, terms.clone());
             price["currency"] = json!("USD");
-            if price["mode"] != "variants" {
+            if price["mode"] != "variants" && price["mode"] != "metered" {
                 price["unit"] = json!(if price["mode"] == "tokens" {
                     "1M tokens"
                 } else {
@@ -133,11 +147,12 @@ fn models(db: &Store, k: &Access, path: &str) -> Result<V> {
             }
             price["version"] = m["priceId"].clone();
             if price["schedule"].is_object() {
-                let current = crate::bands::at(&m["rate"], now())?;
+                let mut current = crate::bands::at(&m["rate"], now())?;
+                crate::agreements::apply(&mut current, terms);
                 price["current_window"] = current["priceWindow"].clone();
                 price["effective"] = current;
             }
-            json!({"id":name,"object":"model","owned_by":"niceapi","created":m["created"].as_i64().unwrap_or(0)/1000,"type":"model","display_name":name,"kind":m["kind"],"price_version":m["priceId"],"pricing":price,"max_output_tokens":m["maxOutput"],"max_output":m["maxOutput"],"routing_preferences":if enabled>1 {catalog::preferences(&m)}else{vec![]},"native_count":m["tuning"]["allowCount"]==true,"continuation_hours":m["tuning"]["continuationHours"].as_i64().unwrap_or_default(),"dimensions":m["tuning"]["vectorSize"]})
+            json!({"id":name,"object":"model","owned_by":"niceapi","created":m["created"].as_i64().unwrap_or(0)/1000,"type":"model","display_name":name,"kind":m["kind"],"price_version":m["priceId"],"pricing":price,"max_output_tokens":meta["maxOutput"],"max_output":meta["maxOutput"],"context_window":meta["contextLimit"],"card":meta["card"],"endpoints":meta["endpoints"],"blocked_capabilities":meta["blocked"],"routing_preferences":meta["routingPreferences"],"native_count":m["tuning"]["allowCount"]==true,"continuation_hours":m["tuning"]["continuationHours"].as_i64().unwrap_or_default(),"dimensions":m["tuning"]["vectorSize"]})
         };
         if single.is_some() {
             return Ok(val);
@@ -162,19 +177,27 @@ pub fn lookup(db: &Store, k: &Access, path: &str, q: &Query, idem: Option<&str>)
         "/v1/refunds" => reports::refunds(db, k, q),
         "/v1/requests" => reports::receipts(db, k, path, q, idem),
         _ if path.starts_with("/v1/requests/") => reports::receipts(db, k, path, q, idem),
-        _ if ["/v1/models", "/v1beta/models", "/v1beta1/models"]
-            .iter()
-            .any(|p| path == *p || path.strip_prefix(p).is_some_and(|s| s.starts_with('/'))) =>
+        _ if [
+            "/v1/models",
+            "/v1beta/models",
+            "/v1beta1/models",
+            "/v1beta/openai/models",
+        ]
+        .iter()
+        .any(|p| path == *p || path.strip_prefix(p).is_some_and(|s| s.starts_with('/'))) =>
         {
             models(db, k, path)
         }
         _ => Err(Error::missing()),
     }
 }
+#[derive(Clone)]
 pub struct Headers {
     pub idem: Option<String>,
     pub max: Option<i64>,
     pub version: Option<i64>,
+    pub agreement: Option<i64>,
+    pub frozen_agreement: Option<V>,
     pub window: Option<String>,
     pub preference: Option<String>,
     pub seed: Option<String>,
@@ -195,6 +218,14 @@ impl Headers {
                     .ok_or_else(|| Error::invalid("价表版本须为正整数"))
             })
             .transpose()?;
+        let agreement = required("x-niceapi-agreement-version")?
+            .map(|s| {
+                s.parse::<i64>()
+                    .ok()
+                    .filter(|v| *v >= 0)
+                    .ok_or_else(|| Error::invalid("协议价版本须为非负整数"))
+            })
+            .transpose()?;
         let window = required("x-niceapi-price-window")?
             .map(|v| crate::error::choice(v, &["peak", "off_peak"]).map(str::to_owned))
             .transpose()?;
@@ -210,6 +241,8 @@ impl Headers {
             idem,
             max,
             version,
+            agreement,
+            frozen_agreement: None,
             window,
             preference,
             seed,
@@ -230,6 +263,7 @@ pub struct Plan {
     remote: IpAddr,
     pub first_wait: u64,
     pub redactions: V,
+    pub extension_trace: V,
 }
 impl Plan {
     pub fn query<'a>(&'a self, tried: &'a HashSet<String>) -> RouteQuery<'a> {
@@ -302,6 +336,7 @@ impl Admission {
         if model["enabled"] != true || !key.allows(&request.alias) {
             return Err(Error::new(404, "model_not_found", "模型不可用"));
         }
+        let extension_trace = crate::extensions::apply(db, &key.project, &mut request, &model)?;
         let redactions = protect::apply(
             &key.rules["protection"],
             &request.endpoint,
@@ -309,6 +344,20 @@ impl Admission {
         )?;
         let (spec, qty) = request.prepare(&mut model)?;
         model["rate"] = crate::tariff::select(&model["rate"], price_time, batch)?;
+        if let Some(terms) = h.frozen_agreement {
+            crate::agreements::apply(&mut model["rate"], terms);
+        } else {
+            crate::agreements::bind(
+                db,
+                &key.project,
+                &request.alias,
+                price_time,
+                &mut model["rate"],
+            )?;
+        }
+        let agreement_version = model["rate"]["agreement"]["version"]
+            .as_i64()
+            .unwrap_or_default();
         crate::tariff::bind_tools(&mut model["rate"], &request.body);
         let mut lanes = routing::lanes_at(db, &model, Some(&key), &spec, qty, price_time)?;
         request.bind(db, &key, &model, &mut lanes)?;
@@ -330,6 +379,7 @@ impl Admission {
         let seed = h.seed.unwrap_or_else(|| key.id.clone());
         let reserve = money::ceiling(&model["rate"], request.input, request.output)?;
         let price_ok = h.version.is_none_or(|v| model["priceId"] == v)
+            && h.agreement.is_none_or(|v| v == agreement_version)
             && h.window
                 .as_deref()
                 .is_none_or(|w| model["rate"]["priceWindow"] == w);
@@ -353,7 +403,18 @@ impl Admission {
             .filter(|r| exclusions.values().all(|x| x == *r));
         let limit_ok = h.max.is_none_or(|n| reserve <= n);
         if estimate {
-            let f = ledger::forecast(db, &key, &request.alias, now())?;
+            let ts = now();
+            let f = ledger::forecast(db, &key, &request.alias, ts)?;
+            let issue_capacity = match crate::capacity::check(
+                db,
+                &key,
+                ts,
+                request.input.saturating_add(request.output),
+            ) {
+                Err(e) if e.status.as_u16() == 429 => Some(e),
+                Err(e) => return Err(e),
+                _ => None,
+            };
             let query = RouteQuery {
                 model: &model,
                 policy: &policy,
@@ -398,6 +459,7 @@ impl Admission {
             let mut quote = json!({
                 "model": request.alias,
                 "price_version": model["priceId"],
+                "agreement_version":agreement_version,"agreement":model["rate"]["agreement"],
                 "currency": "USD",
                 "reserve": usd(reserve),
                 "available": f.available().map(usd),
@@ -406,6 +468,8 @@ impl Admission {
                 "constraint": f.constraint,
                 "limits": f.limits.iter().filter(|v|v["scope"]!="project").collect::<Vec<_>>(),
                 "budget_ok": f.check(reserve).is_ok(),
+                "capacity_ok": issue_capacity.is_none(),
+                "capacity_reason": issue_capacity.map(|e|e.message),
                 "price_ok": price_ok,
                 "limit_ok": limit_ok,
                 "route_available": available,
@@ -413,6 +477,7 @@ impl Admission {
                 "input_estimate": request.context_estimate(),
                 "reservation_input":request.input,
                 "price_window":model["rate"]["priceWindow"],
+                "service_reserve_bps":if model["rate"]["serviceBps"].is_null(){V::Null}else{json!(crate::tariff::max_service(&model["rate"]))},
                 "batch_bps":if batch{model["rate"]["batch"]["bps"].clone()}else{V::Null},
                 "time_zone":model["rate"]["timeZone"],
                 "max_output": request.output,
@@ -420,13 +485,16 @@ impl Admission {
                 "first_content_limit_ms": (first_wait>0).then_some(first_wait),
                 "preference": preference.unwrap_or("default"),
                 "redactions": redactions,
+                "request_rules": extension_trace,
                 "subscription_reserve": usd(covered),
                 "wallet_reserve": usd(if f.funds.wallet {reserve-covered} else {0})
             });
-            if let Some(issue) = issue {
+            if count == 0
+                && let Some(issue) = issue
+            {
                 quote["conversion_issue"] = json!(issue.message);
             }
-            if model["rate"]["mode"] == "variant" {
+            if model["rate"]["mode"] == "variant" || model["rate"]["mode"] == "metered" {
                 quote["selection"] = model["rate"].clone();
             }
             return Ok(Prepared::Quote(quote));
@@ -487,6 +555,7 @@ impl Admission {
             remote,
             first_wait,
             redactions,
+            extension_trace,
         })))
     }
 }

@@ -82,6 +82,19 @@ pub fn options(raw: &V, rate: &mut V) -> Result<()> {
     {
         return Err(Error::invalid("细分价格、阶梯和附加费用须按用量计费"));
     }
+    if !raw["serviceBps"].is_null() {
+        let bands = raw["serviceBps"]
+            .as_object()
+            .filter(|_| rate["mode"] == "tokens")
+            .ok_or_else(|| Error::invalid("服务档位仅适用于按用量模型"))?;
+        for key in bands.keys() {
+            choice(key, &["priority", "fast", "flex", "scale", "batch"])?;
+            let n = number(&raw["serviceBps"], key, 10_000, 1, 1_000_000)?;
+            if n != 10_000 {
+                rate["serviceBps"][key] = json!(n);
+            }
+        }
+    }
     if !raw["fees"].is_null() {
         let map = raw["fees"]
             .as_object()
@@ -155,7 +168,28 @@ pub fn factor(rate: &V) -> i128 {
 fn flat_cache(rate: &V) -> bool {
     rate["batchApplied"] == true && rate["batch"]["cache"] == "input"
 }
-const SCALE: i128 = 10_000_000; // 1000 micro/million to nano/token, times 10k bps
+// Apply independent basis-point factors before rounding the entire invoice.
+const BASE: i128 = 10000;
+const FACTORS: i128 = BASE * BASE * BASE;
+const SCALE: i128 = 1_000 * FACTORS;
+pub fn service_factor(rate: &V, u: Usage) -> i128 {
+    i128::from(
+        rate["serviceBps"][u.detail.service_tier.label()]
+            .as_i64()
+            .unwrap_or(10_000),
+    )
+}
+pub fn max_service(rate: &V) -> i128 {
+    rate["serviceBps"]
+        .as_object()
+        .into_iter()
+        .flat_map(|m| m.values())
+        .filter_map(V::as_i64)
+        .max()
+        .unwrap_or(10000)
+        .max(10000)
+        .into()
+}
 const PER_CALL: i128 = 1_000_000;
 fn fee(rate: &V, k: &str) -> Result<i128> {
     if rate["fees"][k].is_null() {
@@ -177,8 +211,12 @@ impl Bill {
         self.subtotal += i128::from(n) * units(price)? * factor * if call { PER_CALL } else { 1 };
         let next = bound((self.subtotal + SCALE / 2) / SCALE)?;
         let mut row = json!({"kind":kind,"quantity":n,"unit":price,"amount":next-self.amount});
-        if factor != 10000 {
-            row["factorBps"] = json!(factor)
+        if factor != FACTORS {
+            row["factorBps"] = if factor % (BASE * BASE) == 0 {
+                json!(factor / (BASE * BASE))
+            } else {
+                json!(factor as f64 / (BASE * BASE) as f64)
+            };
         }
         self.lines.push(row);
         self.amount = next;
@@ -194,7 +232,7 @@ pub fn invoice(rate: &V, u: Usage) -> Result<Invoice> {
         amount: 0,
         lines: Vec::with_capacity(6),
     };
-    let bps = factor(rate);
+    let bps = factor(rate) * service_factor(rate, u) * crate::agreements::factor(rate);
     let card = tiers(rate)
         .take_while(|v| v["above"].as_i64().is_none_or(|n| u.total_in() > n))
         .last()
@@ -242,7 +280,7 @@ pub fn invoice(rate: &V, u: Usage) -> Result<Invoice> {
             ("webFetch", u.detail.web_fetch),
         ] {
             if !rate["fees"][key].is_null() {
-                bill.push(key, count, &rate["fees"][key], 10000, true)?;
+                bill.push(key, count, &rate["fees"][key], FACTORS, true)?;
             }
         }
         let minimum = bound(fee(rate, "minimum")? * 1000)?;
@@ -260,10 +298,13 @@ pub fn invoice(rate: &V, u: Usage) -> Result<Invoice> {
     })
 }
 pub fn ceiling(rate: &V, input: i64, output: i64) -> Result<i64> {
-    let bps = factor(rate);
+    let bps = factor(rate) * crate::agreements::factor(rate);
     if rate["mode"] == "request" {
-        return bound((units(&rate["each"])? * 1000 * bps + 9999) / 10000);
+        return bound((units(&rate["each"])? * 1000 * bps + BASE * BASE - 1) / (BASE * BASE));
     }
+    // Providers can serve a different tier (regional availability or auto).
+    // Reserve the worst configured tier, then release any difference.
+    let bps = bps * max_service(rate);
     let flat = flat_cache(rate);
     // Evaluate each reachable interval at its right edge. A lower next tier
     // must never reduce the hold below a shorter, more expensive request.

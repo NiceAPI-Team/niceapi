@@ -7,7 +7,7 @@ use crate::{
 };
 use rusqlite::params;
 use serde_json::{Value as V, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const MODEL_SELECT: &str = "SELECT m.name,m.kind,m.policy,m.attempts,m.maxOutput,m.lanes AS 'lanes:json',m.enabled AS 'enabled:bool',m.version,m.created,m.tuning AS 'tuning:json',p.id AS priceId,p.rate AS 'rate:json' FROM models m JOIN prices p ON p.id=(SELECT id FROM prices WHERE model=m.name ORDER BY id DESC LIMIT 1) WHERE m.archived=0";
 pub const POLICIES: [&str; 8] = [
@@ -26,6 +26,22 @@ pub fn revision(old: &V, d: &V) -> Result<()> {
         return Err(Error::conflict());
     }
     Ok(())
+}
+/// Decode exactly one path segment including an encoded namespace. Unlike
+/// query parameters, a literal plus in a model path denotes a plus.
+pub fn path_model(raw: &str) -> Result<String> {
+    if raw.contains('&') || raw.len() > 480 {
+        return Err(Error::invalid("模型地址无效"));
+    }
+    let encoded = raw.replace('+', "%2B");
+    let pair = format!("name={encoded}");
+    let name = url::form_urlencoded::parse(pair.as_bytes())
+        .next()
+        .ok_or_else(Error::missing)?
+        .1
+        .into_owned();
+    model_name(&name)?;
+    Ok(name)
 }
 pub fn model_name(s: &str) -> Result<&str> {
     if s.is_empty()
@@ -59,27 +75,81 @@ pub fn preferences(m: &V) -> Vec<&'static str> {
         .is_some_and(|a| a.iter().all(|l| l["weight"] == 0 || !l["cost"].is_null()));
     POLICIES[..if has_cost { 4 } else { 3 }].to_vec()
 }
-pub fn live_channels(db: &Store) -> Result<HashSet<String>> {
+pub fn live_channels(db: &Store) -> Result<HashMap<String, String>> {
     Ok(db
         .all(
-            "SELECT id FROM channels WHERE enabled AND archived=0 AND length(secret)>0",
+            "SELECT id,provider FROM channels WHERE enabled AND archived=0 AND length(secret)>0",
             [],
         )?
         .into_iter()
-        .filter_map(|v| v["id"].as_str().map(str::to_owned))
+        .filter_map(|v| {
+            Some((
+                v["id"].as_str()?.to_owned(),
+                v["provider"].as_str()?.to_owned(),
+            ))
+        })
         .collect())
 }
 /// A public summary must never contain upstream names, costs or channel IDs.
-pub fn public_model(m: &V, live: &HashSet<String>, allowed: &V) -> V {
+pub fn public_model(m: &V, live: &HashMap<String, String>, allowed: &V) -> V {
     let lanes = m["lanes"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|l| {
             let id = l["channel"].as_str().unwrap_or_default();
-            l["weight"] != 0 && live.contains(id) && crate::access::includes(allowed, id)
+            l["weight"] != 0 && live.contains_key(id) && crate::access::includes(allowed, id)
         })
         .collect::<Vec<_>>();
+    let has = |provider: &str| {
+        lanes.iter().any(|l| {
+            live.get(l["channel"].as_str().unwrap_or_default())
+                .is_some_and(|p| p == provider)
+        })
+    };
+    let mut endpoints = vec![];
+    if !lanes.is_empty() {
+        let kind = m["kind"].as_str().unwrap_or_default();
+        endpoints.push(kind);
+        let count = m["tuning"]["allowCount"] == true;
+        match kind {
+            "chat" => {
+                if has("openai") {
+                    endpoints.push("responses")
+                }
+                if has("anthropic")
+                    || lanes
+                        .iter()
+                        .any(|l| l["constraints"]["messagesViaChat"] == true)
+                {
+                    endpoints.push("messages")
+                }
+                if has("gemini") {
+                    endpoints.push("generate")
+                }
+                if count && has("anthropic") {
+                    endpoints.push("countMessages")
+                }
+                if count && has("gemini") {
+                    endpoints.push("countGenerate")
+                }
+            }
+            "embedding" if has("gemini") => {
+                endpoints.extend(["embedContent", "batchEmbedContents"])
+            }
+            _ => {}
+        }
+        if matches!(kind, "chat" | "responses")
+            && count
+            && lanes.iter().any(|l| {
+                live.get(l["channel"].as_str().unwrap_or_default())
+                    .is_some_and(|p| p == "openai")
+                    && l["dialect"] != "chat"
+            })
+        {
+            endpoints.push("countResponses")
+        }
+    }
     let context = lanes
         .iter()
         .map(|l| l["constraints"]["context"].as_i64().unwrap_or(0))
@@ -102,7 +172,19 @@ pub fn public_model(m: &V, live: &HashSet<String>, allowed: &V) -> V {
         .max()
         .unwrap_or(output)
         .min(output);
-    json!({"name":m["name"],"kind":m["kind"],"enabled":m["enabled"],"available":!lanes.is_empty(),"rate":m["rate"],"priceId":m["priceId"],"maxOutput":max_output,"contextLimit":max_context,"routingPreferences":prefs,"nativeCount":m["tuning"]["allowCount"]==true})
+    // A flag is blocked if every active route available in this scope excludes it.
+    // Absence of an exclusion is not proof of upstream support.
+    let blocked = ["stream", "vision", "tools", "structured", "audio"]
+        .into_iter()
+        .filter(|cap| {
+            lanes.iter().all(|lane| {
+                lane["constraints"]["exclude"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|k| k == cap))
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({"endpoints":endpoints,"blocked":blocked,"name":m["name"],"kind":m["kind"],"enabled":m["enabled"],"available":!lanes.is_empty(),"rate":m["rate"],"priceId":m["priceId"],"maxOutput":max_output,"contextLimit":max_context,"routingPreferences":prefs,"nativeCount":m["tuning"]["allowCount"]==true})
 }
 pub fn channels(db: &Store) -> Result<Vec<V>> {
     db.all("SELECT id,name,provider,url,enabled AS 'enabled:bool',timeout,parallel,version,created,limits AS 'limits:json',length(secret)>0 AS 'configured:bool' FROM channels WHERE archived=0 ORDER BY created DESC",[])
@@ -132,13 +214,60 @@ pub fn save_channel(
     let timeout = number(data, "timeout", 90, 2, 600)?;
     let parallel = number(data, "parallel", 32, 1, 512)?;
     let enabled = flag(data, "enabled", true)?;
+    if cid.is_some() && !enabled && data.get("pauseReview").is_some() {
+        crate::extensions::confirm_pause(db, &channel, data)?;
+    }
     let cap = data.get("limits").unwrap_or(&old["limits"]);
-    let limits =
+    let mut limits =
         json!({"rpm":number(cap,"rpm",0,0,1_000_000)?,"tpm":number(cap,"tpm",0,0,1_000_000_000)?});
-    if cid.is_some() && old["provider"] != provider && linked(db, &channel)? {
-        return Err(Error::invalid("请先移除关联线路，再更改上游协议"));
+    // The transport is separate from the wire protocol. Existing channels
+    // have an empty profile and keep their original authentication behavior.
+    let old_profile = old["limits"]["profile"].as_str().unwrap_or_default();
+    let profile = match cap.get("profile") {
+        None => old_profile,
+        Some(v) => v
+            .as_str()
+            .ok_or_else(|| Error::invalid("渠道接入方式无效"))?,
+    };
+    let old_project = old["limits"]["quotaProject"].as_str().unwrap_or_default();
+    let quota_project = match cap.get("quotaProject") {
+        None if old_profile == profile => old_project,
+        None => "",
+        Some(v) => v
+            .as_str()
+            .ok_or_else(|| Error::invalid("上游配额项目无效"))?,
+    };
+    crate::adapter::endpoint::Endpoint::bind(net, provider, &url, profile, quota_project)?;
+    if !profile.is_empty() {
+        limits["profile"] = json!(profile);
+    }
+    if !quota_project.is_empty() {
+        limits["quotaProject"] = json!(quota_project);
+    }
+    let changed_profile = old_profile != profile;
+    let same_azure = matches!(old_profile, "azure" | "azure-entra")
+        && matches!(profile, "azure" | "azure-entra");
+    if cid.is_some()
+        && (old["provider"] != provider || changed_profile && !same_azure)
+        && linked(db, &channel)?
+    {
+        return Err(Error::invalid("请先移除关联线路，再更改上游协议或接入方式"));
     }
     let no_key = flag(data, "noKey", false)?;
+    let supplied = data["apiKey"].as_str().is_some_and(|v| !v.is_empty());
+    let reuse = old["url"] == url
+        && old["provider"] == provider
+        && !changed_profile
+        && old_project == quota_project;
+    if profile == "ollama" {
+        if supplied || (!no_key && !reuse) {
+            return Err(Error::invalid(
+                "本地 Ollama 需要明确选择无需认证，且不得填写上游凭据",
+            ));
+        }
+    } else if !profile.is_empty() && no_key {
+        return Err(Error::invalid("此接入方式不能关闭认证"));
+    }
     let secret = if no_key || data["apiKey"].as_str().is_some_and(|k| !k.is_empty()) {
         let raw = if no_key {
             ""
@@ -149,10 +278,7 @@ pub fn save_channel(
             return Err(Error::invalid("上游凭据包含无效字符"));
         }
         db.vault.seal(raw, &channel)?
-    } else if old["url"] == url
-        && old["provider"] == provider
-        && old["secret"].as_str().is_some_and(|s| !s.is_empty())
-    {
+    } else if reuse && old["secret"].as_str().is_some_and(|s| !s.is_empty()) {
         old["secret"].as_str().unwrap().to_owned()
     } else {
         return Err(Error::new(
@@ -163,9 +289,7 @@ pub fn save_channel(
     };
     db.execute("INSERT INTO channels(id,name,provider,url,secret,enabled,timeout,parallel,version,created,limits) VALUES(?,?,?,?,?,?,?,?,1,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,provider=excluded.provider,url=excluded.url,secret=excluded.secret,enabled=excluded.enabled,timeout=excluded.timeout,parallel=excluded.parallel,version=channels.version+1,limits=excluded.limits",
         params![channel,name,provider,url,secret,enabled,timeout,parallel,now(),limits.to_string()])?;
-    if cid.is_some()
-        && (old["secret"] != secret || old["url"] != url || old["provider"] != provider)
-    {
+    if cid.is_some() && (old["secret"] != secret || !reuse) {
         db.execute("DELETE FROM inventory WHERE channel=?", [&channel])?;
         db.set(
             &format!("channel_epoch:{channel}"),
@@ -181,7 +305,7 @@ pub fn save_channel(
             "channel.create"
         },
         &channel,
-        json!({"name":name,"provider":provider,"enabled":enabled}),
+        json!({"name":name,"provider":provider,"profile":profile,"enabled":enabled}),
     )?;
     Ok(json!({"id":channel,"version":old["version"].as_i64().unwrap_or(0)+1}))
 }
@@ -224,6 +348,9 @@ pub fn tuning(v: &V) -> Result<V> {
     }
     if let Some(fallback) = out.get("fallback") {
         choice(fallback.as_str().unwrap_or_default(), &["strict", "best"])?;
+    }
+    if let Some(v) = out.get("emptyReply") {
+        choice(v.as_str().unwrap_or_default(), &["stop", "retry"])?;
     }
     flag(&out, "allowCount", false)?;
     if out.to_string().len() > 4096 {
@@ -280,6 +407,7 @@ fn normalize(db: &Store, raw: &V, old: &V) -> Result<V> {
     let policy = choice(raw["policy"].as_str().unwrap_or("adaptive"), &POLICIES)?;
     let enabled = flag(raw, "enabled", true)?;
     let rate = price(&raw["rate"])?;
+    crate::media::validate(&rate, kind)?;
     let flat = !matches!(kind, "chat" | "responses" | "embedding" | "completion");
     if flat && rate["mode"] == "tokens" {
         return Err(Error::invalid("该协议请使用按次或按规格计价"));
@@ -301,12 +429,13 @@ fn normalize(db: &Store, raw: &V, old: &V) -> Result<V> {
         if !seen.insert(ch) {
             return Err(Error::invalid("同一模型请勿重复添加渠道"));
         }
-        let provider: String = db.query_row(
-            "SELECT provider FROM channels WHERE id=? AND archived=0",
+        let (provider,profile):(String,String) = db.query_row(
+            "SELECT provider,coalesce(json_extract(limits,'$.profile'),'') FROM channels WHERE id=? AND archived=0",
             [ch],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?,r.get(1)?)),
         )?;
         let upstream = model_name(text(lane, "upstream", 160)?)?;
+        crate::adapter::endpoint::validate_lane(&profile, kind, upstream)?;
         if provider == "gemini" && upstream.contains(['/', ':']) {
             return Err(Error::invalid("Gemini 上游只填模型名"));
         }
@@ -332,6 +461,16 @@ fn normalize(db: &Store, raw: &V, old: &V) -> Result<V> {
         if flat && cost["mode"] == "tokens" {
             return Err(Error::invalid("该模型不支持按 Token 采购"));
         }
+        crate::media::validate(&cost, kind)?;
+        if cost["mode"] == "metered" && rate["unit"] != cost["unit"]
+            || !cost["unit"].is_null()
+                && cost["maxQuantity"].as_i64().unwrap_or(1)
+                    < rate["maxQuantity"].as_i64().unwrap_or(1)
+        {
+            return Err(Error::invalid(
+                "采购价的计量单位和单次上限须覆盖全部在售数量",
+            ));
+        }
         if cost["mode"] == "variants"
             && (cost["unit"] != rate["unit"]
                 || rate["values"]
@@ -344,6 +483,13 @@ fn normalize(db: &Store, raw: &V, old: &V) -> Result<V> {
             lane["dialect"].as_str().unwrap_or("native"),
             &["native", "chat", "responses"],
         )?;
+        if flag(&lane["constraints"], "messagesViaChat", false)?
+            && (provider != "openai" || kind != "chat" || dialect == "responses")
+        {
+            return Err(Error::invalid(
+                "Messages 接入需要支持 Chat Completions 的对话线路",
+            ));
+        }
         if dialect != "native" && (provider != "openai" || kind != "chat") {
             return Err(Error::invalid("对话协议转换仅支持 OpenAI 兼容渠道"));
         }
@@ -386,11 +532,16 @@ pub(crate) fn replay(db: &Store, name: &str, rate: &V, limit: i64) -> Result<V> 
             } else {
                 Usage::parse(&r["usage"])?
             };
+            if crate::media::verify(&p, u).is_err() {
+                skipped += 1;
+                continue;
+            }
             let at = r["rate"]["pricedAt"]
                 .as_i64()
                 .or_else(|| r["started"].as_i64())
                 .ok_or_else(Error::internal)?;
-            let simulated = crate::tariff::select(&p, at, r["rate"]["batchApplied"] == true)?;
+            let mut simulated = crate::tariff::select(&p, at, r["rate"]["batchApplied"] == true)?;
+            crate::agreements::apply(&mut simulated, r["rate"]["agreement"].clone());
             let Ok(calculated) = invoice(&simulated, u) else {
                 skipped += 1;
                 continue;
@@ -477,6 +628,8 @@ pub fn batch(db: &Store, actor: &str, d: &V, preview: bool) -> Result<V> {
             .unwrap_or("");
         let qty = if m["rate"]["unit"] == "second" {
             d["sample"]["quantity"].as_i64().unwrap_or(5)
+        } else if m["rate"]["mode"] == "metered" || m["rate"]["unit"] == "image" {
+            d["sample"]["quantity"].as_i64().unwrap_or(1)
         } else {
             1
         };

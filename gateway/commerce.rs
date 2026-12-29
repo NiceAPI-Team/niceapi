@@ -57,8 +57,16 @@ pub fn usable(db: &Store, p: &str) -> Result<()> {
     }
     Ok(())
 }
-pub fn detail(db: &Store, s: &Session, p: &str, mode: Option<&str>) -> Result<V> {
+pub fn detail(
+    db: &Store,
+    s: &Session,
+    p: &str,
+    app: &crate::server::App,
+    compact: bool,
+) -> Result<V> {
     s.scope(p)?;
+    let mode = crate::checkout::mode(app);
+    let creem = crate::finance::creem::catalog(db, app, s, p)?;
     let mut policy = policy(db, p)?;
     let online =
         mode.is_some() && mode == policy["provider"].as_str() && policy["checkout"] == true;
@@ -68,7 +76,16 @@ pub fn detail(db: &Store, s: &Session, p: &str, mode: Option<&str>) -> Result<V>
         params![p, s.id],
     )?;
     let cols = if s.is_admin() { ",actor,note" } else { "" };
-    let history=db.all(&format!("SELECT id,kind,amount,balance,at,ref{cols} FROM movements WHERE project=? ORDER BY id DESC LIMIT 200"),[p])?;
+    let history = if compact {
+        vec![]
+    } else {
+        db.all(&format!("SELECT id,kind,amount,balance,at,ref{cols} FROM movements WHERE project=? ORDER BY id DESC LIMIT 200"),[p])?
+    };
+    let movements = if compact {
+        db.exists("SELECT 1 FROM movements WHERE project=?", [p])?
+    } else {
+        !history.is_empty()
+    };
     let plans = if s.is_admin() || policy["plans"] == true {
         plans::list(db, true)?
             .into_iter()
@@ -79,7 +96,7 @@ pub fn detail(db: &Store, s: &Session, p: &str, mode: Option<&str>) -> Result<V>
     };
     let wallet=db.find("SELECT project,balance,held,balance-held AS available,version FROM wallets WHERE project=?",[p])?;
     Ok(
-        json!({"project":p,"hasOrders":history_available,"provider":mode,"policy":policy,"active":usable(db,p).is_ok(),"wallet":wallet,"movements":history,"plans":plans,"current":plans::active(db,p,now())?}),
+        json!({"project":p,"hasOrders":history_available,"hasMovements":movements,"provider":mode,"creem":creem,"policy":policy,"active":usable(db,p).is_ok(),"wallet":wallet,"movements":history,"plans":plans,"current":plans::active(db,p,now())?}),
     )
 }
 pub fn post(
@@ -113,24 +130,14 @@ pub fn positive(v: &V) -> Result<i64> {
         .ok_or_else(|| Error::invalid("请输入大于零的金额"))
 }
 pub fn adjust(db: &Store, s: &Session, d: &V) -> Result<V> {
-    s.admin()?;
-    let p = text(d, "project", 128)?;
-    let amount = positive(&d["amount"])?;
-    let direction = choice(text(d, "direction", 10)?, &["credit", "debit"])?;
-    revision(&wallet(db, p)?, d)?;
-    post(
-        db,
-        &s.name,
-        p,
-        direction,
-        if direction == "credit" {
-            amount
-        } else {
-            -amount
-        },
-        &id("adj"),
-        text(d, "note", 240)?,
-    )
+    crate::finance::adjust(db, s, d)
+}
+pub(crate) fn optional_intent(d: &V) -> Result<Option<&str>> {
+    if d.get("intent").is_some() {
+        Ok(Some(intent(d)?))
+    } else {
+        Ok(None)
+    }
 }
 fn intent(d: &V) -> Result<&str> {
     let s = text(d, "intent", 72)?;
@@ -211,6 +218,12 @@ pub fn deposit(db: &Store, s: &Session, d: &V, mode: Option<&str>) -> Result<V> 
     Ok(json!({"id":id,"status":status}))
 }
 pub fn decide(db: &Store, s: &Session, d: &V) -> Result<V> {
+    if d["status"] != "cancelled" {
+        s.admin()?;
+    }
+    crate::finance::once(db, s, "order", d, || decide_order(db, s, d))
+}
+fn decide_order(db: &Store, s: &Session, d: &V) -> Result<V> {
     let id = text(d, "id", 128)?;
     let status = choice(
         text(d, "status", 16)?,
@@ -239,6 +252,19 @@ pub fn decide(db: &Store, s: &Session, d: &V) -> Result<V> {
         let p = text(d, "project", 128)?;
         usable(db, p)?;
         if !db.exists("SELECT 1 FROM users WHERE id=? AND enabled=1 AND (role='admin' OR role='member' AND project=?)",params![row["applicant"].as_str(),p])?{return Err(Error::conflict())}
+        if row["applicant"] == s.id
+            && crate::finance::policy(db)?["threshold"]
+                .as_i64()
+                .is_some_and(|min| row["amount"].as_i64().is_some_and(|a| a >= min))
+        {
+            return Err(Error::new(
+                403,
+                "second_reviewer",
+                "达到双人复核金额，请其他管理员确认到账",
+            ));
+        }
+        let proof = crate::finance::evidence(d)?;
+        crate::finance::reserve_proof(db, proof.as_deref(), id)?;
         post(
             db,
             &s.name,
@@ -273,7 +299,7 @@ pub fn purchase(db: &Store, s: &Session, d: &V, preview: bool) -> Result<V> {
     }
     let intent = if preview { "" } else { intent(d)? };
     if !preview&&let Some(existing)=db.find("SELECT s.id,s.plan,s.project,b.amount FROM purchases b JOIN subscriptions s ON s.id=b.id WHERE buyer=? AND intent=?",params![s.id,intent])?{
-        if existing["project"]!=project||existing["plan"]!=plan{return Err(Error::conflict())}
+        if existing["project"]!=project||existing["plan"]!=plan||existing["amount"]!=d["amount"]{return Err(Error::conflict())}
         return Ok(json!({"id":existing["id"],"amount":existing["amount"],"repeated":true}))
     }
     if rule["billing"] == "wallet" {
@@ -308,6 +334,17 @@ pub fn purchase(db: &Store, s: &Session, d: &V, preview: bool) -> Result<V> {
         return Err(Error::conflict());
     }
     let record = plans::assign(db, &s.name, &order, "assign")?;
+    // A queued purchase may have become immediate while the buyer was reading
+    // the preview. Re-confirm instead of unexpectedly losing the return window.
+    if d["terms"]["queued"] == true
+        && (record["queued"] != true || record["starts"] != d["terms"]["starts"])
+    {
+        return Err(Error::new(
+            409,
+            "schedule_changed",
+            "生效时间已变化，请重新核对订单",
+        ));
+    }
     let sid = record["id"].as_str().unwrap();
     post(db, &s.name, project, "purchase", -price, sid, "购买套餐")?;
     db.execute(
@@ -318,6 +355,9 @@ pub fn purchase(db: &Store, s: &Session, d: &V, preview: bool) -> Result<V> {
 }
 pub fn issue(db: &Store, s: &Session, d: &V, invite: bool) -> Result<V> {
     s.admin()?;
+    if !d["project"].is_null() && !d["project"].is_string() {
+        return Err(Error::invalid("项目标识无效"));
+    }
     let p = d["project"].as_str().filter(|p| !p.is_empty());
     if let Some(p) = p
         && !db.exists("SELECT 1 FROM projects WHERE id=? AND enabled", [p])?
@@ -343,23 +383,7 @@ pub fn issue(db: &Store, s: &Session, d: &V, invite: bool) -> Result<V> {
         )?;
         return Ok(json!({"id":code,"token":raw,"expires":expires}));
     }
-    let value = positive(&d["amount"])?;
-    let count = number(d, "count", 1, 1, 100)?;
-    let expires = t + number(d, "days", 30, 1, 365)? * 86_400_000;
-    let mut codes = vec![];
-    for _ in 0..count {
-        let raw = format!("nv_{}", token());
-        let cid = id("v");
-        db.execute("INSERT INTO vouchers(id,hash,prefix,amount,project,created,expires) VALUES(?,?,?,?,?,?,?)",params![cid,sha(&raw),&raw[..9],value,p,t,expires])?;
-        codes.push(json!({"id":cid,"token":raw}));
-    }
-    db.audit(
-        &s.name,
-        "voucher.issue",
-        p.unwrap_or("*"),
-        json!({"amount":value,"count":count}),
-    )?;
-    Ok(json!({"codes":codes,"expires":expires}))
+    crate::finance::vouchers::issue(db, s, d, p)
 }
 pub fn revoke(db: &Store, s: &Session, id: &str, invite: bool) -> Result<V> {
     s.admin()?;
@@ -387,6 +411,9 @@ pub fn redeem(db: &Store, s: &Session, d: &V) -> Result<V> {
     s.edit()?;
     let p = text(d, "project", 128)?;
     s.scope(p)?;
+    crate::finance::once(db, s, "redeem", d, || claim(db, s, d, p))
+}
+fn claim(db: &Store, s: &Session, d: &V, p: &str) -> Result<V> {
     usable(db, p)?;
     let voucher=db.find("SELECT id,amount FROM vouchers WHERE hash=? AND claimed IS NULL AND revoked IS NULL AND expires>? AND (project IS NULL OR project=?)",params![sha(text(d,"token",100)?),now(),p])?.ok_or_else(||Error::new(400,"invalid_voucher","兑换码无效、已过期或已使用"))?;
     let id = voucher["id"].as_str().unwrap();

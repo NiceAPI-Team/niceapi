@@ -1,0 +1,138 @@
+.dg-runtime,
+.dg-findings,
+.dg-finding > div {
+  min-width: 0;
+}
+.dg-runtime .box-title {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.dg-actions,
+.dg-footer,
+.dg-lead,
+.dg-picks {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.dg-actions code {
+  overflow-wrap: anywhere;
+}
+.dg-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding: 0 20px 18px;
+}
+.dg-metrics > *,
+.dg-metrics > button {
+  background: var(--blue-low);
+  border-radius: 10px;
+  padding: 14px;
+  color: var(--ink);
+  text-align: left;
+}
+.dg-metrics > button:hover {
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+.dg-metrics b {
+  display: block;
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 630;
+  line-height: 1.5;
+}
+.dg-metrics small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.dg-metrics b span,
+.dg-metrics small,
+.dg-finding p,
+.dg-finding small,
+.dg-lead span,
+.dg-footer span,
+.dg-picks span {
+  font-size: 12px;
+  color: var(--copy);
+  font-weight: 400;
+  line-height: 1.7;
+}
+.dg-lead,
+.dg-footer {
+  padding: 13px 20px;
+  border-top: 1px solid var(--stroke);
+}
+.dg-lead svg {
+  color: var(--blue);
+}
+.dg-lead span,
+.dg-footer span {
+  margin-left: auto;
+}
+.dg-finding {
+  margin: 0 20px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 14px 0;
+  border-top: 1px solid var(--stroke);
+}
+.dg-finding p {
+  margin: 4px 0 0;
+}
+.dg-picks:not(:empty) {
+  margin-top: 9px;
+}
+.dg-picks button {
+  background: var(--blue-low);
+  font-size: 12px;
+  color: var(--blue);
+  border-radius: 6px;
+  padding: 4px 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.dg-picks button svg {
+  display: inline-block;
+  vertical-align: middle;
+}
+.dg-picks button:hover {
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+.dg-export pre {
+  max-height: min(48vh, 420px);
+  overflow: auto;
+}
+.dg-findings > .hint {
+  margin: 0 20px 15px;
+}
+@media (max-width: 980px) {
+  .dg-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .dg-metrics {
+    padding: 0 13px 14px;
+  }
+  .dg-lead,
+  .dg-footer {
+    padding: 12px 13px;
+  }
+  .dg-finding {
+    margin: 0 13px;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .dg-finding > .act {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .dg-footer span {
+    width: 100%;
+  }
+}

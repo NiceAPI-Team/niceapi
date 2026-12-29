@@ -1,0 +1,121 @@
+.agreement fieldset {
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+.agreement-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  color: var(--quiet);
+}
+.agreement-head > div,
+.agreement-impact {
+  border-radius: 16px;
+  background: var(--wash);
+  padding: 16px 18px;
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  align-items: center;
+}
+.agreement-head > div:last-child {
+  background: linear-gradient(125deg, var(--blue-low) 35%, var(--over));
+  box-shadow: inset 0 0 0 1px var(--blue-br);
+  color: var(--blue);
+}
+.agreement-head span,
+.agreement-tools,
+.agreement-ack,
+.agreement-buttons,
+.agreement-impact p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agreement-head span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 580;
+}
+.agreement-head strong,
+.agreement-impact strong {
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.7px;
+  font-variant-numeric: tabular-nums;
+}
+.agreement-head strong {
+  color: var(--ink);
+}
+.agreement-head > div:last-child strong,
+.agreement-impact strong {
+  color: var(--blue);
+}
+.agreement small {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+.agreement-head small {
+  line-height: 18px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.agreement-tools,
+.agreement-buttons {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.agreement-tools:empty {
+  display: none;
+}
+.agreement-buttons {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.agreement-impact p {
+  font-variant-numeric: tabular-nums;
+  font-size: 18px;
+  overflow-wrap: anywhere;
+  flex-wrap: wrap;
+  margin: 4px 0;
+}
+.agreement-ack {
+  font-size: 13px;
+  cursor: pointer;
+}
+.agreement-ack input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--blue);
+}
+.agreement-ack svg {
+  color: var(--orange);
+}
+@media (max-width: 620px) {
+  .agreement-head {
+    gap: 5px;
+  }
+  .agreement-head > div {
+    padding: 12px;
+  }
+  .agreement-head strong {
+    font-size: 22px;
+  }
+  .agreement-head span {
+    font-size: 12px;
+  }
+  .agreement-head svg {
+    display: none;
+  }
+  .agreement-head {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

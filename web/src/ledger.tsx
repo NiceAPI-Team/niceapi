@@ -21,6 +21,8 @@ import {
   Hint,
 } from './ui'
 type Line = {
+  observed?: number
+  basis?: number
   factorBps?: number
   amount: number
   quantity: number
@@ -29,6 +31,8 @@ type Line = {
   spec?: string
 }
 type Attempt = {
+  upstreamRequestId?: string
+  requestRules?: { version: number; matched: number; fields: string[] }
   channel: string
   status: string
   reason: string
@@ -38,6 +42,7 @@ type Attempt = {
   tps: number | null
   error?: string
 }
+import { tierText } from './rate-options'
 type RecordDetail = Log & {
   funding?: { charged: { subscription: number; wallet: number; budget: number } }
   trail?: Attempt[]
@@ -45,6 +50,10 @@ type RecordDetail = Log & {
     priceWindow?: string
     threshold?: number
     factorBps?: number
+    agreement?: import('./data').Agreement
+    savings?: number
+    serviceTier?: string
+    serviceBps?: number
     timeZone?: string
     pricedAt?: number
     lines?: Line[]
@@ -52,7 +61,7 @@ type RecordDetail = Log & {
     tier?: boolean
     uncovered?: number
   }
-  rate: Rate
+  rate: Rate & { quantity?: number; mode: string }
   note?: string
 }
 const kinds: Record<string, string> = {
@@ -68,8 +77,13 @@ const kinds: Record<string, string> = {
   request: '按次',
   image: '按张',
   second: '按秒',
+  character: '文本字符',
+  audioSecond: '音频秒数',
 }
 const failures: Record<string, string> = {
+  measurement_missing: '未收到可靠的媒体用量，等待人工核对',
+  empty_response: '上游返回空结果，未扣费',
+  content_filtered: '上游拦截，未扣费',
   ambiguous_usage: '多模态缓存用量需核对',
   missing_usage: '上游未报告完整用量',
   first_content_timeout: '首字超时',
@@ -343,6 +357,16 @@ export function Receipt() {
   const { data: r, error, reload } = useLoad<RecordDetail>('logs/' + popup?.id, epoch)
   const [mode, action] = useState(''),
     { busy, run } = useAction()
+  const observed =
+    r?.rate?.unit === 'audioSecond'
+      ? 'audioSeconds'
+      : r?.rate?.unit === 'character'
+        ? 'characters'
+        : r?.rate?.unit === 'image'
+          ? 'images'
+          : null
+  const unitLabel =
+    observed === 'audioSeconds' ? '音频时长 · 秒' : observed === 'characters' ? '输入字符数' : '有效图片张数'
   const submit = (d: FormData) =>
     run(
       async () => {
@@ -355,7 +379,7 @@ export function Receipt() {
           action: mode,
           amount: d.get('amount'),
           expected: r.charged,
-          usage,
+          usage: observed ? { detail: { [observed]: Number(d.get('measured')) } } : usage,
         })
         action('')
         reload()
@@ -411,6 +435,24 @@ export function Receipt() {
               {r.receipt?.factorBps ? ' · 批处理' : ''}
             </Label>
           </div>
+          {r.receipt?.agreement && (
+            <Pair
+              k="项目协议价"
+              v={
+                r.receipt.agreement.label +
+                ' · 收取 ' +
+                r.receipt.agreement.bps / 100 +
+                '% · 已省 ' +
+                money(r.receipt.savings, 9)
+              }
+            />
+          )}
+          {r.receipt?.serviceTier && (
+            <Pair
+              k="上游服务档位"
+              v={tierText(r.receipt.serviceTier) + ' · ' + (r.receipt.serviceBps ?? 10000) / 100 + '%'}
+            />
+          )}
           {r.receipt?.pricedAt && (
             <Pair
               k="锁价时间"
@@ -431,7 +473,11 @@ export function Receipt() {
                 <span>
                   {kinds[l.kind] || l.kind} {l.spec}
                   <small className="live-clip">
+                    {l.observed != null && l.observed !== l.quantity
+                      ? '实际 ' + number(l.observed) + '，计费 '
+                      : ''}
                     {l.kind === 'minimum' ? '最低 $' + l.unit : number(l.quantity) + ' × $' + l.unit}
+                    {l.basis && l.basis > 1 ? ' / ' + number(l.basis) : ''}
                     {['input', 'output', 'write', 'read', 'write1h', ...Object.keys(extras)].includes(l.kind)
                       ? ' / 百万 tokens'
                       : ''}
@@ -484,6 +530,23 @@ export function Receipt() {
                     <small>
                       耗时 {t.elapsed} ms · 首字 {t.ttft ?? '—'} ms · {t.tps ?? '—'} tokens/s
                     </small>
+                    {t.requestRules && t.requestRules.matched > 0 && (
+                      <p>
+                        请求规则 v{t.requestRules.version} · 命中 {t.requestRules.matched} 项
+                        {t.requestRules.fields?.length ? ' · ' + t.requestRules.fields.join('、') : ''}
+                      </p>
+                    )}
+                    {t.upstreamRequestId && (
+                      <Pair
+                        k="上游请求 ID"
+                        v={
+                          <span className="row gap-1">
+                            <code>{t.upstreamRequestId}</code>
+                            <CopyButton text={t.upstreamRequestId} desc="复制上游请求 ID" />
+                          </span>
+                        }
+                      />
+                    )}
                   </div>
                 ))
               ) : (
@@ -510,6 +573,21 @@ export function Receipt() {
                       defaultValue={decimal(r.charged)}
                       inputMode="decimal"
                     />
+                  ) : mode === 'confirm' && observed ? (
+                    <>
+                      <Input
+                        label={unitLabel}
+                        type="number"
+                        name="measured"
+                        required
+                        min={1}
+                        max={observed === 'audioSeconds' ? 86400 : r.rate.quantity}
+                        step={1}
+                      />
+                      <Hint>
+                        请根据上游原始用量填写，系统会按请求时的价格与取整规则结算，不超过本次预留。
+                      </Hint>
+                    </>
                   ) : mode === 'confirm' ? (
                     <div className="live-fields">
                       {['input', 'output', 'read', 'write', 'write1h'].map((k) => (

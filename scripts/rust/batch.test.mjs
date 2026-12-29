@@ -255,3 +255,38 @@ test('only internal batch admission applies the configured sale discount and pri
   const normal = await request('estimate', { request: { ...row('x').body, metadata: { batch: true } } })
   assert.equal(normal.batch_bps, null)
 })
+
+test('batch admission freezes project terms for every row and refuses stale agreement versions', async (t) => {
+  const { a, request, done, upstream } = await suite(t)
+  async function apply(rule, version) {
+    const body = { rule, version, project: 'default' }
+    const { revision } = await a.ok('pricing/agreements/preview', body)
+    await a.ok('pricing/agreements/publish', { ...body, revision, confirmed: true })
+  }
+  const f = await request('files', form(Array.from({ length: 6 }, (_, i) => row('item' + i))))
+  const payload = { endpoint, input_file_id: f.id, completion_window: '24h' }
+  const initial = await request('batches/preview', payload)
+  assert.equal(initial.agreement_version, 0)
+  await apply({ label: 'Early batch', bps: 7500, all: true, models: [] }, 0)
+  const q = await request('batches/preview', payload)
+  assert.equal(q.agreement_version, 1)
+  assert.ok(Number(q.reserve_usd) < Number(initial.reserve_usd))
+  await request('batches', { ...payload, agreement_version: initial.agreement_version }, 409)
+  assert.equal(upstream.count, 0)
+  const job = await request('batches', {
+    ...payload,
+    agreement_version: q.agreement_version,
+    max_total_usd: q.reserve_usd,
+  })
+  await apply(null, 1)
+  const final = await done(job.id)
+  assert.equal(final.status, 'completed')
+  const output = await request('files/' + final.output_file_id + '/content')
+  assert.equal(output.length, 6)
+  for (const item of output) {
+    assert.equal(item.niceapi.charged_usd, '0.0004095')
+    const stored = await request('requests/' + item.response.request_id)
+    assert.equal(stored.billing.agreement.version, 1)
+  }
+  assert.equal((await request('estimate', { request: row('n').body })).agreement_version, 0)
+})

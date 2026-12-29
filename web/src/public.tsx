@@ -2,10 +2,8 @@ import { lazy, Suspense, useState } from 'react'
 import {
   ArrowRight,
   ArrowUpRight,
-  ChevronRight,
   Menu,
   X,
-  Sparkles,
   Code2,
   BookOpen,
   UsersRound,
@@ -14,6 +12,7 @@ import {
   MonitorCog,
 } from 'lucide-react'
 import { useSite } from './brain'
+import { PublicLinks, PublicTeaser, usePublicDescription } from './site-feed'
 
 import { fmt, type Model, type Role } from './data'
 import { ModelActions } from './connect'
@@ -98,11 +97,14 @@ export function SiteFooter() {
     <footer className="site-foot">
       <div className="wrap">
         <Brand />
-        <span>© 2026 NiceAPI</span>
+        <span>
+          © {new Date().getFullYear()} {s.settings.site}
+        </span>
         <div className="foot-links">
           <button onClick={() => go('docs')}>开发文档</button>
           <button onClick={() => go('quota')}>密钥用量</button>
           {s.settings.showStatus && <button onClick={() => go('status')}>服务状态</button>}
+          <PublicLinks />
           <button onClick={() => pop('about')}>关于本站</button>
         </div>
       </div>
@@ -176,6 +178,7 @@ export function ModelTile({ m }: { m: Model }) {
 }
 export function Home() {
   const { go, access, pop, s, role } = useSite()
+  const description = usePublicDescription()
   const available = s.models.filter((m) => m.enabled && m.available !== false),
     featured = available.slice(0, 4)
   const [scene, choose] = useState<Role>('self')
@@ -206,14 +209,8 @@ export function Home() {
     <main className="landing">
       <section className="front-hero">
         <div className="hero-message wrap">
-          <button className="announcement" onClick={() => (s.settings.notice ? pop('notice') : pop('tour'))}>
-            <span className="mini-spark">
-              <Sparkles size={13} />
-            </span>
-            {String(s.settings.notice || '智能路由，自动优选更快的线路')}
-            <ChevronRight size={14} />
-          </button>
-          <h1>
+          <PublicTeaser />
+          <h1 className={cx(s.settings.headline.length > 18 && 'sn-head-long')}>
             {['一个接口，连接主流大模型', '让每一次调用，都更好'].includes(String(s.settings.headline)) ? (
               <>
                 让每一次调用，
@@ -229,10 +226,16 @@ export function Home() {
               </>
             )}
           </h1>
-          <p>
-            {featured.length ? `本站提供 ${available.length} 个可用模型。` : '一个接口，连接多种 AI 服务。'}
-            <wbr />
-            从一次在线体验开始，用量和费用随时可查。
+          <p className={description ? 'sn-description' : undefined}>
+            {description || (
+              <>
+                {featured.length
+                  ? `本站提供 ${available.length} 个可用模型。`
+                  : '一个接口，连接多种 AI 服务。'}
+                <wbr />
+                从一次在线体验开始，用量和费用随时可查。
+              </>
+            )}
           </p>
           <div className="cta-row">
             <B size="lg" end={ArrowRight} onClick={() => access('home')}>
@@ -337,7 +340,7 @@ export function Home() {
         <div className="invite-pane">
           <img alt="" src={art.ribbon} />
           <div>
-            <h2>下一个想法，用 NiceAPI 试试。</h2>
+            <h2>下一个想法，用 {s.settings.site} 试试。</h2>
             <p>选一个模型，把第一条请求跑起来。</p>
           </div>
           <B onClick={() => access(role ? 'home' : 'start')} size="lg" variant="border" end={ArrowUpRight}>
