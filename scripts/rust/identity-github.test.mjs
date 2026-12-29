@@ -59,12 +59,23 @@ test('GitHub uses session-bound state, fixed redirect, S256 PKCE and clean cance
   const setup = await call('/api/setup', { name: 'operator', password: password(), token: svc.setup })
   assert.equal(setup.status, 200)
   const api = '/api/identity/github/'
-  const current = { cookie: setup.cookie, 'x-csrf-token': setup.json.csrf }
+  const admin = { cookie: setup.cookie, 'x-csrf-token': setup.json.csrf }
+  assert.equal((await call(api + 'begin', { mode: 'bind' }, admin)).status, 403)
+  assert.equal((await call(api + 'info', undefined, admin)).json.enabled, false)
+  const viewer = { name: 'observer', password: password() }
+  assert.equal(
+    (await call('/api/users', { ...viewer, role: 'viewer', project: 'default' }, admin)).status,
+    200,
+  )
+  const signed = await call('/api/login', viewer)
+  assert.equal(signed.status, 200)
+  const current = { cookie: signed.cookie, 'x-csrf-token': signed.json.csrf }
+  assert.equal((await call(api + 'info', undefined, current)).json.enabled, true)
   const info = await call(api + 'info')
   assert.deepEqual(info.json, { enabled: true, github: null })
   assert.equal((await call('/api/identity/options')).json.github, true)
   assert.equal((await call(api + 'begin', { mode: 'bind' })).status, 401)
-  assert.equal((await call(api + 'begin', { mode: 'bind' }, { cookie: setup.cookie })).status, 403)
+  assert.equal((await call(api + 'begin', { mode: 'bind' }, { cookie: signed.cookie })).status, 403)
   assert.equal((await call(api + 'begin', { mode: 'login' }, current)).status, 409)
   assert.equal(
     (await call(api + 'begin', { mode: 'login' }, { origin: 'https://another.invalid' })).status,

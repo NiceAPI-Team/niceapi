@@ -4,10 +4,15 @@ import { useSite } from './brain'
 import { endpointPath, example, formEndpoint } from './lab-requests'
 import { Select, cx } from './ui'
 import type { Model } from './data'
+import { realtimeAddress } from './realtime'
 
 export const baseURL = () => location.origin + '/v1'
-export const callURL = (model: Model) => location.origin + endpointPath(model.id, model.kind)
+export const callURL = (model: Model) =>
+  model.kind === 'realtime'
+    ? realtimeAddress(model.id, location.origin)
+    : location.origin + endpointPath(model.id, model.kind)
 export const curlFor = (m: Model) => {
+  if (m.kind === 'realtime') throw new Error('实时模型需要 WebSocket 客户端。')
   const body = example({ id: m.id, kind: m.kind, max_output_tokens: m.maxOutput }, m.kind)
   const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'"
   const lines = ['curl ' + quote(callURL(m)), '-H "Authorization: Bearer $NICEAPI_KEY"']
@@ -97,10 +102,11 @@ export function BaseStrip() {
 }
 
 export function EndpointRows({ model, hideBase = false }: { model: Model; hideBase?: boolean }) {
+  const realtime = model.kind === 'realtime'
   const rows = [
     { name: '模型名', value: model.id },
-    ...(!hideBase ? [{ name: '根地址', value: baseURL() }] : []),
-    { name: '调用地址', value: callURL(model) },
+    ...(!hideBase && !realtime ? [{ name: '根地址', value: baseURL() }] : []),
+    { name: realtime ? '会话地址' : '调用地址', value: callURL(model) },
   ]
   return (
     <div className="connect-list">
@@ -108,18 +114,26 @@ export function EndpointRows({ model, hideBase = false }: { model: Model; hideBa
         <div className="connect-field" key={name}>
           <span>{name}</span>
           <code>{value}</code>
-          <CopyAction label={'复制' + name} text={value} variant="compact" />
+          <CopyAction
+            label={name === '会话地址' ? '复制 WebSocket 地址' : '复制' + name}
+            text={value}
+            variant="compact"
+          />
         </div>
       ))}
-      <div className="connect-export">
-        <CopyAction icon={Code2} text={curlFor(model)} label="复制 cURL" />
-        <CopyAction
-          icon={Braces}
-          text={JSON.stringify({ base_url: baseURL(), model: model.id }, null, 2)}
-          label="复制 JSON"
-        />
-        <small>不含密钥</small>
-      </div>
+      {realtime ? (
+        <small>WebSocket · 在本机服务中使用请求头认证，请勿在地址中附加密钥。</small>
+      ) : (
+        <div className="connect-export">
+          <CopyAction icon={Code2} text={curlFor(model)} label="复制 cURL" />
+          <CopyAction
+            icon={Braces}
+            text={JSON.stringify({ base_url: baseURL(), model: model.id }, null, 2)}
+            label="复制 JSON"
+          />
+          <small>不含密钥</small>
+        </div>
+      )}
     </div>
   )
 }
@@ -151,7 +165,12 @@ export function ModelActions({ model: m }: { model: Model }) {
   return (
     <div className="model-actions">
       <CopyAction text={m.id} label="复制名称" tip={'复制模型名 ' + m.id} />
-      <CopyAction text={callURL(m)} label="复制地址" icon={Link2} tip={'复制调用地址 ' + m.id} />
+      <CopyAction
+        text={callURL(m)}
+        label="复制地址"
+        icon={Link2}
+        tip={(m.kind === 'realtime' ? '复制 WebSocket 地址 ' : '复制调用地址 ') + m.id}
+      />
       <button
         type="button"
         className="try-it"
@@ -161,7 +180,13 @@ export function ModelActions({ model: m }: { model: Model }) {
             : access((m.kind === 'chat' ? 'play/' : 'lab/') + encodeURIComponent(m.id))
         }
       >
-        {readOnly || m.available === false ? '详情' : m.kind === 'chat' ? '体验' : '调试'}
+        {readOnly || m.available === false
+          ? '详情'
+          : m.kind === 'chat'
+            ? '体验'
+            : m.kind === 'realtime'
+              ? '接入'
+              : '调试'}
         <ChevronRight size={14} />
       </button>
     </div>

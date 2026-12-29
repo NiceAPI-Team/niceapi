@@ -285,6 +285,9 @@ impl Plan {
     }
     pub fn recheck(&self, db: &Store, index: usize) -> Result<()> {
         let k = access::authorize(db, &self.identity, self.remote)?;
+        if self.request.endpoint == "realtime" {
+            crate::realtime::allow(&k)?;
+        }
         if let Some(bid) = &self.batch {
             crate::batch_store::allow(&k)?;
             if !db.exists("SELECT 1 FROM batches WHERE id=? AND status='in_progress' AND running=? AND expires>?",params![bid,self.ticket.id,now()])?{return Err(Error::new(409,"batch_changed","批次已取消或已经过期"))}
@@ -335,6 +338,9 @@ impl Admission {
         let mut model = catalog::get(db, &request.alias)?;
         if model["enabled"] != true || !key.allows(&request.alias) {
             return Err(Error::new(404, "model_not_found", "模型不可用"));
+        }
+        if request.endpoint == "realtime" {
+            crate::realtime::allow(&key)?;
         }
         let extension_trace = crate::extensions::apply(db, &key.project, &mut request, &model)?;
         let redactions = protect::apply(

@@ -380,6 +380,7 @@ async fn forward(
                     at: now(),
                     latency: elapsed,
                     first: info.first,
+                    output: info.usage.filter(|_| p.request.stream).map(|u| u.output),
                     tps,
                     success,
                     retry_ms: info.retry_ms,

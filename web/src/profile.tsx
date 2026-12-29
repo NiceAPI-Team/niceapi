@@ -34,6 +34,7 @@ import {
 import { Form, Input, LoadState } from './common'
 import { GithubSettings } from './identity-github'
 const Automation = lazy(() => import('./identity-automation'))
+const OAuthSettings = lazy(() => import('./identity-oauth').then((m) => ({ default: m.OAuthSettings })))
 const ReminderSettings = lazy(() => import('./site-reminders'))
 
 type Device = { id: string; device: string; started: number; expires: number; current: boolean }
@@ -57,6 +58,8 @@ const sessions: Record<string, string> = {
   'identity.sessions.revoke': '管理员已退出当前账号的设备',
   'identity.github.bind': '已绑定 GitHub',
   'identity.github.unbind': '已解除 GitHub 绑定',
+  'identity.oauth.bind': '已绑定团队登录',
+  'identity.oauth.unbind': '已解除团队登录绑定',
   'automation.issue': '创建管理凭证',
   'automation.rotate': '轮换管理凭证',
   'automation.revoke': '吊销管理凭证',
@@ -278,6 +281,11 @@ function SecurityPanel() {
             }
           />
           {!s.demo && <GithubSettings mfa={data.twoFactor} />}
+          {!s.demo && (
+            <Suspense fallback={null}>
+              <OAuthSettings mfa={data.twoFactor} />
+            </Suspense>
+          )}
           <Row
             icon={Terminal}
             name="脚本访问"

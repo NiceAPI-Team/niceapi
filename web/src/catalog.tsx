@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { ModelDraft } from './imports'
+import { realtimeChannel } from './realtime'
 import { FileInput, Plus, Trash2, History, Coins, Route, ArrowUpRight, BadgeInfo } from 'lucide-react'
 import { useSite } from './brain'
 import { Input } from './common'
@@ -118,6 +119,7 @@ export function Catalog() {
                 </td>
                 <td>
                   <RateValue rate={m.applied} />
+                  {m.kind === 'realtime' && m.applied.mode === 'request' && ' / 会话'}
                 </td>
                 <td>
                   <div className="row justify-end gap-1">
@@ -164,6 +166,8 @@ function LaneForm({
     c = s.channels.find((c) => c.id === l.channel)
   const patch = (v: Partial<Lane>) => update({ ...l, ...v })
   const constraints = l.constraints || {}
+  const realtime = kind === 'realtime'
+  const allowed = s.channels.filter((ch) => !realtime || realtimeChannel(ch))
   return (
     <div className="lane-form">
       <div className="row justify-between">
@@ -182,10 +186,10 @@ function LaneForm({
               patch({
                 channel,
                 dialect: 'native',
-                constraints: { ...constraints, messagesViaChat: undefined },
+                constraints: realtime ? {} : { ...constraints, messagesViaChat: undefined },
               })
             }
-            options={options(s.channels.filter((ch) => ch.id === l.channel || !used.includes(ch.id)))}
+            options={options(allowed.filter((ch) => ch.id === l.channel || !used.includes(ch.id)))}
           />
         </Field>
         <Input
@@ -219,81 +223,87 @@ function LaneForm({
           hint="填 0 暂停这条线路。"
         />
       </div>
-      <details className="live-detail">
-        <summary>兼容性与容量限制</summary>
-        <div className="stack">
-          {kind === 'chat' && c?.provider === 'openai' && (
-            <Field label="上游接口">
-              <Select
-                label="上游接口"
-                options={{
-                  native: '原生协议',
-                  chat: '转换为 Chat Completions',
-                  responses: '转换为 Responses',
-                }}
-                value={l.dialect || 'native'}
-                onChange={(dialect) =>
-                  patch({
-                    dialect,
-                    constraints: {
-                      ...constraints,
-                      messagesViaChat: dialect === 'responses' ? undefined : constraints.messagesViaChat,
-                    },
-                  })
+      {realtime ? (
+        (!c || !realtimeChannel(c)) && (
+          <Hint tone="orange">请更换为已配置密钥且未设置 TPM 上限的标准 OpenAI 渠道。</Hint>
+        )
+      ) : (
+        <details className="live-detail">
+          <summary>兼容性与容量限制</summary>
+          <div className="stack">
+            {kind === 'chat' && c?.provider === 'openai' && (
+              <Field label="上游接口">
+                <Select
+                  label="上游接口"
+                  options={{
+                    native: '原生协议',
+                    chat: '转换为 Chat Completions',
+                    responses: '转换为 Responses',
+                  }}
+                  value={l.dialect || 'native'}
+                  onChange={(dialect) =>
+                    patch({
+                      dialect,
+                      constraints: {
+                        ...constraints,
+                        messagesViaChat: dialect === 'responses' ? undefined : constraints.messagesViaChat,
+                      },
+                    })
+                  }
+                />
+              </Field>
+            )}
+            {kind === 'chat' && c?.provider === 'openai' && l.dialect !== 'responses' && (
+              <Row
+                name="也接收 Messages 请求"
+                desc="通过 Chat Completions 转换文本、用户图片和函数工具。缓存控制、思考和内置工具仍需原生线路。"
+                side={
+                  <Toggle
+                    label={'Messages 接入 ' + (index + 1)}
+                    on={!!constraints.messagesViaChat}
+                    change={(on) =>
+                      patch({ constraints: { ...constraints, messagesViaChat: on || undefined } })
+                    }
+                  />
                 }
               />
+            )}
+            {canTokens(kind) && (
+              <div className="live-fields">
+                {(['context', 'output'] as const).map((key) => (
+                  <Input
+                    key={key}
+                    label={key === 'context' ? '上下文上限' : '输出上限'}
+                    placeholder="不限制"
+                    type="number"
+                    min={0}
+                    max={100000000}
+                    v={constraints[key] ?? ''}
+                    change={(v) =>
+                      patch({ constraints: { ...constraints, [key]: v === '' ? undefined : Number(v) } })
+                    }
+                  />
+                ))}
+              </div>
+            )}
+            <Field label="线路不支持的能力" hint="请求需要其中一项能力时，自动跳过此线路。">
+              <Choices
+                label="不支持"
+                all="不排除"
+                selected={constraints.exclude || []}
+                change={(exclude) => patch({ constraints: { ...constraints, exclude } })}
+                options={{
+                  stream: '流式输出',
+                  structured: '结构化输出',
+                  tools: '工具调用',
+                  vision: '图像理解',
+                  audio: '音频输入',
+                }}
+              />
             </Field>
-          )}
-          {kind === 'chat' && c?.provider === 'openai' && l.dialect !== 'responses' && (
-            <Row
-              name="也接收 Messages 请求"
-              desc="通过 Chat Completions 转换文本、用户图片和函数工具。缓存控制、思考和内置工具仍需原生线路。"
-              side={
-                <Toggle
-                  label={'Messages 接入 ' + (index + 1)}
-                  on={!!constraints.messagesViaChat}
-                  change={(on) =>
-                    patch({ constraints: { ...constraints, messagesViaChat: on || undefined } })
-                  }
-                />
-              }
-            />
-          )}
-          {canTokens(kind) && (
-            <div className="live-fields">
-              {(['context', 'output'] as const).map((key) => (
-                <Input
-                  key={key}
-                  label={key === 'context' ? '上下文上限' : '输出上限'}
-                  placeholder="不限制"
-                  type="number"
-                  min={0}
-                  max={100000000}
-                  v={constraints[key] ?? ''}
-                  change={(v) =>
-                    patch({ constraints: { ...constraints, [key]: v === '' ? undefined : Number(v) } })
-                  }
-                />
-              ))}
-            </div>
-          )}
-          <Field label="线路不支持的能力" hint="请求需要其中一项能力时，自动跳过此线路。">
-            <Choices
-              label="不支持"
-              all="不排除"
-              selected={constraints.exclude || []}
-              change={(exclude) => patch({ constraints: { ...constraints, exclude } })}
-              options={{
-                stream: '流式输出',
-                structured: '结构化输出',
-                tools: '工具调用',
-                vision: '图像理解',
-                audio: '音频输入',
-              }}
-            />
-          </Field>
-        </div>
-      </details>
+          </div>
+        </details>
+      )}
       <Row
         name="设置采购成本"
         desc={l.cost ? <RateValue rate={l.cost} /> : '用于毛利核对及成本路由'}
@@ -341,10 +351,24 @@ export function EditModel() {
         newLane(prefill?.channel || s.channels[0]?.id || '', name),
       ],
   )
-  const remaining = s.channels.filter((c) => !lanes.some((l) => l.channel === c.id))
+  const realtime = kind === 'realtime'
+  const native = s.channels.filter(realtimeChannel)
+  const allowed = realtime ? native : s.channels
+  const remaining = allowed.filter((c) => !lanes.some((l) => l.channel === c.id))
+  const incompatible = realtime && lanes.some((l) => !native.some((c) => c.id === l.channel))
   const selectKind = (k: string) => {
     setKind(k)
     setRate(defaultRate(k))
+    if (k === 'realtime') {
+      const compatible = lanes.filter((l) => native.some((c) => c.id === l.channel))
+      change(compatible.map((l) => ({ ...l, cost: null, dialect: 'native', constraints: {} })))
+      tune({})
+      return
+    }
+    if (!lanes.length && s.channels.length) {
+      change([newLane(s.channels[0].id, name)])
+      return
+    }
     change(
       lanes.map((l) => ({
         ...l,
@@ -373,13 +397,19 @@ export function EditModel() {
             version: m?.version,
             draftAt: draft?.at,
             attempts: m?.attempts || 2,
-            maxOutput: max,
+            maxOutput: realtime ? undefined : max,
             tuning,
-            policy: m?.policy || 'adaptive',
+            policy: realtime && m?.policy === 'throughput' ? 'adaptive' : m?.policy || 'adaptive',
           },
         ]}
         reason={m ? '修改模型配置' : '接入新模型'}
-        disabled={conflict || !name.trim() || (enabled && !lanes.some((l) => l.weight > 0))}
+        disabled={
+          conflict ||
+          incompatible ||
+          (realtime && !lanes.length) ||
+          !name.trim() ||
+          (enabled && !lanes.some((l) => l.weight > 0))
+        }
       >
         {draft && (
           <Hint tone="orange">
@@ -408,6 +438,14 @@ export function EditModel() {
           )}
         </div>
         {conflict && <Hint tone="orange">该名称已存在。如需增加备用线路，请在已有模型中编辑。</Hint>}
+        {realtime && (
+          <Hint tone={native.length ? 'blue' : 'orange'}>
+            {native.length
+              ? '仅限已配置密钥、无特殊适配和 TPM 限制的标准 OpenAI 渠道。请核对上游实时模型 ID。'
+              : '没有兼容渠道。请先配置标准 OpenAI 渠道与密钥，且不要设置 TPM 上限或特殊适配。'}
+            单个会话最长 120 秒，最多 8 次回复。原生传输文字与音频，不支持工具和转写。
+          </Hint>
+        )}
         {['chat', 'responses', 'completion'].includes(kind) && (
           <Input
             label="最大输出 tokens"
@@ -481,8 +519,11 @@ export function EditModel() {
             remove={() => change(lanes.filter((_, j) => i !== j))}
           />
         ))}
-        {enabled && !lanes.some((l) => l.weight > 0) && (
-          <Hint tone="orange">请至少启用一条线路，或先暂停模型。</Hint>
+        {realtime && !lanes.length && native.length > 0 ? (
+          <Hint tone="orange">请点击「添加线路」选择兼容的原生渠道。</Hint>
+        ) : (
+          enabled &&
+          !lanes.some((l) => l.weight > 0) && <Hint tone="orange">请至少启用一条线路，或先暂停模型。</Hint>
         )}
         <strong>统一销售价格</strong>
         <RateEditor value={rate} change={setRate} kind={kind} />

@@ -6,6 +6,7 @@ import { Input } from './common'
 import { B, Logo, Overlay, Select, Hint, Field, cx, Toggle } from './ui'
 import { type Measure, reliability, timed } from './market'
 import { CopyAction } from './connect'
+import { duration, estimateDuration } from './model-rank-metrics'
 
 import { serviceTiers } from './rate-options'
 type Cost = {
@@ -53,17 +54,31 @@ export default function Compare({
   models,
   scores,
   outside,
+  defaultOutput,
   close,
 }: {
   models: Model[]
   scores: Map<string, Measure>
   outside: boolean
+  defaultOutput?: number
   close: () => void
 }) {
   const { access, readOnly } = useSite()
-  const [input, enter] = useState('480'),
+  const initialOut =
+    defaultOutput ??
+    Math.min(
+      120,
+      ...models
+        .filter(timed)
+        .map((m) => Math.max(1, Math.min(m.maxOutput || 120, (m.contextLimit || 121) - 1))),
+    )
+  const initialIn = Math.min(
+    480,
+    ...models.filter(timed).map((m) => (m.contextLimit ? Math.max(1, m.contextLimit - initialOut) : 480)),
+  )
+  const [input, enter] = useState(String(initialIn)),
     [read, cached] = useState('0'),
-    [out, emit] = useState('120'),
+    [out, emit] = useState(String(initialOut)),
     [requests, count] = useState('1000')
   const [batch, bulk] = useState(false)
   const [service, setService] = useState('standard')
@@ -90,7 +105,14 @@ export default function Compare({
     ),
   )
   const patch = (id: string, d: Partial<Spec>) => configure({ ...options, [id]: { ...options[id], ...d } })
-  const needsTokens = models.some((m) => m.applied.mode === 'tokens')
+  const forecast = !outside && models.some((m) => timed(m) && scores.get(m.id)?.streams)
+  const sessions = models.every((m) => m.kind === 'realtime')
+  const needsTokens = forecast || models.some((m) => m.applied.mode === 'tokens')
+  const scenarios = presets.filter(([, a, , c]) =>
+    models
+      .filter(timed)
+      .every((m) => (!m.maxOutput || m.maxOutput >= c) && (!m.contextLimit || m.contextLimit >= a + c)),
+  )
   const canBatch =
     models.some((m) => m.rate.batch) &&
     models.every((m) => ['chat', 'responses', 'embedding'].includes(m.kind) && m.applied.mode !== 'variants')
@@ -197,7 +219,7 @@ export default function Compare({
             用量假设
           </strong>
           {needsTokens &&
-            presets.map(([title, a, b, c]) => (
+            scenarios.map(([title, a, b, c]) => (
               <button
                 key={title}
                 aria-pressed={+input === a && +read === b && +out === c}
@@ -219,11 +241,15 @@ export default function Compare({
               <Input label="每次输出" inputMode="numeric" v={out} change={emit} />
             </>
           )}
-          <Input label="调用次数" inputMode="numeric" v={requests} change={count} />
+          <Input label={sessions ? '会话数' : '调用次数'} inputMode="numeric" v={requests} change={count} />
         </div>
         <div className="compare-sub">
           <span>
-            {needsTokens ? '用量以 tokens 计，缓存命中已包含在输入内。' : '每次使用下方指定规格或固定单价。'}
+            {sessions
+              ? '每次送达会话建立事件后计一次，最长 120 秒或 8 次回复。'
+              : needsTokens
+                ? '用量以 tokens 计，缓存命中已包含在输入内。'
+                : '每次使用下方指定规格或固定单价。'}
           </span>
           {services && (
             <Select
@@ -251,6 +277,7 @@ export default function Compare({
       <section aria-live="polite" className="compare-columns" data-columns={models.length}>
         {models.map((m, i) => {
           const ms = scores.get(m.id),
+            finish = !warning && !exceeded(m) && !batch ? estimateDuration(m, ms, +out) : null,
             bill = results?.[i],
             op = options[m.id]
           return (
@@ -296,7 +323,7 @@ export default function Compare({
                 </span>
                 <strong>{bill ? usd(bill.totalNano) : warning || state.error ? '—' : '…'}</strong>
                 <small>
-                  每次 {bill ? money(bill.amount, 9) : '—'}
+                  {m.kind === 'realtime' ? '每会话' : '每次'} {bill ? money(bill.amount, 9) : '—'}
                   {bill?.threshold != null ? ' · 阶梯价' : ''}
                   {bill?.agreement ? ' · ' + bill.agreement.label + ' ' + bill.agreement.bps / 100 + '%' : ''}
                   {bill && bill.batchBps < 10000 ? ' · 批量价' : ''}
@@ -319,8 +346,10 @@ export default function Compare({
                   <dd>{m.contextLimit ? number(m.contextLimit) : '未标注'}</dd>
                 </div>
                 <div>
-                  <dt>输出上限</dt>
-                  <dd>{timed(m) ? number(m.maxOutput) : '—'}</dd>
+                  <dt>{m.kind === 'realtime' ? '会话上限' : '输出上限'}</dt>
+                  <dd>
+                    {m.kind === 'realtime' ? '120 秒 / 8 次回复' : timed(m) ? number(m.maxOutput) : '—'}
+                  </dd>
                 </div>
                 {!outside && (
                   <>
@@ -332,18 +361,28 @@ export default function Compare({
                       <dt>成功率</dt>
                       <dd>{ms ? reliability(ms) : '—'}</dd>
                     </div>
-                    <div>
-                      <dt>首字 P50</dt>
-                      <dd>{ms?.first != null ? number(ms.first) + ' ms' : '—'}</dd>
-                    </div>
-                    <div>
-                      <dt>首字 P95</dt>
-                      <dd>{ms?.p95 != null ? number(ms.p95) + ' ms' : '—'}</dd>
-                    </div>
-                    <div>
-                      <dt>输出速度 P50</dt>
-                      <dd>{ms?.speed != null ? number(ms.speed) + ' t/s' : '—'}</dd>
-                    </div>
+                    {forecast && !batch && (
+                      <div>
+                        <dt>预计完成耗时</dt>
+                        <dd>{finish === null ? '—' : duration(finish)}</dd>
+                      </div>
+                    )}
+                    {timed(m) && (
+                      <>
+                        <div>
+                          <dt>首字 P50</dt>
+                          <dd>{ms?.first != null ? number(ms.first) + ' ms' : '—'}</dd>
+                        </div>
+                        <div>
+                          <dt>首字 P95</dt>
+                          <dd>{ms?.p95 != null ? number(ms.p95) + ' ms' : '—'}</dd>
+                        </div>
+                        <div>
+                          <dt>输出速度 P50</dt>
+                          <dd>{ms?.speed != null ? number(ms.speed) + ' t/s' : '—'}</dd>
+                        </div>
+                      </>
+                    )}
                   </>
                 )}
                 <div>
@@ -373,14 +412,14 @@ export default function Compare({
                     feature(m)
                   }}
                 >
-                  {m.kind === 'chat' ? '试用模型' : '调试接口'}
+                  {m.kind === 'chat' ? '试用模型' : m.kind === 'realtime' ? '查看接入示例' : '调试接口'}
                 </B>
               )}
             </article>
           )
         })}
       </section>
-      {!outside && (
+      {!outside && models.some(timed) && (
         <p className="compare-note">
           速度取自当前项目的成功流式请求。首字 P95 表示约 95%
           的样本能在该时间内收到首段内容，样本较少时仅作参考。

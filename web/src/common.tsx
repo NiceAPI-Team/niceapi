@@ -374,6 +374,7 @@ export function Docs() {
     }
   })
   const selected = list.find((m) => m.id === id) || list.find((m) => m.kind === 'chat') || list[0]
+  const realtime = selected?.kind === 'realtime'
   const chat = !selected || selected.kind === 'chat'
   const model = selected?.id || 'your-model'
   const url = baseURL()
@@ -405,8 +406,9 @@ if quote["budget_ok"] and input("输入 yes 继续执行: ") == "yes":
     print(call("/batches", json={**data,
         "price_version": quote["price_version"], "price_window": quote.get("price_window"),
         "max_total_usd": quote["reserve_usd"]})["id"])`
-  const example =
-    !chat && selected
+  const example = realtime
+    ? ''
+    : !chat && selected
       ? curlFor(selected)
       : lang === 'python'
         ? `import os
@@ -444,26 +446,34 @@ console.log(result.choices[0].message.content)`
         <div>
           <small>DEVELOPERS</small>
           <h1>接入 NiceAPI</h1>
-          <p>SDK 填根地址。需要完整路径的客户端，请复制调用地址。</p>
+          <p>
+            {realtime
+              ? '实时模型使用 WebSocket。复制完整会话地址，在本机运行示例。'
+              : 'SDK 填根地址。需要完整路径的客户端，请复制调用地址。'}
+          </p>
         </div>
         <B icon={LockKeyhole} onClick={() => (role && privatePage ? workspace('keys') : access('keys'))}>
           {role ? '访问密钥' : '登录并获取密钥'}
         </B>
       </div>
-      <BaseStrip />
+      {!realtime && <BaseStrip />}
       <Box
         title="1. 选择模型与接口"
         sub={
-          <a href="/openapi.json" className="text-action" download="niceapi.openapi.json">
-            下载 OpenAPI 3.1 接口定义 ↗
-          </a>
+          realtime ? (
+            '使用标准 OpenAI 兼容的原生实时线路。'
+          ) : (
+            <a href="/openapi.json" className="text-action" download="niceapi.openapi.json">
+              下载 OpenAPI 3.1 接口定义 ↗
+            </a>
+          )
         }
       >
         <div className="live-pad">
           {selected ? (
             <div className="stack">
               <ConnectionBox list={list} selected={selected} select={select} />
-              <Kit model={selected} expanded />
+              {!realtime && <Kit model={selected} expanded />}
             </div>
           ) : (
             <Hint>当前没有公开的模型。登录后可以查看项目支持的模型和地址。</Hint>
@@ -471,11 +481,13 @@ console.log(result.choices[0].message.content)`
         </div>
       </Box>
       <Box
-        title="2. 发起第一次请求"
+        title={realtime ? '2. 本机 WebSocket 接入' : '2. 发起第一次请求'}
         sub={
-          chat
-            ? '将密钥放在服务端环境变量 NICEAPI_KEY 中。'
-            : '使用 cURL 请求此接口。涉及文件时请替换示例路径。'
+          realtime
+            ? '选择回复类型后复制示例。网页不会代发会话。'
+            : chat
+              ? '将密钥放在服务端环境变量 NICEAPI_KEY 中。'
+              : '使用 cURL 请求此接口。涉及文件时请替换示例路径。'
         }
         action={
           chat && (
@@ -488,10 +500,18 @@ console.log(result.choices[0].message.content)`
           )
         }
       >
-        <div className="code-wrap">
-          <pre>{example}</pre>
-          <CopyButton text={example} />
-        </div>
+        {selected && realtime ? (
+          <div className="rt-guide">
+            <Suspense fallback={<LoadState />}>
+              <ClientKit key={selected.id} m={selected} />
+            </Suspense>
+          </div>
+        ) : (
+          <div className="code-wrap">
+            <pre>{example}</pre>
+            <CopyButton text={example} />
+          </div>
+        )}
       </Box>
       <Box
         title="3. 核对费用"
@@ -502,13 +522,17 @@ console.log(result.choices[0].message.content)`
         }
       >
         <div className="stack">
-          <Pair k="预估费用" v="POST /v1/estimate" />
+          {realtime ? <Pair k="会话价格" v={selected?.info} /> : <Pair k="预估费用" v="POST /v1/estimate" />}
           <Pair k="调用明细" v="GET /v1/requests" />
           <Pair k="剩余额度" v="GET /v1/usage" />
-          <Hint>
-            在请求头中使用 X-NiceAPI-Max-USD 限制本次预留金额。若需锁定价表，用预估结果中的 price_version 设置
-            X-NiceAPI-Price-Version。
-          </Hint>
+          {realtime ? (
+            <Hint>收到 session.created 后按会话计费。断开后请先核对调用明细，重连将新建会话。</Hint>
+          ) : (
+            <Hint>
+              在请求头中使用 X-NiceAPI-Max-USD 限制本次预留金额。若需锁定价表，用预估结果中的 price_version
+              设置 X-NiceAPI-Price-Version。
+            </Hint>
+          )}
         </div>
       </Box>
       {chat && (
@@ -590,6 +614,7 @@ export function ModelDetail() {
       </Overlay>
     )
   const r = m.applied
+  const realtime = m.kind === 'realtime'
   return (
     <Overlay
       title={
@@ -606,7 +631,7 @@ export function ModelDetail() {
           <B onClick={() => workspace('prices/' + encodeURIComponent(m.id))}>管理价格</B>
         ) : !readOnly && m.available !== false ? (
           <B onClick={() => access((m.kind === 'chat' ? 'play/' : 'lab/') + encodeURIComponent(m.id))}>
-            {m.kind === 'chat' ? '体验模型' : '调试接口'}
+            {m.kind === 'chat' ? '体验模型' : realtime ? '本机接入' : '调试接口'}
           </B>
         ) : null
       }
@@ -638,15 +663,27 @@ export function ModelDetail() {
                 <Pair k="输出上限" v={m.maxOutput.toLocaleString('zh-CN') + ' tokens'} />
               </>
             )}
-            <Pair k="可选策略" v={m.routingPreferences?.map((k) => policies[k]).join('、') || '站点默认'} />
-            {!!m.card?.tools && !m.blocked?.includes('tools') && <Pair k="工具调用" v="已声明支持" />}
-            {!!m.card?.vision && !m.blocked?.includes('vision') && <Pair k="图片输入" v="已声明支持" />}
+            {realtime ? (
+              <Pair k="会话上限" v="120 秒 · 8 次回复" />
+            ) : (
+              <Pair k="可选策略" v={m.routingPreferences?.map((k) => policies[k]).join('、') || '站点默认'} />
+            )}
+            {!realtime && !!m.card?.tools && !m.blocked?.includes('tools') && (
+              <Pair k="工具调用" v="已声明支持" />
+            )}
+            {!realtime && !!m.card?.vision && !m.blocked?.includes('vision') && (
+              <Pair k="图片输入" v="已声明支持" />
+            )}
           </div>
           {m.available === false && <Hint tone="orange">当前没有可用线路，请联系管理员。</Hint>}
         </aside>
         <section className="inspector-body">
           <Seg
-            options={{ connect: '快速接入', client: '客户端配置', rates: '计价明细' }}
+            options={{
+              connect: '快速接入',
+              client: realtime ? 'Node.js 示例' : '客户端配置',
+              rates: '计价明细',
+            }}
             value={tab}
             onChange={select}
             name="模型详情"
@@ -655,12 +692,19 @@ export function ModelDetail() {
           {tab === 'connect' ? (
             <div className="stack">
               <EndpointRows model={m} />
-              <Hint>使用 SDK 时填写根地址。完整调用地址已经包含接口路径，不必重复拼接。</Hint>
+              <Hint>
+                {realtime
+                  ? '此模型支持实时文字和语音。需在本机或服务端建立 WebSocket 连接，收到 session.created 后按会话计费。'
+                  : '使用 SDK 时填写根地址。完整调用地址已经包含接口路径，不必重复拼接。'}
+              </Hint>
               <div className="row gap-2">
                 <B variant="soft" icon={Check} onClick={() => select('client')}>
-                  配置与接入检查
+                  {realtime ? '复制本机接入示例' : '配置与接入检查'}
                 </B>
-                <B variant="border" onClick={() => access('start')}>
+                <B
+                  variant="border"
+                  onClick={() => access(realtime ? 'start/' + encodeURIComponent(m.id) : 'start')}
+                >
                   接入指南
                 </B>
               </div>
@@ -677,7 +721,7 @@ export function ModelDetail() {
                   {
                     free: '免费',
                     tokens: '按用量 · 美元 / 百万 tokens',
-                    request: '按次',
+                    request: realtime ? '按会话' : '按次',
                     variants: '按规格',
                     metered: '按实际数量',
                   }[r.mode]

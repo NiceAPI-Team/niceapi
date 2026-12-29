@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Braces, Download, FileUp, Play, RefreshCw, RotateCcw, ShieldCheck, Square } from 'lucide-react'
 import { useAction, useSite } from './brain'
-import { B, Box, CopyButton, Empty, Field, Hint, Label, Pair, Row, Select } from './ui'
+import { B, Box, CopyButton, Empty, Field, Hint, Label, Pair, PageTitle, Row, Select } from './ui'
+import { EndpointRows } from './connect'
 import { kinds } from './data'
 import { AuthorizedTool, type AccessClient } from './tool-access'
 import {
@@ -14,12 +15,13 @@ import {
   type CatalogEntry,
 } from './lab-requests'
 
+const RealtimeClient = lazy(() => import('./realtime-client'))
 async function connect(client: AccessClient) {
   const [usage, models] = await Promise.all([
     client.http<{ name: string }>('usage'),
     client.http<{ data: CatalogEntry[] }>('models'),
   ])
-  return { client, name: usage.name, models: models.data }
+  return { client, name: usage.name, models: models.data.filter((m) => m.kind !== 'realtime') }
 }
 type LabClient = Awaited<ReturnType<typeof connect>>
 type Quote = {
@@ -149,7 +151,8 @@ function Desk({ access, leave }: { access: LabClient; leave: () => void }) {
   const { run, busy, error, fail } = useAction(),
     ctl = useRef<AbortController | null>(null)
   useEffect(() => () => ctl.current?.abort(), [])
-  if (!model) return <Empty title="这枚密钥还没有可用模型" action={<B onClick={leave}>更换密钥</B>} />
+  if (!model)
+    return <Empty title="这枚密钥没有可用的 HTTP 调试模型" action={<B onClick={leave}>更换密钥</B>} />
   const path = endpointPath(model.id, ep),
     multipart = formEndpoint(ep)
   const clear = () => {
@@ -479,11 +482,79 @@ function Desk({ access, leave }: { access: LabClient; leave: () => void }) {
   )
 }
 export function Lab() {
+  const { s, target, workspace } = useSite()
+  const realtime = s.models.filter((m) => m.enabled && m.kind === 'realtime')
+  const available = realtime.filter((m) => m.available !== false)
+  const http = s.models.some((m) => m.enabled && m.kind !== 'realtime')
+  const first = available[0] || realtime[0]
+  const current = realtime.find((m) => encodeURIComponent(m.id) === target) || (!http ? first : undefined)
+  const open = (id: string) => workspace('lab/' + encodeURIComponent(id))
+  if (current)
+    return (
+      <>
+        <PageTitle
+          title="本机实时接入"
+          sub="使用服务端 WebSocket 连接。此页只生成示例，无需在网页填写密钥。"
+          action={
+            <>
+              <B variant="border" onClick={() => workspace('models')}>
+                {s.user?.role === 'admin' ? '模型管理' : '模型广场'}
+              </B>
+              {http && (
+                <B variant="border" onClick={() => workspace('lab')}>
+                  HTTP 调试
+                </B>
+              )}
+            </>
+          }
+        />
+        <Box title="实时语音与文字" sub={current.info}>
+          <div className="rt-guide">
+            <div className="rt-protocol">
+              <Label tone="blue">WebSocket</Label>
+              {available.length > 0 && (
+                <Select
+                  label="实时模型"
+                  value={current.id}
+                  onChange={open}
+                  options={Object.fromEntries(
+                    realtime
+                      .filter((m) => m.id === current.id || m.available !== false)
+                      .map((m) => [m.id, m.name]),
+                  )}
+                />
+              )}
+            </div>
+            {current.available === false ? (
+              <Hint tone="orange">当前模型没有可用的实时线路，请先核对上游配置。</Hint>
+            ) : (
+              <>
+                <EndpointRows model={current} />
+                <Suspense fallback={<small role="status">正在载入示例…</small>}>
+                  <RealtimeClient id={current.id} key={current.id} />
+                </Suspense>
+              </>
+            )}
+          </div>
+        </Box>
+      </>
+    )
   return (
     <AuthorizedTool
+      extraAction={
+        available.length > 0 && (
+          <B variant="border" onClick={() => open(available[0].id)}>
+            本机实时接入
+          </B>
+        )
+      }
       title="接口调试"
       sub="验证模型接口与参数，检查授权、价格和真实响应。"
-      hint="使用应用的访问密钥进行测试，调用遵循它的模型权限与预算限制。"
+      hint={
+        available.length
+          ? '此处仅测试 HTTP 接口。实时模型请使用「本机实时接入」。'
+          : '使用应用的访问密钥进行测试，调用遵循它的模型权限与预算限制。'
+      }
       connect={connect}
     >
       {(access, leave) => <Desk access={access} leave={leave} />}

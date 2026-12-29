@@ -191,7 +191,8 @@ impl Scanner<'_> {
 }
 pub fn apply(policy: &V, endpoint: &str, body: &mut V) -> Result<V> {
     if policy["stateless"] == true
-        && (body["store"] == true
+        && (endpoint == "realtime"
+            || body["store"] == true
             || [
                 "previous_response_id",
                 "conversation",
@@ -210,8 +211,10 @@ pub fn apply(policy: &V, endpoint: &str, body: &mut V) -> Result<V> {
     if !enabled(policy, "secrets") && !enabled(policy, "contact") {
         return Ok(json!({}));
     }
-    if matches!(endpoint, "transcription" | "translation" | "imageEdit")
-        || !body["previous_response_id"].is_null()
+    if matches!(
+        endpoint,
+        "transcription" | "translation" | "imageEdit" | "realtime"
+    ) || !body["previous_response_id"].is_null()
     {
         return Err(opaque());
     }

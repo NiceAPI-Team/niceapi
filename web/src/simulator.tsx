@@ -76,13 +76,13 @@ function makeUsage(values: Record<string, string>) {
   )
   return { input, read, write, write1h, output, detail }
 }
-function Breakdown({ lines }: { lines: Line[] }) {
+function Breakdown({ lines, session = false }: { lines: Line[]; session?: boolean }) {
   return (
     <div className="sim-lines">
       {lines.map((l) => (
         <div key={l.kind}>
           <span>
-            {labels[l.kind] || l.kind}
+            {session && l.kind === 'request' ? '实时会话' : labels[l.kind] || l.kind}
             <small>
               {l.kind === 'minimum'
                 ? '按整笔费用计算'
@@ -96,7 +96,9 @@ function Breakdown({ lines }: { lines: Line[] }) {
                       : ['image', 'second'].includes(l.kind)
                         ? ''
                         : l.kind in fees || l.kind === 'request'
-                          ? ' / 次'
+                          ? session && l.kind === 'request'
+                            ? ' / 会话'
+                            : ' / 次'
                           : ' / 百万') +
                   (l.factorBps ? ' × ' + l.factorBps / 100 + '%' : '')}
             </small>
@@ -149,6 +151,7 @@ export function Simulator() {
     peak(false)
     refresh((n) => n + 1)
   }
+  const session = available.some((m) => m.kind === 'realtime' && 'model:' + m.id === id)
   const physical = rate.mode === 'variants' || rate.mode === 'metered'
   const sampleUsage = makeUsage(fields)
   const usage =
@@ -287,7 +290,9 @@ export function Simulator() {
                     ? '按本次 Token 用量'
                     : physical
                       ? '按' + qtyName(rate) + '计费'
-                      : '按单次请求计费'}
+                      : session
+                        ? '按成功建立的单个会话计费'
+                        : '按单次请求计费'}
             </span>
           </div>
         )}
@@ -358,7 +363,10 @@ export function Simulator() {
         <section className="sim-breakdown">
           <strong>{rate.schedule ? (showPeak ? '高峰' : '低峰') : ''}费用明细</strong>
           {result ? (
-            <Breakdown lines={showPeak && result.peakLines ? result.peakLines : result.lines} />
+            <Breakdown
+              session={session}
+              lines={showPeak && result.peakLines ? result.peakLines : result.lines}
+            />
           ) : (
             <small>{failure ? '请先修正上面的数值。' : '正在计算…'}</small>
           )}
@@ -385,6 +393,7 @@ export function Simulator() {
                   mark(true)
                   setRate(v)
                 }}
+                session={session}
                 templates={false}
                 priceOnly
                 label="销售"

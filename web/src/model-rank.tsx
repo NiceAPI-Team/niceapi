@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -14,8 +13,8 @@ import { number, type Model } from './data'
 import { B, Logo } from './ui'
 import type { Measure } from './market'
 import {
-  initialLength,
-  outputLength,
+  duration,
+  type forecastLengths,
   plotModels,
   rankModels,
   type Metric,
@@ -31,13 +30,6 @@ const titles: Record<Metric, string> = {
   calls: '调用次数',
 }
 const fields = Object.keys(titles) as Metric[]
-const presets = [128, 512, 1024, 4096]
-const duration = (ms: number) =>
-  ms < 1000
-    ? Number(ms.toFixed(1)) + ' ms'
-    : ms < 60_000
-      ? Number((ms / 1000).toFixed(2)) + ' s'
-      : Number((ms / 60_000).toFixed(2)) + ' 分'
 const percent = (fraction: number) =>
   fraction.toLocaleString('zh-CN', { style: 'percent', maximumFractionDigits: 2 })
 
@@ -81,7 +73,10 @@ function Track({
       </span>
       <span aria-hidden="true" className="rank-rail">
         <span className="rank-wait" style={{ width: start + '%' }} />
-        {ms > first && (
+        {ms > first && end - start < 5 && (
+          <span className="rank-short" style={{ left: start + '%', width: end - start + '%' }} />
+        )}
+        {ms > first && end - start >= 5 && (
           <svg
             viewBox="0 0 320 32"
             preserveAspectRatio="none"
@@ -110,6 +105,7 @@ function Track({
 
 function Forecast({
   rows,
+  bounds: { max, presets },
   length,
   value,
   change,
@@ -118,6 +114,7 @@ function Forecast({
   pair,
 }: {
   rows: RankRow[]
+  bounds: ReturnType<typeof forecastLengths>
   length: number | null
   value: string
   change: (value: string) => void
@@ -125,6 +122,7 @@ function Forecast({
   pick: (model: Model) => void
   pair: (models: Model[]) => void
 }) {
+  const invalid = length === null || length > max
   const chart = plotModels(rows, tray)
   const limit = Math.max(0, ...chart.map((r) => r.finish!))
   const chosen = chart.filter((r) => tray.includes(r.model.id)).length
@@ -155,9 +153,10 @@ function Forecast({
             type="number"
             inputMode="numeric"
             aria-label="输出长度"
-            aria-invalid={length === null}
+            aria-invalid={max > 0 && invalid}
+            disabled={max < 2}
             min={1}
-            max={4096}
+            max={max || 4096}
             step={1}
             value={value}
             onChange={(event) => change(event.currentTarget.value)}
@@ -168,19 +167,23 @@ function Forecast({
           type="range"
           aria-label="调整输出长度"
           min={1}
-          max={4096}
+          max={max || 4096}
           step={1}
-          value={length ?? 1}
+          disabled={max < 2}
+          value={Math.min(length ?? 1, max || 1)}
           onChange={(event) => change(event.currentTarget.value)}
         />
-        <div className="rank-presets">
-          {presets.map((n) => (
-            <button key={n} type="button" aria-pressed={n === length} onClick={() => change(String(n))}>
-              {number(n)}
-            </button>
-          ))}
-        </div>
-        {length === null && <small role="alert">请填 1 至 4096 的整数。</small>}
+        {max > 1 && (
+          <div className="rank-presets">
+            {presets.map((n) => (
+              <button key={n} type="button" aria-pressed={n === length} onClick={() => change(String(n))}>
+                {number(n)}
+              </button>
+            ))}
+          </div>
+        )}
+        {max === 1 && <small>仅有首字数据，暂时只计算首字耗时。</small>}
+        {max > 1 && invalid && <small role="alert">请填 1 至 {number(max)} 的整数。</small>}
       </div>
       <div className="rank-plot">
         {chart.length ? (
@@ -256,6 +259,10 @@ function basis(row: RankRow, key: Metric) {
   return `调用 ${m.requests} 次`
 }
 type Props = {
+  bounds: ReturnType<typeof forecastLengths>
+  value: string
+  length: number | null
+  change: (value: string) => void
   models: Model[]
   scores: Map<string, Measure>
   tray: string[]
@@ -271,6 +278,10 @@ type Props = {
 }
 
 export default function ModelRank({
+  bounds,
+  value,
+  length,
+  change,
   models,
   scores,
   tray,
@@ -285,15 +296,12 @@ export default function ModelRank({
   cards,
 }: Props) {
   const { profile, pop } = useSite()
-  const [custom, change] = useState<string | null>(null)
   if (!ready)
     return (
       <div className="rank-loading" role="status">
         正在读取项目记录…
       </div>
     )
-  const value = custom ?? initialLength(models, scores)
-  const length = outputLength(value)
   const rows = rankModels(models, scores, length, order)
   const ranked = rows.filter((row) => row.rank).length
   if (!rows.some((row) => row.history))
@@ -310,6 +318,7 @@ export default function ModelRank({
   return (
     <>
       <Forecast
+        bounds={bounds}
         rows={rows}
         value={value}
         change={change}

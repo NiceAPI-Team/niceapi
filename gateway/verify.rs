@@ -84,7 +84,28 @@ fn recovery(db: &Connection) -> Result<V> {
       WHERE c.key GLOB 'backup:payment:*' AND (d.id IS NULL OR c.value->>'method' IS NOT d.method OR c.value->>'project' IS NOT d.project
         OR c.value->>'amount' IS NOT d.amount OR d.status IN ('checkout','pending') OR d.method NOT IN ('stripe','test','creem','creem_test')) LIMIT 1")?.exists([])?,"恢复支付核对标记不一致");
     ensure!(!db.prepare("SELECT 1 FROM config WHERE key GLOB 'identity:github:*' GROUP BY value->>'id' HAVING count(*)>1 OR (value->>'id') IS NULL LIMIT 1")?.exists([])?,"GitHub 身份存在无效或重复绑定");
-    Ok(json!({
+    // Before configurable providers, v16 manifests did not have an OAuth
+    // entry. Keep the zero-link representation identical for those snapshots.
+    let oauth = count("SELECT count(*) FROM config WHERE key GLOB 'identity:oauth:*'")?;
+    if oauth != 0 {
+        ensure!(!db.prepare("SELECT 1 FROM config c LEFT JOIN users u ON u.id=c.value->>'owner'
+          WHERE c.key GLOB 'identity:oauth:*' AND (
+            u.id IS NULL OR c.key IS NOT ('identity:oauth:'||(c.value->>'provider')||':'||u.id)
+            OR json_type(c.value,'$.provider') IS NOT 'text' OR length(c.value->>'provider') NOT BETWEEN 2 AND 24
+            OR json_type(c.value,'$.namespace') IS NOT 'text' OR length(c.value->>'namespace')!=64 OR (c.value->>'namespace') GLOB '*[^a-f0-9]*'
+            OR json_type(c.value,'$.digest') IS NOT 'text' OR length(c.value->>'digest')!=64 OR (c.value->>'digest') GLOB '*[^a-f0-9]*'
+            OR json_type(c.value,'$.link') IS NOT 'text' OR length(c.value->>'link') NOT BETWEEN 1 AND 64
+          ) LIMIT 1")?.exists([])?, "团队登录身份缺失或绑定归属不一致");
+        ensure!(
+            !db.prepare(
+                "SELECT 1 FROM config WHERE key GLOB 'identity:oauth:*'
+          GROUP BY value->>'digest' HAVING count(*)>1 LIMIT 1"
+            )?
+            .exists([])?,
+            "团队登录身份存在重复绑定"
+        );
+    }
+    let mut result = json!({
        "tokenHolds":holds,
        "adjustments":adjustments,
        "payments":count("SELECT count(*) FROM deposits WHERE status IN ('checkout','review') AND method IN ('stripe','test','creem','creem_test')")?,
@@ -93,7 +114,11 @@ fn recovery(db: &Connection) -> Result<V> {
        "automation":count("SELECT count(*) FROM config WHERE key GLOB 'automation:token:*'")?,
        "resets":count("SELECT count(*) FROM config WHERE key GLOB 'identity:reset:*'")?,
        "github":count("SELECT count(*) FROM config WHERE key GLOB 'identity:github:*'")?
-    }))
+    });
+    if oauth != 0 {
+        result["oauth"] = json!(oauth);
+    }
+    Ok(result)
 }
 
 pub fn ledger(conn: &Connection) -> Result<V> {
@@ -124,4 +149,24 @@ pub fn ledger(conn: &Connection) -> Result<V> {
     result["recovery"] = recovery(&txn)?;
     txn.commit()?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn oauth_backup_summary_is_optional_and_rejects_duplicate_or_mismatched_bindings() {
+        let db = crate::db::Store::demo("UTC").unwrap();
+        assert!(recovery(&db).unwrap().get("oauth").is_none());
+        db.execute("INSERT INTO users VALUES('a','apollo','unused','member','default',1,0),('b','boreas','unused','viewer','default',1,0)",[]).unwrap();
+        let binding = |uid: &str| json!({"provider":"studio","owner":uid,"namespace":"b".repeat(64),"digest":"a".repeat(64),"link":"link_123"});
+        db.set("identity:oauth:studio:a", &binding("a")).unwrap();
+        let summary = recovery(&db).unwrap();
+        assert_eq!(summary["oauth"], 1);
+        assert!(!summary.to_string().contains("studio"));
+        db.set("identity:oauth:studio:b", &binding("b")).unwrap();
+        assert!(recovery(&db).is_err());
+        db.set("identity:oauth:studio:b", &json!({"provider":"studio","owner":"a","namespace":"b".repeat(64),"digest":"c".repeat(64),"link":"link_456"})).unwrap();
+        assert!(recovery(&db).is_err());
+    }
 }

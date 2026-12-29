@@ -73,7 +73,11 @@ pub fn preferences(m: &V) -> Vec<&'static str> {
     let has_cost = m["lanes"]
         .as_array()
         .is_some_and(|a| a.iter().all(|l| l["weight"] == 0 || !l["cost"].is_null()));
-    POLICIES[..if has_cost { 4 } else { 3 }].to_vec()
+    POLICIES[..if has_cost { 4 } else { 3 }]
+        .iter()
+        .copied()
+        .filter(|p| m["kind"] != "realtime" || *p != "throughput")
+        .collect()
 }
 pub fn live_channels(db: &Store) -> Result<HashMap<String, String>> {
     Ok(db
@@ -254,6 +258,10 @@ pub fn save_channel(
         return Err(Error::invalid("请先移除关联线路，再更改上游协议或接入方式"));
     }
     let no_key = flag(data, "noKey", false)?;
+    if cid.is_some() && (no_key || limits["tpm"].as_i64().unwrap_or_default()>0)
+        && db.exists("SELECT 1 FROM models m,json_each(m.lanes) j WHERE m.archived=0 AND m.kind='realtime' AND json_extract(j.value,'$.channel')=?", [&channel])? {
+        return Err(Error::invalid("实时会话需要带密钥、未设置 TPM 的专用渠道"));
+    }
     let supplied = data["apiKey"].as_str().is_some_and(|v| !v.is_empty());
     let reuse = old["url"] == url
         && old["provider"] == provider
@@ -353,6 +361,7 @@ pub fn tuning(v: &V) -> Result<V> {
         choice(v.as_str().unwrap_or_default(), &["stop", "retry"])?;
     }
     flag(&out, "allowCount", false)?;
+    flag(&out, "learnOutput", false)?;
     if out.to_string().len() > 4096 {
         return Err(Error::invalid("模型配置过长"));
     }
@@ -402,12 +411,23 @@ fn normalize(db: &Store, raw: &V, old: &V) -> Result<V> {
             "transcription",
             "translation",
             "video",
+            "realtime",
         ],
     )?;
     let policy = choice(raw["policy"].as_str().unwrap_or("adaptive"), &POLICIES)?;
+    if kind == "realtime" && policy == "throughput" {
+        return Err(Error::invalid("实时会话不支持按文本生成速率选路"));
+    }
     let enabled = flag(raw, "enabled", true)?;
     let rate = price(&raw["rate"])?;
     crate::media::validate(&rate, kind)?;
+    if kind == "realtime"
+        && (!rate["batch"].is_null()
+            || !rate["serviceBps"].is_null()
+            || !rate["fees"]["toolLimit"].is_null())
+    {
+        return Err(Error::invalid("实时会话不能设置批处理、服务档或工具价格"));
+    }
     let flat = !matches!(kind, "chat" | "responses" | "embedding" | "completion");
     if flat && rate["mode"] == "tokens" {
         return Err(Error::invalid("该协议请使用按次或按规格计价"));
@@ -436,6 +456,30 @@ fn normalize(db: &Store, raw: &V, old: &V) -> Result<V> {
         )?;
         let upstream = model_name(text(lane, "upstream", 160)?)?;
         crate::adapter::endpoint::validate_lane(&profile, kind, upstream)?;
+        if kind == "realtime" {
+            let (token, tpm): (String, i64) = db.query_row(
+                "SELECT secret,coalesce(json_extract(limits,'$.tpm'),0) FROM channels WHERE id=?",
+                [ch],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            let no_credential =
+                token.is_empty() || zeroize::Zeroizing::new(db.vault.open(&token, ch)?).is_empty();
+            if provider != "openai"
+                || !profile.is_empty()
+                || tpm > 0
+                || no_credential
+                || lane["constraints"]["exclude"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|v| v == "audio" || v == "stream"))
+                || ["output", "context"]
+                    .iter()
+                    .any(|f| lane["constraints"][*f].as_i64().is_some_and(|n| n > 0))
+            {
+                return Err(Error::invalid(
+                    "实时会话需带密钥的标准 OpenAI 兼容渠道，允许音频和流式，不能设 TPM 或单轮 Token 限制",
+                ));
+            }
+        }
         if provider == "gemini" && upstream.contains(['/', ':']) {
             return Err(Error::invalid("Gemini 上游只填模型名"));
         }

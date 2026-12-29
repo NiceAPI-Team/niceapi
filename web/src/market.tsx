@@ -20,7 +20,7 @@ import { agreementAmount, fmt, number, type Model, unitName } from './data'
 import { B, Logo, cx, Select, SearchBox, Empty, IconBtn, Hint } from './ui'
 import { Signal, CopyAction, baseURL, ModelActions } from './connect'
 import { tilt } from './visual'
-import type { Metric, Ranking } from './model-rank-metrics'
+import { forecastLengths, outputLength, type Metric, type Ranking } from './model-rank-metrics'
 const Compare = lazy(() => import('./model-compare'))
 const ModelRank = lazy(() => import('./model-rank'))
 const rankOptions: Record<Metric, string> = {
@@ -95,7 +95,8 @@ function Rate({ m }: { m: Model }) {
   return (
     <span className="catalog-rates">
       <span>
-        {r.mode === 'request' ? '每次' : '每' + unitName(r)} <b>{fmt(m.input)}</b>
+        {m.kind === 'realtime' ? '每会话' : r.mode === 'request' ? '每次' : '每' + unitName(r)}{' '}
+        <b>{fmt(m.input)}</b>
         {r.mode === 'variants' ? ' 起' : ''}
       </span>
     </span>
@@ -119,6 +120,7 @@ function Card({
   const { pop } = useSite()
   const rate = m.applied
   const labels = [...(m.card?.tags || [])]
+  if (m.kind === 'realtime') labels.unshift('WebSocket', '120 秒内 · 最多 8 次回复')
   if (!labels.length && timed(m))
     labels.push(m.contextLimit ? number(m.contextLimit) + ' 上下文' : '输出上限 ' + number(m.maxOutput))
   if (m.priceWindow) labels.unshift(m.priceWindow === 'peak' ? '高峰价' : '低峰价')
@@ -314,6 +316,10 @@ export function Market({ outside = false }: { outside?: boolean }) {
     .sort((a, b) => score(a) - score(b))
   const [page, setPage] = useState({ key: '', n: 24 })
   const key = JSON.stringify([q, kind, fav, available, rate, vendor, size, showRank ? ranking : sort, range])
+  const [custom, changeOutput] = useState<{ max: number; value: string }>()
+  const bounds = forecastLengths(showRank ? list : [], scores)
+  const rawLength = custom?.max === bounds.max ? custom.value : bounds.initial
+  const length = outputLength(rawLength)
   const count = page.key === key ? page.n : 24
   const all = s.models.filter((m) => m.enabled)
   const metrics: Record<string, string> = outside
@@ -488,6 +494,10 @@ export function Market({ outside = false }: { outside?: boolean }) {
               }
             >
               <ModelRank
+                value={rawLength}
+                bounds={bounds}
+                length={length}
+                change={(value) => changeOutput({ max: bounds.max, value })}
                 models={list}
                 scores={scores}
                 tray={tray}
@@ -551,7 +561,13 @@ export function Market({ outside = false }: { outside?: boolean }) {
       )}
       {open && picked.length > 0 && (
         <Suspense fallback={<span role="status">载入中…</span>}>
-          <Compare scores={scores} models={picked} outside={outside} close={() => show(false)} />
+          <Compare
+            defaultOutput={showRank && length && length <= bounds.max ? length : undefined}
+            scores={scores}
+            models={picked}
+            outside={outside}
+            close={() => show(false)}
+          />
         </Suspense>
       )}
     </section>

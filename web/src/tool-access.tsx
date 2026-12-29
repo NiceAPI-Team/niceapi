@@ -66,10 +66,12 @@ export function AuthorizedTool<T extends object>({
   hint,
   connect,
   children,
+  extraAction,
 }: {
   title: string
   sub: string
   hint: string
+  extraAction?: ReactNode
   connect: (client: AccessClient) => Promise<T>
   children: (value: T, leave: () => void) => ReactNode
 }) {
@@ -98,9 +100,12 @@ export function AuthorizedTool<T extends object>({
         title={title}
         sub={sub}
         action={
-          <B variant="border" icon={ArrowLeft} onClick={() => workspace('play')}>
-            {s.user?.role === 'admin' ? '返回模型测试' : '返回模型体验'}
-          </B>
+          <>
+            {extraAction}
+            <B variant="border" icon={ArrowLeft} onClick={() => workspace('play')}>
+              {s.user?.role === 'admin' ? '返回模型测试' : '返回模型体验'}
+            </B>
+          </>
         }
       />
       {readOnly ? (

@@ -173,7 +173,7 @@ pub async fn execute(app: App, job: Job) -> Result<V> {
         let applied=current&&!over&&status!="cancelled"&&plan["options"]["participate"]==true;
         db.audit(&job.actor,"monitor.finish",mid,json!({"measurement":job.id,"status":status,"error":error,"over":over,"superseded":!current}))?;
         if applied{
-            a.routes.observe(&p.lane.id,p.lane.version,model,Sample{at:ended,active:true,latency:elapsed,first:r.first,tps,success:status=="ok",retry_ms:r.retry});
+            a.routes.observe(&p.lane.id,p.lane.version,model,Sample{at:ended,active:true,latency:elapsed,first:r.first,output:None,tps,success:status=="ok",retry_ms:r.retry});
         }else if !current||over{a.routes.forget_checks(model,&p.lane.id)}
         Ok(json!({"id":job.id,"applied":applied,"started":job.started,"ended":ended,"stream":p.request.stream,"status":status,"error":error,"http":r.http,"elapsed":elapsed,"ttft":r.first,"tps":tps,"cost":cost,"accounted":accounted,"input":input,"output":output,"over":over}))
     }).await

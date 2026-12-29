@@ -63,7 +63,10 @@ pub fn overview(db: &Store) -> Result<V> {
         .collect::<Vec<_>>();
     Ok(json!({"live":current(db)?,"versions":versions}))
 }
-/// The channel screen only needs the latest catalog metadata. Do not return
+#[path = "vendor_balance.rs"]
+pub mod balances;
+
+/// The channel screen only needs catalog metadata and balance snapshots. Do not return
 /// API keys, upstream lists, extension settings, or sample bodies here.
 pub fn channel_overview(db: &Store) -> Result<V> {
     let labels = db.setting(LABELS)?;
@@ -88,7 +91,7 @@ pub fn channel_overview(db: &Store) -> Result<V> {
             channels[&id] = row;
         }
     }
-    Ok(json!({"labels":active_labels,"inventory":channels}))
+    Ok(json!({"labels":active_labels,"inventory":channels,"balances":balances::summary(db)?}))
 }
 fn exact(v: &V, keys: &[&str]) -> Result<()> {
     if v.as_object()

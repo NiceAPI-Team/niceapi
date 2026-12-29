@@ -201,11 +201,14 @@ fn isolate(copy: &Connection, restore: bool) -> Result<()> {
         WHERE key GLOB 'commerce:*' AND value->>'checkout'=1",[])?;
     let creem=tx.execute("UPDATE config SET value=json_set(value,'$.enabled',json('false'),'$.version',coalesce(value->>'version',0)+1)
         WHERE key GLOB 'commerce:creem:*' AND value->>'enabled'=1",[])?;
+    // A clone must not resume external balance checks from the source instance.
+    let balances=tx.execute("UPDATE config SET value=json_remove(value,'$.schedule','$.manualVersion') WHERE key GLOB 'balance:*' AND (json_type(value,'$.schedule')='object' OR json_type(value,'$.manualVersion')='integer')",[])?;
     let reset = tx.execute("DELETE FROM config WHERE key GLOB 'identity:reset:*'", [])?;
     let reports = tx.execute("DELETE FROM config WHERE key GLOB 'automation:token:*'", [])?;
-    let mut actions = json!({"pending":pending,"schedules":schedules,"payments":payments,"creem":creem,"resets":reset,"automation":reports});
+    let mut actions = json!({"pending":pending,"schedules":schedules,"balances":balances,"payments":payments,"creem":creem,"resets":reset,"automation":reports});
     if restore {
         let applications = tx.execute("DELETE FROM config WHERE key GLOB 'identity:app:*'", [])?;
+        let oauth = tx.execute("DELETE FROM config WHERE key GLOB 'identity:oauth:*'", [])?;
         let bindings = tx.execute("DELETE FROM config WHERE key GLOB 'identity:github:*'", [])?;
         tx.execute_batch("DELETE FROM config WHERE key IN ('site:previous','identity:last-rollout');
           UPDATE config SET value=json_set(value,'$.mode','closed','$.template','','$.gated',json('false'),'$.gateDigest',NULL,'$.version',coalesce(value->>'version',0)+1)
@@ -232,6 +235,7 @@ fn isolate(copy: &Connection, restore: bool) -> Result<()> {
           WHERE status IN ('checkout','review') AND method IN ('stripe','test','creem','creem_test')",[t])?;
         actions["applications"] = json!(applications);
         actions["github"] = json!(bindings);
+        actions["oauth"] = json!(oauth);
         actions["vouchers"] = json!(vouchers);
         actions["paymentReviews"] = json!(held);
         tx.execute(

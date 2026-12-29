@@ -1,16 +1,17 @@
 //! GitHub OAuth Apps web flow. No user-selected issuers or redirect locations.
 //! PKCE and the browser binding are independent of the regular session cookie.
 use super::*;
+pub(super) use crate::auth::handoff::Action;
+use crate::auth::handoff::{self, body};
 use crate::server::Query;
 use axum::response::Redirect;
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use sha2::{Digest, Sha256};
 use std::time::Duration;
 
-const FLOW_TTL: i64 = 5 * 60_000;
-const CONFIRM_TTL: i64 = 2 * 60_000;
-const COOKIE: &str = "__Host-nice_github";
-const MAX_FLOWS: usize = 256;
+pub(in crate::auth) type Flows = handoff::Flows<String>;
+pub(super) type Ticket = handoff::Ticket<String>;
+pub(in crate::auth) fn new_flows() -> Flows {
+    Flows::new("__Host-nice_github", expired)
+}
 const API: &str = "https://api.github.com/user";
 const TOKEN: &str = "https://github.com/login/oauth/access_token";
 
@@ -42,8 +43,8 @@ impl Provider {
             callback: format!("https://{origin}/auth/github/callback"),
         })
     }
-    fn url(&self, state: &str, verifier: &str) -> String {
-        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    pub(super) fn url(&self, state: &str, verifier: &str) -> String {
+        let challenge = handoff::challenge(verifier);
         let args = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs([
                 ("client_id", self.id.as_str()),
@@ -108,45 +109,6 @@ impl Provider {
         (user.id > 0).then(|| user.id.to_string())
     }
 }
-async fn body(mut resp: reqwest::Response) -> Option<Zeroizing<Vec<u8>>> {
-    if !resp.status().is_success() {
-        return None;
-    }
-    let mut bytes = Zeroizing::new(Vec::new());
-    while let Some(chunk) = resp.chunk().await.ok()? {
-        if bytes.len() + chunk.len() > 64 * 1024 {
-            return None;
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Some(bytes)
-}
-
-pub(crate) struct Flows {
-    entries: Mutex<HashMap<String, (i64, Stage)>>,
-    remote: Semaphore,
-}
-enum Stage {
-    Started {
-        owner: Option<String>,
-        state: String,
-        verifier: Zeroizing<String>,
-    },
-    Confirm(Ticket),
-    Failed(Error),
-}
-#[derive(Clone)]
-pub(super) struct Ticket {
-    pub(super) github: String,
-    pub(super) kind: Action,
-    pub(super) expires: i64,
-    attempts: u8,
-}
-#[derive(Clone)]
-pub(super) enum Action {
-    Bind { owner: String },
-    Login { uid: String, link: String },
-}
 pub(super) fn expired() -> Error {
     Error::new(
         409,
@@ -154,164 +116,42 @@ pub(super) fn expired() -> Error {
         "GitHub 授权未完成或已过期，请重新发起。",
     )
 }
-fn browser(h: &HeaderMap) -> Option<String> {
-    header(h, "cookie")?.split(';').find_map(|entry| {
-        entry
-            .trim()
-            .strip_prefix(&format!("{COOKIE}="))
-            .filter(|v| v.len() == 43)
-            .map(sha)
-    })
-}
-pub(super) fn attach(mut r: Response, value: &str) -> Result<Response> {
-    let age = if value.is_empty() { 0 } else { FLOW_TTL / 1000 };
-    let line = format!("{COOKIE}={value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={age}");
-    r.headers_mut()
-        .append(SET_COOKIE, line.parse().map_err(|_| Error::internal())?);
-    Ok(r)
-}
-impl Default for Flows {
-    fn default() -> Self {
-        Self {
-            entries: Mutex::new(HashMap::new()),
-            remote: Semaphore::new(6),
-        }
-    }
-}
-impl Flows {
-    fn put(&self, key: String, expires: i64, stage: Stage) -> Result<()> {
-        let mut states = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        let t = now();
-        states.retain(|_, (until, _)| *until > t);
-        if expires <= t {
-            return Err(expired());
-        }
-        if states.len() >= MAX_FLOWS || states.contains_key(&key) {
-            return Err(Error::busy());
-        }
-        states.insert(key, (expires, stage));
-        Ok(())
-    }
-    pub(super) fn begin(&self, cfg: &Provider, owner: Option<String>) -> Result<Response> {
-        let nonce = token();
-        let state = token();
-        let verifier = Zeroizing::new(token());
-        let url = cfg.url(&state, &verifier);
-        self.put(
-            sha(&nonce),
-            now() + FLOW_TTL,
-            Stage::Started {
-                owner,
-                state: sha(&state),
-                verifier,
-            },
-        )?;
-        attach(Json(json!({"url":url})).into_response(), &nonce)
-    }
-    fn consume(
-        &self,
-        key: &str,
-        provided: &str,
-    ) -> Option<(i64, Option<String>, Zeroizing<String>)> {
-        let mut states = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        let (expires, Stage::Started { state, .. }) = states.get(key)? else {
-            return None;
-        };
-        if *expires <= now() || !same(state, &sha(provided)) {
-            return None;
-        }
-        // Remove atomically before any network I/O. No retry may exchange the code twice.
-        let (
-            expires,
-            Stage::Started {
-                owner, verifier, ..
-            },
-        ) = states.remove(key)?
-        else {
-            return None;
-        };
-        Some((expires, owner, verifier))
-    }
-    pub(super) fn ticket(&self, h: &HeaderMap, take: bool) -> Result<(String, Ticket)> {
-        let key = browser(h).ok_or_else(expired)?;
-        let mut states = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((until, Stage::Failed(reason))) = states.get(&key)
-            && *until > now()
-        {
-            return Err(Error::new(409, reason.code, reason.message.clone()));
-        }
-        let Some((until, Stage::Confirm(ticket))) = states.get(&key) else {
-            return Err(expired());
-        };
-        if *until <= now() {
-            return Err(expired());
-        }
-        let ticket = ticket.clone();
-        if take {
-            states.remove(&key);
-        }
-        Ok((key, ticket))
-    }
-    pub(super) fn retry(&self, key: String, mut ticket: Ticket) {
-        ticket.attempts += 1;
-        if ticket.attempts < 4 {
-            let _ = self.put(key, ticket.expires, Stage::Confirm(ticket));
-        }
-    }
-}
-async fn receive(app: &App, h: &HeaderMap, mut q: Query, provider: Provider) -> Option<()> {
-    let book = &app.auth.github;
-    let nonce = browser(h)?;
-    let (until, owner, verifier) = book.consume(&nonce, q.get("state")?)?;
-    let result = async {
-        if q.contains_key("error") {
-            return Err(Error::new(
-                409,
-                "github_cancelled",
-                "GitHub 没有完成授权，你可以重新登录。",
-            ));
-        }
-        let _guard = book.remote.try_acquire().map_err(|_| Error::busy())?;
-        let code = Zeroizing::new(q.remove("code").ok_or_else(expired)?);
-        if code.is_empty() || code.len() > 512 || !code.bytes().all(|c| c.is_ascii_graphic()) {
-            return Err(expired());
-        }
-        let github = provider
-            .authorize(app.net.public_client(), &code, &verifier)
-            .await
-            .ok_or_else(|| {
-                Error::new(
-                    409,
-                    "github_unavailable",
-                    "暂时无法向 GitHub 确认身份，请稍后重试。",
-                )
-            })?;
-        let id = github.clone();
-        let kind = app
-            .db
-            .call(move |db| super::identify(db, &id, owner))
-            .await?;
-        Ok((github, kind))
-    }
-    .await;
-    let expires = until.min(now() + CONFIRM_TTL);
-    let stage = match result {
-        Ok((github, kind)) => Stage::Confirm(Ticket {
-            github,
-            kind,
-            expires,
-            attempts: 0,
-        }),
-        Err(e) => Stage::Failed(e),
-    };
-    book.put(nonce, expires, stage).ok()
-}
 
 pub async fn callback(app: &App, _ip: IpAddr, h: &HeaderMap, q: Query) -> Result<Response> {
-    let cfg = Provider::config(app).ok_or_else(Error::missing)?;
-    // Always leave the provider callback URL immediately. The SPA receives no
-    // OAuth parameters and reads the HttpOnly-bound handoff through a local API.
-    let _ = receive(app, h, q, cfg).await;
+    let provider = Provider::config(app).ok_or_else(Error::missing)?;
+    let cancelled = Error::new(
+        409,
+        "github_cancelled",
+        "GitHub 没有完成授权，你可以重新登录。",
+    );
+    let _ = app
+        .auth
+        .github
+        .receive(
+            h,
+            q,
+            "github",
+            cancelled,
+            |code, verifier, owner| async move {
+                let subject = provider
+                    .authorize(app.net.public_client(), &code, &verifier)
+                    .await
+                    .ok_or_else(|| {
+                        Error::new(
+                            409,
+                            "github_unavailable",
+                            "暂时无法向 GitHub 确认身份，请稍后重试。",
+                        )
+                    })?;
+                let id = subject.clone();
+                let kind = app
+                    .db
+                    .call(move |db| super::identify(db, &id, owner))
+                    .await?;
+                Ok((subject, kind))
+            },
+        )
+        .await;
     Ok(Redirect::to("/#/github").into_response())
 }
 
@@ -319,43 +159,17 @@ pub async fn callback(app: &App, _ip: IpAddr, h: &HeaderMap, q: Query) -> Result
 mod tests {
     use super::super::{check, identify, key, sign_in, update};
     use super::*;
-    fn challenge(book: &Flows, nonce: &str, state: &str) {
-        book.put(
-            sha(nonce),
-            now() + FLOW_TTL,
-            Stage::Started {
-                owner: None,
-                state: sha(state),
-                verifier: Zeroizing::new(token()),
-            },
-        )
-        .unwrap();
-    }
     fn ticket(kind: Action) -> Ticket {
-        Ticket {
-            github: "12345".into(),
-            kind,
-            expires: now() + CONFIRM_TTL,
-            attempts: 0,
-        }
+        Ticket::new("12345".into(), kind, now() + 120_000)
     }
     fn session_for(db: &Store, id: &str) -> Session {
         let (_, cookie) = issue(db, id, "isolated", false).unwrap();
         require(db, &sha(&cookie), None).unwrap()
     }
     #[test]
-    fn github_binds_state_and_pkce_to_exact_browser_once() {
-        let flows = Flows::default();
-        let a = token();
-        let b = token();
+    fn github_uses_pkce_and_fixed_redirect_without_exposing_credentials() {
         let state_a = token();
-        let state_b = token();
-        challenge(&flows, &a, &state_a);
-        challenge(&flows, &b, &state_b);
-        assert!(flows.consume(&sha(&a), &state_b).is_none());
-        assert!(flows.consume(&sha(&b), &state_a).is_none());
-        let (_, _, verifier) = flows.consume(&sha(&a), &state_a).unwrap();
-        assert!(flows.consume(&sha(&a), &state_a).is_none());
+        let verifier = token();
         let provider = Provider {
             id: "sample-id".into(),
             secret: Zeroizing::new("private-for-test".into()),
@@ -364,44 +178,12 @@ mod tests {
         let url = provider.url(&state_a, &verifier);
         assert!(!url.contains(verifier.as_str()));
         assert!(!url.contains(provider.secret.as_str()));
-        assert!(!url.contains(&a));
         let uri = url::Url::parse(&url).unwrap();
         let q: Query = uri.query_pairs().into_owned().collect();
-        assert_eq!(
-            q["code_challenge"],
-            URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
-        );
+        assert_eq!(q["code_challenge"], handoff::challenge(&verifier));
         assert_eq!(q["code_challenge_method"], "S256");
         assert_eq!(q["state"], state_a);
         assert_eq!(q["redirect_uri"], provider.callback);
-        flows.entries.lock().unwrap().get_mut(&sha(&b)).unwrap().0 = now() - 1;
-        assert!(flows.consume(&sha(&b), &state_b).is_none());
-    }
-    #[test]
-    fn github_tickets_expire_are_single_use_and_bound_retries() {
-        let flows = Flows::default();
-        let value = token();
-        let key = sha(&value);
-        let entry = ticket(Action::Bind { owner: token() });
-        let mut headers = HeaderMap::new();
-        headers.insert("cookie", format!("{COOKIE}={value}").parse().unwrap());
-        assert!(
-            flows
-                .put(key.clone(), now() - 1, Stage::Confirm(entry.clone()))
-                .is_err()
-        );
-        flows
-            .put(key.clone(), entry.expires, Stage::Confirm(entry))
-            .unwrap();
-        assert!(flows.ticket(&HeaderMap::new(), true).is_err());
-        assert!(flows.ticket(&headers, false).is_ok());
-        for attempt in 0..4 {
-            let (nonce, one) = flows.ticket(&headers, true).unwrap();
-            assert!(flows.ticket(&headers, true).is_err());
-            assert_eq!(one.attempts, attempt);
-            flows.retry(nonce, one);
-        }
-        assert!(flows.ticket(&headers, true).is_err());
     }
     #[test]
     fn github_sign_in_requires_the_members_existing_mfa_before_issuing_a_session() {
@@ -443,6 +225,33 @@ mod tests {
         assert!(require(&db, &current.hash, None).is_err());
     }
     #[test]
+    fn github_viewer_promotion_stops_pending_logins_and_allows_unlink_only() {
+        let db = Store::demo("UTC").unwrap();
+        db.execute(
+            "INSERT INTO users VALUES('v','observer','unused','viewer','default',1,0)",
+            [],
+        )
+        .unwrap();
+        let viewer = session_for(&db, "v");
+        update(&db, &viewer, Some("12345"), &V::Null).unwrap();
+        let login = ticket(identify(&db, "12345", None).unwrap());
+        assert_eq!(check(&db, &login, "", None).unwrap(), "v");
+        db.execute(
+            "UPDATE users SET role='admin',project=NULL WHERE id='v'",
+            [],
+        )
+        .unwrap();
+        let promoted = session_for(&db, "v");
+        assert!(check(&db, &login, "", None).is_err());
+        assert!(identify(&db, "12345", None).is_err());
+        let revoke = json!({"github":"12345","link":db.setting(&key("v")).unwrap()["link"]});
+        update(&db, &promoted, None, &revoke).unwrap();
+        assert!(db.setting(&key("v")).unwrap().is_null());
+        assert!(identify(&db, "12345", Some(promoted.hash.clone())).is_err());
+        assert!(update(&db, &promoted, Some("12345"), &V::Null).is_err());
+    }
+
+    #[test]
     fn github_never_matches_display_name_and_rechecks_binding_before_login() {
         let db = Store::demo("UTC").unwrap();
         db.execute("INSERT INTO users VALUES('u1','12345','unused','member','default',1,0),('u2','other','unused','member','default',1,0)",[]).unwrap();
@@ -469,10 +278,12 @@ mod tests {
         assert!(check(&db, &login, "", None).is_err());
         db.execute("UPDATE users SET enabled=1 WHERE id='u1'", [])
             .unwrap();
-        update(&db, &a, None, &json!({"github":gh})).unwrap();
+        let revoke = json!({"github":gh, "link":db.setting(&key("u1")).unwrap()["link"]});
+        update(&db, &a, None, &revoke).unwrap();
         assert!(db.setting(&key("u1")).unwrap().is_null());
         update(&db, &a, Some(gh), &V::Null).unwrap();
         assert!(check(&db, &login, "", None).is_err());
+        assert!(update(&db, &a, None, &revoke).is_err());
         let mut fresh = ticket(identify(&db, gh, None).unwrap());
         assert_eq!(check(&db, &fresh, "", None).unwrap(), a.id);
         fresh.expires = now() - 1;

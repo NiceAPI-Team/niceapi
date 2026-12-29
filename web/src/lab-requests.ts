@@ -11,6 +11,7 @@ export type CatalogEntry = {
 const paths: Record<string, string> = {
   chat: '/v1/chat/completions',
   responses: '/v1/responses',
+  realtime: '/v1/realtime?model={model}',
   messages: '/v1/messages',
   generate: '/v1beta/models/{model}:generateContent',
   countMessages: '/v1/messages/count_tokens',
@@ -115,6 +116,7 @@ export function example(m: CatalogEntry, kind: string) {
   }
 }
 export function parseBody(m: CatalogEntry, kind: string, source: string): Record<string, unknown> {
+  if (kind === 'realtime' || m.kind === 'realtime') throw Error('实时会话仅支持本机 WebSocket 接入。')
   let data: unknown
   try {
     data = JSON.parse(source)

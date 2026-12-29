@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import RealtimeClient from './realtime-client'
 import { CheckCircle2, Download, Cable, TriangleAlert } from 'lucide-react'
 import { useSite, errorText } from './brain'
 import { type Result, blockedBy, suitable, checkRoute } from './preflight'
@@ -156,6 +157,9 @@ function download(data: string, name: string) {
   setTimeout(() => URL.revokeObjectURL(href), 30000)
 }
 export default function ClientKit({ m }: { m: Model }) {
+  return m.kind === 'realtime' ? <RealtimeClient id={m.id} /> : <HttpClientKit m={m} />
+}
+function HttpClientKit({ m }: { m: Model }) {
   const { s, readOnly, privatePage, access } = useSite()
   const [selected, pick] = useState('info'),
     [mode, switchMode] = useState(m.kind),

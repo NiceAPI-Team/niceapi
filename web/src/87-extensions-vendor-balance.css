@@ -1,0 +1,387 @@
+.vb-open span {
+  color: var(--warm);
+  font-size: 12px;
+  min-width: 18px;
+  border-radius: 6px;
+  padding: 1px 5px;
+  background: color-mix(in srgb, var(--warm) 12%, transparent);
+}
+.vb-layout,
+.vb-detail,
+.vb-list,
+.vb-threshold {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 14px;
+}
+.vb-layout,
+.vb-caption {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--copy);
+}
+.vb-layout :is(small, time),
+.vb-pick,
+.vb-manual,
+.vb-caption {
+  color: var(--quiet);
+  font-size: 12px;
+}
+.vb-split {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: 22px;
+}
+.vb-list {
+  border-right: 1px solid var(--line);
+  padding-right: 20px;
+  gap: 12px;
+}
+.vb-list .find-bar {
+  width: 100%;
+  min-width: 0;
+  flex: none;
+}
+.vb-list b,
+.vb-detail b,
+.vb-heading strong,
+.vb-none b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.vb-caption {
+  margin-right: auto;
+}
+.vb-option,
+.vb-option button,
+.vb-pick,
+.vb-heading,
+.vb-manual,
+.vb-manual a,
+.vb-scope,
+.vb-rule,
+.vb-threshold > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.vb-pick button,
+.vb-manual a {
+  font-weight: 550;
+  color: var(--blue-ink);
+}
+.vb-pick button:disabled {
+  opacity: 0.65;
+}
+.vb-options {
+  min-height: 190px;
+  max-height: min(46vh, 405px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.vb-option {
+  padding: 0 11px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  transition:
+    background var(--tap),
+    border-color var(--tap);
+}
+.vb-option + .vb-option {
+  margin-top: 3px;
+}
+.vb-option:hover {
+  background: var(--wash);
+}
+.vb-option[data-current='true'] {
+  background: var(--blue-low);
+  border-color: var(--blue-br);
+}
+.vb-option button {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding: 11px 0;
+}
+.vb-option button > span {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.vb-option button > span:last-child {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  font-size: 12px;
+  color: var(--ink);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.vb-option button > span[data-warn='true'] {
+  color: var(--warm);
+}
+.vb-option :is(b, small) {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.vb-option input {
+  appearance: auto;
+  accent-color: var(--blue);
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.vb-heading strong,
+.vb-heading small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.vb-heading strong {
+  font-size: 17px;
+}
+.vb-heading button {
+  flex-shrink: 0;
+}
+.vb-none {
+  display: grid;
+  gap: 9px;
+  justify-items: center;
+  text-align: center;
+  background: var(--wash);
+  border-radius: var(--radius);
+  padding: 32px 22px;
+  align-content: center;
+  min-height: 192px;
+}
+.vb-none svg {
+  color: var(--blue);
+  margin-bottom: 6px;
+}
+.vb-none b {
+  font-size: 15px;
+}
+.vb-none p {
+  max-width: 340px;
+  line-height: 1.7;
+}
+.vb-snapshot {
+  background: linear-gradient(125deg, var(--blue-low), var(--wash));
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.vb-snapshot:before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  right: -8px;
+  top: 0;
+  width: 158px;
+  height: 72px;
+  background: repeating-radial-gradient(
+    ellipse at 78% -20%,
+    transparent 0 6px,
+    var(--blue-br) 7px,
+    transparent 8px
+  );
+  opacity: 0.65;
+  mask-image: linear-gradient(155deg, transparent 10%, black 57%, transparent 85%);
+  pointer-events: none;
+}
+.vb-scope,
+.vb-manual {
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 12px;
+}
+.vb-snapshot article {
+  font-variant-numeric: tabular-nums;
+}
+.vb-snapshot article + article {
+  border-top: 1px solid var(--blue-br);
+  margin-top: 13px;
+  padding-top: 8px;
+}
+.vb-snapshot strong {
+  display: block;
+  font-size: clamp(23px, 2vw, 30px);
+  font-weight: 630;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  margin-top: 3px;
+}
+.vb-snapshot strong small {
+  font-size: 14px;
+  font-weight: 570;
+  letter-spacing: 0;
+}
+.vb-snapshot dl {
+  margin-top: 9px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 18px;
+}
+.vb-snapshot dl > div {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+}
+.vb-snapshot dd {
+  font-weight: 560;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.vb-snapshot dt {
+  color: var(--quiet);
+  font-size: 12px;
+}
+.vb-warning {
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--warm) 10%, transparent);
+  padding: 12px;
+  line-height: 1.55;
+  display: flex;
+  align-items: start;
+  gap: 7px;
+}
+.vb-warning svg {
+  color: var(--warm);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.vb-threshold {
+  gap: 10px;
+}
+.vb-threshold > div:first-child span {
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.vb-threshold > .vb-rule {
+  align-items: end;
+  justify-content: flex-start;
+}
+.vb-rule .fld {
+  min-width: 0;
+  flex: 1;
+}
+.vb-rule > span {
+  line-height: 38px;
+}
+.vb-rule .pick-trigger {
+  max-width: 106px;
+}
+.vb-manual {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  justify-content: flex-start;
+}
+.vb-manual a {
+  gap: 3px;
+}
+
+.vb-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+.vb-filters button {
+  border: 1px solid transparent;
+  background: var(--wash);
+  border-radius: 11px;
+  padding: 8px 4px 7px;
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  color: var(--quiet);
+  font-size: 12px;
+  transition:
+    color var(--tap),
+    background var(--tap),
+    border-color var(--tap);
+}
+.vb-filters strong {
+  font-size: 18px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  font-weight: 620;
+}
+.vb-filters button[data-alert='true'] strong {
+  color: var(--warm);
+}
+.vb-filters button[aria-pressed='true'],
+.vb-filters button:hover {
+  background: var(--blue-low);
+  color: var(--blue-ink);
+  border-color: var(--blue-br);
+}
+.vb-schedule {
+  display: grid;
+  gap: 7px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.vb-schedule > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  justify-content: space-between;
+}
+.vb-schedule > .vb-schedule-actions {
+  justify-content: flex-start;
+}
+.vb-schedule-actions .pick-trigger {
+  flex: 1;
+}
+.vb-schedule-actions .act {
+  flex: none;
+}
+@media (min-width: 761px) {
+  .vb-detail {
+    max-height: min(61vh, 625px);
+    padding-right: 6px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
+  }
+  .vb-list {
+    max-height: min(61vh, 625px);
+  }
+  .vb-options {
+    min-height: 100px;
+  }
+}
+@media (max-width: 760px) {
+  .vb-split {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .vb-list {
+    padding: 0 0 12px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .vb-options {
+    min-height: auto;
+    max-height: 180px;
+  }
+  .vb-caption {
+    width: 100%;
+    margin-bottom: 5px;
+  }
+  .vb-dialog .modal-actions {
+    flex-wrap: wrap;
+  }
+  .vb-none {
+    padding: 22px 14px;
+    min-height: 138px;
+  }
+}

@@ -130,7 +130,7 @@ export function Command() {
         if (m.available !== false)
           options.push({
             icon: Columns2,
-            label: (m.kind === 'chat' ? '对话 · ' : '调试 · ') + m.id,
+            label: (m.kind === 'chat' ? '对话 · ' : m.kind === 'realtime' ? '本机接入 · ' : '调试 · ') + m.id,
             group: '模型操作',
             keywords,
             run: () => workspace((m.kind === 'chat' ? 'play/' : 'lab/') + encodeURIComponent(m.id)),

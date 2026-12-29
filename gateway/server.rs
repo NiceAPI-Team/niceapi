@@ -33,6 +33,7 @@ pub struct Server {
     pub batches: tokio::sync::Notify,
     pub jobs: tokio::sync::Notify,
     pub status: crate::status::Cache,
+    pub quotes: crate::quotes::Cache,
     pub db: Db,
     pub auth: Auth,
     pub cfg: Config,
@@ -59,6 +60,7 @@ impl Server {
             batches: Default::default(),
             jobs: Default::default(),
             status: Default::default(),
+            quotes: Default::default(),
             db,
             cfg,
             auth: Auth::new(),
@@ -86,6 +88,9 @@ pub async fn listen(listener: TcpListener, app: App) -> anyhow::Result<()> {
             tokio::time::sleep(Duration::from_secs(10)).await;
             if let Err(e) = crate::monitor::due(&worker).await {
                 eprintln!("probe: {}", e.code)
+            }
+            if let Err(e) = crate::extensions::balances::due(&worker).await {
+                eprintln!("balance: {}", e.code)
             }
         }
     });
@@ -257,6 +262,18 @@ async fn handle(app: App, peer: IpAddr, req: Request<Body>) -> Result<Response> 
         .collect();
     if parts.method == Method::GET && path == "/auth/github/callback" {
         return crate::auth::github_callback(&app, remote, h, q).await;
+    }
+    if parts.method == Method::GET
+        && let Some(provider) = path
+            .strip_prefix("/auth/oauth/")
+            .and_then(|p| p.strip_suffix("/callback"))
+        && !provider.contains('/')
+        && !provider.is_empty()
+    {
+        return crate::auth::oauth_callback(&app, remote, h, provider, q).await;
+    }
+    if parts.method == Method::GET && path == "/v1/realtime" {
+        return crate::realtime::upgrade(app, remote, parts).await;
     }
     if parts.method == Method::GET && path == "/v1/responses" && h.contains_key("upgrade") {
         return crate::socket::upgrade(app, remote, parts).await;

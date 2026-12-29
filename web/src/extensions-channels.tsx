@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { lazy, useState } from 'react'
+import type { Balance } from './extensions-balances'
 import {
   Activity,
   ArrowUpRight,
@@ -13,6 +14,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Wallet,
   X,
 } from 'lucide-react'
 import { useSite, useLoad } from './brain'
@@ -48,7 +50,20 @@ type CatalogInfo = {
   added?: number
   failures?: number
 }
-type Summary = { labels: Record<string, string>; inventory: Record<string, CatalogInfo> }
+const BalancePanel = lazy(() => import('./extensions-balances'))
+type Summary = {
+  labels: Record<string, string>
+  inventory: Record<string, CatalogInfo>
+  balances?: Record<string, Balance>
+}
+function warning(b?: Balance) {
+  if (b?.issue) return '余额查询失败'
+  if (b?.last?.usable === false) return '账户不可用'
+  if (b?.low) return '余额提醒'
+  if (b?.threshold && b.low === null) return '核对余额门槛'
+  if (b?.last?.entries.every((e) => e.remaining !== null && Number(e.remaining) <= 0)) return '余额不足'
+  return ''
+}
 
 function UsageMeter({ n, cap }: { n?: number; cap: number }) {
   const value = n ?? 0
@@ -235,6 +250,11 @@ export function Channels() {
   const [selected, select] = useState<string[]>([]),
     [modal, open] = useState<Action | 'templates' | 'discover' | ''>('')
   const [detail, view] = useState('')
+  const [balanceId, inspect] = useState<string | null>(null)
+  const balances = data?.balances || {}
+  const balanceWarning = (c: Channel) =>
+    balances[c.id]?.version === c.version ? warning(balances[c.id]) : ''
+  const warnings = s.channels.filter(balanceWarning).length
   const groups = [...new Set(s.channels.map((c) => labels[c.id]).filter(Boolean))].sort((a, b) =>
     a.localeCompare(b, 'zh'),
   )
@@ -250,6 +270,7 @@ export function Channels() {
     c.enabled &&
     (!c.configured ||
       ['cooling', 'degraded', 'failed', 'probe'].includes(s.health[c.id]?.state) ||
+      !!balanceWarning(c) ||
       !!data?.inventory[c.id]?.error ||
       !!data?.inventory[c.id]?.removed)
   const states = [
@@ -335,6 +356,9 @@ export function Channels() {
           onChange={(v) => change(choose, v)}
           options={{ '': '全部分组', none: '未分组', ...Object.fromEntries(groups.map((g) => ['@' + g, g])) }}
         />
+        <B variant="border" icon={Wallet} onClick={() => inspect('')} disabled={!data} className="vb-open">
+          上游余额{warnings > 0 && <span>{warnings}</span>}
+        </B>
         <IconBtn
           size={17}
           icon={RefreshCw}
@@ -342,7 +366,7 @@ export function Channels() {
           onClick={() => void reload().catch(() => note('刷新失败', true))}
         />
       </div>
-      {error && <Hint tone="orange">暂时无法载入分组和目录状态，请刷新渠道。</Hint>}
+      {error && <Hint tone="orange">暂时无法载入分组、余额和目录状态，请刷新渠道。</Hint>}
       <Box extra="ec-board">
         {checked.length > 0 && (
           <div className="ec-bulk">
@@ -452,6 +476,16 @@ export function Channels() {
                           )}
                           <ArrowUpRight size={13} />
                         </button>
+                        {balanceWarning(c) && (
+                          <button
+                            className="ec-drift"
+                            type="button"
+                            data-warning="true"
+                            onClick={() => inspect(c.id)}
+                          >
+                            {balanceWarning(c)}
+                          </button>
+                        )}
                       </td>
                       <td>
                         <UsageMeter n={h?.inFlight} cap={c.parallel} />
@@ -538,6 +572,20 @@ export function Channels() {
           channel={current}
           models={byChannel.get(current.id) || []}
           close={() => view('')}
+        />
+      )}
+      {balanceId !== null && (
+        <BalancePanel
+          rows={s.channels}
+          values={balances}
+          picked={balanceId ? [balanceId] : checked.map((c) => c.id)}
+          initial={balanceId || checked[0]?.id || ''}
+          refresh={refresh}
+          close={() => inspect(null)}
+          templates={() => {
+            inspect(null)
+            open('templates')
+          }}
         />
       )}
       {modal === 'templates' ? (

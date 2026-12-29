@@ -61,6 +61,7 @@ if (preview.route_available && preview.budget_ok && preview.capacity_ok && previ
 | `POST /v1/messages` | Anthropic、可选 OpenAI 兼容 | 原生消息和 SSE，接受 `x-api-key`。支持按线路启用 [Messages 转 Chat](#messages-转-chat) |
 | `POST /v1beta/models/{alias}:generateContent` | Gemini | 接受 `x-goog-api-key`，流式使用 `:streamGenerateContent?alt=sse` |
 | `POST /v1/responses` | OpenAI 兼容 | 原生 Responses 和 SSE。对话模型也可逐线路配置[双向转换](#chat-与-responses-双向转换) |
+| `GET /v1/realtime?model={alias}` | OpenAI 兼容 | [Realtime 实时会话](realtime.md)，专用模型，Authorization Bearer 鉴权，免费或按会话收取固定价 |
 | `GET /v1/responses` 升级连接 | OpenAI 兼容 | [Responses WebSocket](#responses-websocket)，支持多流、取消与本连接续接 |
 | `POST /v1/embeddings` | OpenAI 兼容、Gemini | 文本向量，按输入用量、按次或免费，支持指定维度、float 和 base64 |
 | `POST /v1beta/models/{alias}:embedContent` | Gemini | 单条向量，可带文本或上游支持的媒体片段 |
@@ -133,6 +134,10 @@ await post('/responses/forget', {id:first.id})
 网关把本地随机标识绑定到项目、密钥记录、对外模型名、原上游渠道、账号版本与上游模型。数据库里仅记录本地标识的摘要、加密的供应商标识、路由与用量元数据。轮换同一把项目密钥后仍可续接。首次未选择保存、其他密钥或别名、已过期、渠道账号发生变更均不能用此标识续接。原线路不可用时不会自动切到另一个账号。流式调用请等待完成事件再发下一轮。
 
 `history_estimate` 是预留费用时额外计入的历史 Token 估计，优先按上一轮报告的输入加输出计，缺失时沿用保守上限。实际结算仍依据上游用量。`POST /v1/responses/forget` 仅移除本地续接关联，不向上游发起删除。Responses 后台任务、外部 Conversation、存储模板、直接引用上游文件、向量库或其他未绑定资源暂不开放。
+
+### Realtime WebSocket
+
+`GET /v1/realtime?model={alias}` 为独立的实时文字与音频接口。用 `POST /v1/estimate` 和 `{"endpoint":"realtime","model":"voice-demo","request":{}}` 查询授权、预扣与价格版本。每个会话最长 120 秒、最多 8 次回复。请先看[建立连接与按会话结算的条件](realtime.md)。
 
 ### Responses WebSocket
 

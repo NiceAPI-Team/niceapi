@@ -86,6 +86,7 @@ pub struct Sample {
     pub at: i64,
     pub latency: i64,
     pub first: Option<i64>,
+    pub output: Option<i64>,
     pub tps: Option<f64>,
     pub success: bool,
     pub retry_ms: i64,
@@ -181,6 +182,71 @@ pub struct RouteQuery<'a> {
     pub exclusions: &'a HashMap<String, String>,
     pub ceiling: Option<i64>,
 }
+/// Estimate only the generation part of an adaptive stream. The request
+/// itself, billing, limits, and capacity reservations always retain the cap.
+#[derive(Clone, Copy)]
+struct Horizon {
+    tokens: i64,
+    samples: usize,
+    p75: Option<i64>,
+}
+fn horizon(
+    map: &HashMap<String, Channel>,
+    q: &RouteQuery,
+    tag: &str,
+    since: i64,
+) -> Option<Horizon> {
+    if !q.stream
+        || q.policy != "adaptive"
+        || !matches!(
+            q.model["kind"].as_str(),
+            Some("chat" | "responses" | "completion")
+        )
+    {
+        return None;
+    }
+    let maximum = q.sample.output.max(1);
+    let mut lengths = Vec::new();
+    let tuning = &q.model["tuning"];
+    if tuning["learnOutput"] == true {
+        for lane in q.lanes {
+            if lane.weight == 0 || q.exclusions.contains_key(&lane.id) {
+                continue;
+            }
+            let Some(samples) = map
+                .get(&lane.id)
+                .filter(|s| s.version == lane.version)
+                .and_then(|c| c.samples.get(tag))
+            else {
+                continue;
+            };
+            lengths.extend(
+                samples
+                    .iter()
+                    .filter(|s| s.at >= since && s.success && !s.active && s.first.is_some())
+                    .filter_map(|s| s.output.filter(|value| *value > 0)),
+            );
+        }
+    }
+    let samples = lengths.len();
+    let minimum = n(tuning, "minSamples", 3).clamp(3, 40) as usize;
+    let p75 = if samples >= minimum {
+        let index = (samples * 3).div_ceil(4) - 1;
+        Some(*lengths.select_nth_unstable(index).1)
+    } else {
+        None
+    };
+    Some(Horizon {
+        samples,
+        p75,
+        tokens: maximum.min(p75.unwrap_or(2048)),
+    })
+}
+
+fn completion(tokens: i64, first: f64, rate: f64) -> f64 {
+    first + tokens.saturating_sub(1).max(0) as f64 * 1000.0 / rate.max(0.1)
+}
+
 pub struct Lease {
     book: Arc<Routes>,
     pub index: usize,
@@ -269,7 +335,7 @@ impl Routes {
             }
             aliases.insert(st(&m, "name"), remotes);
         }
-        let rows=db.all("SELECT model,ended,trail AS 'trail:json' FROM requests WHERE started>=? AND ended IS NOT NULL AND channel IS NOT NULL ORDER BY started DESC LIMIT 4000",[cutoff])?;
+        let rows=db.all("SELECT model,ended,output,stream,trail AS 'trail:json' FROM requests WHERE started>=? AND ended IS NOT NULL AND channel IS NOT NULL ORDER BY started DESC LIMIT 4000",[cutoff])?;
         let mut recent = Vec::new();
         for r in &rows {
             let name = st_name(r);
@@ -304,6 +370,11 @@ impl Routes {
                         at: n(r, "ended", 0),
                         latency: n(a, "elapsed", 0),
                         first: a["ttft"].as_i64(),
+                        output: if r["stream"] == 1 {
+                            r["output"].as_i64()
+                        } else {
+                            None
+                        },
                         tps: a["tps"].as_f64(),
                         success: a["status"] == "ok",
                         ..Sample::default()
@@ -425,6 +496,7 @@ impl Routes {
         let t = now();
         let auto = matches!(q.policy, "latency" | "throughput" | "adaptive" | "economy");
         let window = n(tuning, "window", 900).clamp(60, 86400) * 1000;
+        let projected_length = horizon(map, q, tag, t - window);
         let mut rows = Vec::new();
         for (i, l) in q.lanes.iter().enumerate() {
             let s = map.entry(l.id.clone()).or_default();
@@ -446,7 +518,13 @@ impl Routes {
             let cold = metrics.count < n(tuning, "minSamples", 3).clamp(1, 40);
             if auto && !cold {
                 if latency.is_some_and(|tt| tt > n(tuning, "maxLatency", 1800)) {
-                    flags.push("首字延迟超标")
+                    flags.push(if q.model["kind"] == "realtime" {
+                        "建连耗时超标"
+                    } else if q.stream {
+                        "首字延迟超标"
+                    } else {
+                        "响应耗时超标"
+                    })
                 }
                 if q.stream
                     && metrics
@@ -502,7 +580,7 @@ impl Routes {
                 "economy" | "cost" => cost.unwrap_or(i64::MAX) as f64,
                 "throughput" if q.stream => 100000.0 / rate * penalty,
                 "adaptive" if q.stream => {
-                    (v + q.sample.output.clamp(16, 2048) as f64 * 1000.0 / rate) * penalty
+                    projected_length.map_or(v, |h| completion(h.tokens, v, rate)) * penalty
                 }
                 "latency" | "adaptive" | "throughput" => v * penalty,
                 _ => 0.0,
@@ -522,8 +600,16 @@ impl Routes {
                 1.0
             };
             let lottery = -pick.ln() * pressure / (l.weight.max(1) as f64);
+            let finish = projected_length.and_then(|h| {
+                let first = metrics.ttft? as f64;
+                if h.tokens == 1 {
+                    return Some(first.round() as i64);
+                }
+                let rate = metrics.tps.filter(|s| *s > 0.0)?;
+                Some(completion(h.tokens, first, rate).round() as i64)
+            });
             rows.push(Rank{index:i,reason:reason.map(str::to_owned),breach:!flags.is_empty(),priority:l.priority,cold:auto&&cold,score,lottery,
-                data:json!({"channel":l.id,"name":l.name,"upstream":l.remote,"priority":l.priority,"weight":l.weight,"metrics":metrics.json(),"score":score.round(),"flags":flags,"cold":cold,"reason":reason,"estimate":cost,"inFlight":s.in_flight,"rpm":s.window.len(),"tpm":s.tokens})});
+                data:json!({"channel":l.id,"name":l.name,"upstream":l.remote,"priority":l.priority,"weight":l.weight,"metrics":metrics.json(),"score":score.round(),"finishMs":finish,"horizon":projected_length.map(|h|json!({"tokens":h.tokens,"p75":h.p75,"samples":h.samples})),"flags":flags,"cold":cold,"reason":reason,"estimate":cost,"inFlight":s.in_flight,"rpm":s.window.len(),"tpm":s.tokens})});
         }
         let explore = auto
             && !preview
@@ -588,7 +674,11 @@ impl Routes {
             "正在积累样本"
         } else {
             match q.policy {
+                "adaptive" if row.data["horizon"]["p75"].is_number() => {
+                    "按近期输出长度和线路表现选路"
+                }
                 "throughput" => "优先生成速度",
+                "latency" if q.model["kind"] == "realtime" => "优先建连耗时",
                 "latency" => "优先首字延迟",
                 "cost" | "economy" => "优先采购成本",
                 "sticky" => "会话粘性",
@@ -613,4 +703,106 @@ fn st_name(r: &V) -> String {
         .or(r["name"].as_str())
         .unwrap_or_default()
         .to_owned()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn lane(id: &str) -> Lane {
+        Lane {
+            id: id.into(),
+            name: id.into(),
+            provider: "openai".into(),
+            profile: String::new(),
+            quota_project: String::new(),
+            base: String::new(),
+            key: Zeroizing::new(String::new()),
+            remote: "test".into(),
+            dialect: String::new(),
+            cost: None,
+            timeout: 60,
+            version: 1,
+            parallel: 8,
+            rpm: 0,
+            tpm: 0,
+            weight: 1,
+            priority: 1,
+            constraints: V::Null,
+        }
+    }
+    #[test]
+    fn short_streams_prefer_early_words_long_streams_prefer_throughput() {
+        let routes = Routes::default();
+        let lanes = [lane("early"), lane("fast")];
+        for (name, first, tps) in [("early", 80, 25.), ("fast", 650, 100.)] {
+            for output in [5, 7, 8, 1000] {
+                routes.observe(
+                    name,
+                    1,
+                    "test",
+                    Sample {
+                        success: true,
+                        at: now(),
+                        first: Some(first),
+                        tps: Some(tps),
+                        output: Some(output),
+                        ..Default::default()
+                    },
+                );
+            }
+            for (active, success, at) in [
+                (true, true, now()),
+                (false, false, now()),
+                (false, true, now() - 900_000),
+            ] {
+                routes.observe(
+                    name,
+                    1,
+                    "test",
+                    Sample {
+                        active,
+                        success,
+                        at,
+                        first: Some(first),
+                        tps: Some(tps),
+                        output: Some(9000),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        let base = json!({"kind":"chat","name":"test","tuning":{"maxError":50,"window":60}});
+        let mut learn = base.clone();
+        learn["tuning"]["learnOutput"] = json!(true);
+        let mut query = RouteQuery {
+            model: &base,
+            policy: "adaptive",
+            lanes: &lanes,
+            stream: true,
+            sample: Usage {
+                input: 200,
+                output: 512,
+                ..Default::default()
+            },
+            tried: &HashSet::new(),
+            exclusions: &HashMap::new(),
+            seed: "",
+            ceiling: None,
+        };
+        let long = routes.preview(&query).unwrap();
+        assert_eq!(long["selected"], "fast");
+        assert_eq!(long["rows"][0]["finishMs"], 5760);
+        query.model = &learn;
+        let short = routes.preview(&query).unwrap();
+        assert_eq!(short["selected"], "early");
+        assert_eq!(
+            short["rows"][0]["horizon"],
+            json!({"p75":8,"samples":8,"tokens":8})
+        );
+        assert_eq!(short["rows"][0]["finishMs"], 360);
+        assert_eq!(query.sample.output, 512);
+        query.sample.output = 1;
+        assert_eq!(routes.preview(&query).unwrap()["rows"][0]["finishMs"], 80);
+        query.stream = false;
+        assert!(routes.preview(&query).unwrap()["rows"][0]["horizon"].is_null());
+    }
 }

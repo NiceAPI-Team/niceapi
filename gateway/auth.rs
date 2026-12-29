@@ -25,19 +25,26 @@ use zeroize::Zeroizing;
 mod automation;
 pub(crate) use automation::invalidate as invalidate_management;
 pub use automation::read_api as automation_read;
+#[path = "identity_handoff.rs"]
+mod handoff;
+#[path = "identity_oauth.rs"]
+mod oauth;
+pub use oauth::callback as oauth_callback;
 #[path = "identity_github.rs"]
 mod github;
 pub use github::callback as github_callback;
 const TTL: i64 = 43_200_000;
 pub struct Auth {
     github: github::Flows,
+    oauth: oauth::Service,
     attempts: Mutex<HashMap<IpAddr, (i64, u32)>>,
     workers: Arc<Semaphore>,
 }
 impl Auth {
     pub fn new() -> Self {
         Self {
-            github: github::Flows::default(),
+            github: github::new_flows(),
+            oauth: oauth::Service::new(),
             attempts: Mutex::new(HashMap::new()),
             workers: Arc::new(Semaphore::new(2)),
         }
@@ -490,6 +497,9 @@ pub async fn identity(
     if let Some(action) = path.strip_prefix("automation/") {
         return automation::manage(app, remote, h, action, d, read).await;
     }
+    if let Some(action) = path.strip_prefix("oauth/") {
+        return oauth::handle(app, remote, h, action, d, read).await;
+    }
     if let Some(action) = path.strip_prefix("github/") {
         return github::handle(app, remote, h, action, d, read).await;
     }
@@ -497,6 +507,11 @@ pub async fn identity(
     if read {
         // No additional provider request on a standard login page.
         let github = path == "options" && github::enabled(app);
+        let sources = if path == "options" {
+            oauth::options(app)
+        } else {
+            Vec::new()
+        };
         return Ok(Json(
             app.db
                 .call(move |db| {
@@ -504,6 +519,9 @@ pub async fn identity(
                         let mut options = ops::public(db)?;
                         if github {
                             options["github"] = V::Bool(true);
+                        }
+                        if !sources.is_empty() {
+                            options["oauth"] = V::Array(sources);
                         }
                         return Ok(options);
                     }

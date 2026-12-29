@@ -81,7 +81,10 @@ test('migration assistant validates local spreadsheets before submitting disable
   await p.getByLabel('名称前缀', { exact: true }).fill('office-')
   await p.getByLabel('迁入 华南备站', { exact: true }).uncheck()
   await b('模型 · 2').click()
-  await p.getByText(/列名缺失|重复或含敏感字段/).first().waitFor({ state: 'hidden' })
+  await p
+    .getByText(/列名缺失|重复或含敏感字段/)
+    .first()
+    .waitFor({ state: 'hidden' })
   await shot('import-models')
   await b('检查冲突与价格').click()
   await p.getByRole('checkbox', { name: /已核对地址/ }).check()
@@ -176,7 +179,8 @@ test('project model ranking · change output length, sort by speed and compare s
   const before = await l('.rank-track-head strong').allInnerTexts()
   await length.fill('2048')
   await p.waitForFunction(
-    (prev) => [...document.querySelectorAll('.rank-track-head strong')].some((el, i) => el.innerText !== prev[i]),
+    (prev) =>
+      [...document.querySelectorAll('.rank-track-head strong')].some((el, i) => el.innerText !== prev[i]),
     before,
   )
   assert.equal(await l('.rank-length input[type=range]').inputValue(), '2048')
@@ -187,6 +191,8 @@ test('project model ranking · change output length, sort by speed and compare s
   await l('.market-tray').getByRole('button', { name: '开始对比' }).click()
   await l('.compare-model').nth(1).waitFor()
   assert.equal(await l('.compare-model').count(), 2)
+  assert.equal(await l('.compare-fields input').nth(2).inputValue(), '2048')
+  assert.equal(await l('.compare-model dt').filter({ hasText: '预计完成耗时' }).count(), 2)
   await p.keyboard.press('Escape')
   await l('.model-compare').waitFor({ state: 'hidden' })
   await wh(1366, 820)
@@ -221,7 +227,102 @@ test('operator desktop · inspect route paths and review a private price before 
   await b('返回修改').click()
   await l('.agreement input[type=number]').waitFor()
   await b('关闭').click()
+  await go('admin/routing/claude-sonnet-4', '.routing-layout')
+  await p
+    .getByRole('button', { name: /智能优选.*综合/ })
+    .first()
+    .click()
+  await l('.route-forecast').waitFor()
+  await p.getByLabel('学习常用输出长度', { exact: true }).last().press('Space')
+  await l('.route-picks button').last().click()
+  await p.waitForFunction(() => document.querySelector('.route-forecast')?.innerText.includes('P75'))
+  await shot('adaptive-routing')
+  await l('.network-node').first().locator('button').last().click()
+  await p.getByText('故障演练', { exact: true }).first().waitFor()
+  await b('全部恢复').click()
   await go('admin/prices', '[data-layout=price]')
   await wh(1280, 800)
   await check()
+})
+
+test('operator desktop · compare prices offline, view vendor balances and copy a Realtime client without upstream traffic', async (t) => {
+  const app = await fresh(t)
+  const { root } = app
+  const channels = await Promise.all(
+    [
+      ['兼容服务', 'https://api.example.com/v1'],
+      ['DeepSeek 线上', 'https://api.deepseek.com/v1'],
+      ['Kimi 试用', 'https://api.moonshot.cn/v1'],
+      ['OpenRouter 团队', 'https://openrouter.ai/api/v1'],
+    ].map(([name, url]) =>
+      root.ok('channels', { name, provider: 'openai', apiKey: 'unused-local-provider-credential', url }),
+    ),
+  )
+  await root.ok('models/publish', {
+    models: [
+      {
+        name: 'voice-demo',
+        kind: 'realtime',
+        rate: { mode: 'request', each: '0.01' },
+        lanes: [{ channel: channels[0].id, upstream: 'voice' }],
+      },
+      {
+        name: 'writer-demo',
+        kind: 'chat',
+        rate: { mode: 'tokens', input: '2', output: '8' },
+        lanes: [{ channel: channels[0].id, upstream: 'writer' }],
+      },
+    ],
+  })
+  const { p, l, b, go, check, shot, wh } = await openBrowser(t, app, 'channels')
+  const external = []
+  p.on('websocket', (ws) => external.push(ws.url()))
+  p.on('request', (r) => {
+    if (
+      /(balances\/check|pricing\/(submit|catalog)|\/api\/play|\/v1\/realtime|\/pricing\/preview)/.test(
+        r.url(),
+      ) ||
+      (new URL(r.url()).origin !== app.url && r.url().startsWith('https:'))
+    )
+      external.push(new URL(r.url()).pathname)
+  })
+  await b('上游余额').click()
+  await l('.vb-filters').waitFor()
+  assert.equal(await l('.vb-filters button').count(), 4)
+  await shot('vendor-balances')
+  await b('关闭').click()
+  await go('admin/prices', '[data-layout=price]')
+  await b('导入报价 / 比价').click()
+  await l('.quote-source input[type=file]')
+    .first()
+    .setInputFiles({
+      name: 'catalog.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(
+        JSON.stringify({
+          data: [{ id: 'writer-demo', pricing: { prompt: '0.000001', completion: '0.000004' } }],
+        }),
+      ),
+    })
+  const select = p.getByLabel('选择 writer-demo', { exact: true })
+  await select.waitFor()
+  await select.check()
+  await l('.quote-submit input').check()
+  assert.equal(await b('预览影响').isEnabled(), true)
+  await p.getByLabel('加价率', { exact: true }).fill('15')
+  assert.equal(await b('预览影响').isDisabled(), true)
+  await shot('price-review-list')
+  await p.keyboard.press('Escape')
+  await go('admin/lab/voice-demo', '.rt-client')
+  await p.getByText('语音回复', { exact: true }).first().click()
+  await l('.rt-client .rt-command button').last().click()
+  const code = await p.evaluate(() => navigator.clipboard.readText())
+  assert.ok(code.includes('process.env.NICEAPI_KEY') && code.includes('response.output_audio.delta'))
+  assert.ok(code.includes('/v1/realtime?model=voice-demo'))
+  assert.ok(!code.includes('unused-local-provider-credential'))
+  await shot('realtime-desktop')
+  await wh(390, 840)
+  await check()
+  assert.deepEqual(external, [])
+  assert.equal((await root.ok('logs')).rows.length, 0)
 })

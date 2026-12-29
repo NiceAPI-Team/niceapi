@@ -62,9 +62,7 @@ function measure(model: Model, sample: Measure | undefined, length: number | nul
   }
 }
 
-// Start within the limits of two measurable models when possible. An explicit
-// length always wins, including when a different filter excludes those models.
-export function initialLength(models: Model[], scores: Map<string, Measure>) {
+export function forecastLengths(models: Model[], scores: Map<string, Measure>) {
   let top = 0,
     second = 0,
     hasFirst = false
@@ -73,12 +71,33 @@ export function initialLength(models: Model[], scores: Map<string, Measure>) {
     if (row.finish === null) continue
     hasFirst = true
     if (!row.speed) continue
-    const limit = Math.min(512, model.maxOutput, model.contextLimit ? model.contextLimit - 1 : 512)
+    const limit = Math.min(4096, model.maxOutput, model.contextLimit ? model.contextLimit - 1 : 4096)
     second = Math.max(second, Math.min(limit, top))
     top = Math.max(top, limit)
   }
-  return String(second || top || (hasFirst ? 1 : 512))
+  const max = top || (hasFirst ? 1 : 0)
+  const initial = String(Math.min(512, second || max || 512))
+  const presets =
+    max === 4096
+      ? [128, 512, 1024, 4096]
+      : [...new Set([8, 4, 2, 1].map((n) => Math.ceil(max / n)))].filter((n) => n > 0)
+  return { initial, max, presets }
 }
+
+export function initialLength(models: Model[], scores: Map<string, Measure>) {
+  return forecastLengths(models, scores).initial
+}
+
+export function estimateDuration(model: Model, sample: Measure | undefined, length: number) {
+  return length >= 1 ? measure(model, sample, length, 'finish').finish : null
+}
+
+export const duration = (ms: number) =>
+  ms < 1000
+    ? Number(ms.toFixed(1)) + ' ms'
+    : ms < 60_000
+      ? Number((ms / 1000).toFixed(2)) + ' s'
+      : Number((ms / 60_000).toFixed(2)) + ' 分'
 
 export function rankModels(
   models: Model[],

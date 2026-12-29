@@ -119,7 +119,8 @@ export default function HomeConnect() {
     all.find((x) => x.kind === 'chat') ||
     all[0]
   if (readOnly || !m) return null
-  const address = full ? callURL(m) : baseURL(),
+  const realtime = m.kind === 'realtime'
+  const address = full || realtime ? callURL(m) : baseURL(),
     keys = suitable(s, m)
   const hasKey = !!keys.length
   return (
@@ -129,19 +130,29 @@ export default function HomeConnect() {
           <Terminal size={20} />
         </span>
         <div className="home-link-field">
-          <button
-            className="home-toggle-path"
-            type="button"
-            aria-label={full ? '切换到根地址' : '切换到完整调用地址'}
-            title={full ? '切换到根地址' : '切换到完整调用地址'}
-            onClick={() => toggle((v) => !v)}
-          >
-            {full ? '调用地址' : '根地址'} <span>{full ? 'Endpoint' : 'Base URL'}</span>
-            <ArrowLeftRight size={12} />
-          </button>
+          {realtime ? (
+            <small>
+              会话地址 <span>WebSocket</span>
+            </small>
+          ) : (
+            <button
+              className="home-toggle-path"
+              type="button"
+              aria-label={full ? '切换到根地址' : '切换到完整调用地址'}
+              title={full ? '切换到根地址' : '切换到完整调用地址'}
+              onClick={() => toggle((v) => !v)}
+            >
+              {full ? '调用地址' : '根地址'} <span>{full ? 'Endpoint' : 'Base URL'}</span>
+              <ArrowLeftRight size={12} />
+            </button>
+          )}
           <code title={address}>{address}</code>
         </div>
-        <CopyAction text={address} label={full ? '复制调用地址' : '复制根地址'} variant="home-mini" />
+        <CopyAction
+          text={address}
+          label={realtime ? '复制 WebSocket 地址' : full ? '复制调用地址' : '复制根地址'}
+          variant="home-mini"
+        />
         <i />
         <div className="home-link-field home-connect-model">
           <small>
@@ -168,12 +179,27 @@ export default function HomeConnect() {
         >
           配置示例 <ArrowRight size={14} />
         </button>
-        <button className="home-link-toggle" type="button" aria-expanded={open} onClick={() => expand(!open)}>
-          {hasKey ? <Cable size={16} /> : <KeyRound size={16} />}
-          {hasKey ? '接入检查' : '配置密钥'} <ChevronDown size={14} />
-        </button>
+        {realtime ? (
+          <button
+            className="home-link-toggle"
+            type="button"
+            onClick={() => workspace('lab/' + encodeURIComponent(m.id))}
+          >
+            <Terminal size={16} /> 本机接入
+          </button>
+        ) : (
+          <button
+            className="home-link-toggle"
+            type="button"
+            aria-expanded={open}
+            onClick={() => expand(!open)}
+          >
+            {hasKey ? <Cable size={16} /> : <KeyRound size={16} />}
+            {hasKey ? '接入检查' : '配置密钥'} <ChevronDown size={14} />
+          </button>
+        )}
       </div>
-      {open && (
+      {!realtime && open && (
         <CheckConnection
           key={[s.project, m.id, m.priceId, ...keys.map((k) => k.id + k.version)].join('/')}
           m={m}

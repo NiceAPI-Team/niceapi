@@ -133,6 +133,23 @@ export async function publicContract(t, s, chat, hidden, refundFirst) {
       ws.close()
     }
   }
+  const realtime = operations.get('connectRealtimeSession')
+  if (realtime) {
+    assert.equal(realtime.method, 'get')
+    assert.equal(realtime.path, '/v1/realtime')
+    assert.ok(realtime.op.responses[101])
+    await run('estimate', { model: s.alias, endpoint: 'realtime', request: {} })
+    const session = await s.realtime()
+    try {
+      assert.equal((await session.read('session.created')).session.model, s.alias)
+      session.send(realtime.op['x-websocket'].example)
+      assert.equal((await session.read('response.done')).response.status, 'completed')
+      completed.add(realtime.op.operationId)
+    } finally {
+      session.ws.close()
+      await session.closed()
+    }
+  }
   for (const action of ['generateContent', 'streamGenerateContent', 'countTokens'])
     await run(action, { contents })
   for (const prefix of ['', 'v1_', 'express_', 'expressBeta_']) {

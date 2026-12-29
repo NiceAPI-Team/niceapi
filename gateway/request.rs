@@ -223,6 +223,15 @@ impl Input {
         if m["kind"] != kind && !(m["kind"] == "chat" && kind == "responses") {
             return Err(Error::new(400, "wrong_endpoint", "模型与请求接口不匹配"));
         }
+        if ep == "realtime" {
+            if !matches!(m["rate"]["mode"].as_str(), Some("request" | "free")) {
+                return Err(Error::invalid("实时会话仅支持免费或按会话计价"));
+            }
+            self.stream = true;
+            self.input = 0;
+            self.output = 0;
+            return Ok((String::new(), 1));
+        }
         if ep == "video" {
             let (spec, qty) = crate::video::validate(&self.body)?;
             m["rate"] = money::selection(&m["rate"], &spec, qty)?;
@@ -432,6 +441,9 @@ impl Input {
         Ok(())
     }
     pub fn required(&self) -> Vec<&'static str> {
+        if self.endpoint == "realtime" {
+            return vec!["audio", "stream"];
+        }
         let b = &self.body;
         let mut required = vec![];
         let mut media = Media::default();
@@ -549,6 +561,12 @@ impl Input {
         for l in lanes {
             let ok = match self.endpoint.as_str() {
                 "chat" => true,
+                "realtime" => {
+                    l.provider == "openai"
+                        && l.profile.is_empty()
+                        && l.tpm == 0
+                        && !l.key.is_empty()
+                }
                 "messages" => {
                     l.provider == "anthropic"
                         || crate::bridge::mode(self, l) == crate::bridge::Mode::MessagesViaChat

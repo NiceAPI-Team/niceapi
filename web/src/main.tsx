@@ -109,6 +109,7 @@ const importsViews = screens(() => import('./imports'))
 const Imports = importsViews('Imports')
 const catalogViews = screens(() => import('./catalog'))
 const Catalog = catalogViews('Catalog')
+const OAuthReturn = screens(() => import('./identity-oauth'))('OAuthReturn')
 const GithubReturn = screens(() => import('./identity-github'))('GithubReturn')
 const Market = screens(() => import('./market'))('Market')
 const ModelCardForm = screens(() => import('./model-card'))('ModelCardForm')
@@ -195,7 +196,9 @@ function Public() {
   return (
     <main className="public-page">
       <div className="wrap">
-        {base === 'github' ? (
+        {base === 'oauth' ? (
+          <OAuthReturn />
+        ) : base === 'github' ? (
           <GithubReturn />
         ) : ['join', 'enroll'].includes(base) ? (
           <JoinPage />

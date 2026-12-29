@@ -247,6 +247,17 @@
   background: currentColor;
   border-radius: 4px;
 }
+.rank-short {
+  position: absolute;
+  top: 50%;
+  height: 2px;
+  transform: translateY(-50%);
+  background: currentColor;
+}
+.rank-length input[disabled] {
+  cursor: default;
+  opacity: 0.6;
+}
 .rank-wait::after {
   content: '';
   position: absolute;

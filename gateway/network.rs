@@ -11,7 +11,7 @@ use reqwest::{
 use std::{
     collections::HashSet,
     net::{IpAddr, SocketAddr},
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, OnceLock},
     time::Duration,
 };
 use url::{Host, Url};
@@ -64,6 +64,8 @@ impl Resolve for PublicResolver {
 pub struct Network {
     public: Client,
     trusted: Client,
+    ws_trusted: OnceLock<Option<Client>>,
+    ws_public: OnceLock<Option<Client>>,
     allowed: HashSet<String>,
     demo: bool,
 }
@@ -75,25 +77,33 @@ impl Network {
             .filter(|s| !s.is_empty())
             .map(origin)
             .collect::<Result<HashSet<_>>>()?;
-        let base = || {
-            Client::builder()
-                .user_agent(concat!("NiceAPI/", env!("CARGO_PKG_VERSION")))
-                .redirect(Policy::none())
-                .no_proxy()
-                .connect_timeout(Duration::from_secs(8))
-                .pool_idle_timeout(Duration::from_secs(60))
-                .pool_max_idle_per_host(16)
-                .tcp_keepalive(Duration::from_secs(30))
-        };
         Ok(Self {
-            public: base()
-                .dns_resolver(Arc::new(PublicResolver))
-                .https_only(true)
-                .build()?,
-            trusted: base().build()?,
+            public: Self::build(false, false)?,
+            trusted: Self::build(true, false)?,
+            ws_trusted: OnceLock::new(),
+            ws_public: OnceLock::new(),
             allowed,
             demo,
         })
+    }
+    fn build(trusted: bool, upgrade: bool) -> reqwest::Result<Client> {
+        let mut builder = Client::builder()
+            .user_agent(concat!("NiceAPI/", env!("CARGO_PKG_VERSION")))
+            .redirect(Policy::none())
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(8))
+            .pool_idle_timeout(Duration::from_secs(60))
+            .pool_max_idle_per_host(16)
+            .tcp_keepalive(Duration::from_secs(30));
+        if !trusted {
+            builder = builder
+                .dns_resolver(Arc::new(PublicResolver))
+                .https_only(true);
+        }
+        if upgrade {
+            builder = builder.http1_only();
+        }
+        builder.build()
     }
     pub fn normalize(&self, raw: &str) -> Result<String> {
         if raw.contains(['?', '#', '\\']) || raw.len() > 500 || raw.chars().any(char::is_control) {
@@ -135,16 +145,30 @@ impl Network {
     pub fn public_client(&self) -> &Client {
         &self.public
     }
-    pub fn client(&self, base: &str) -> Result<&Client> {
+    fn trusted(&self, base: &str) -> Result<bool> {
         let normalized = self.normalize(base)?;
         let url = Url::parse(&normalized).map_err(|_| Error::invalid("上游地址无效"))?;
-        Ok(
-            if self.allowed.contains(&url.origin().ascii_serialization()) {
-                &self.trusted
-            } else {
-                &self.public
-            },
-        )
+        Ok(self.approved_origin(&url))
+    }
+    pub fn client(&self, base: &str) -> Result<&Client> {
+        Ok(if self.trusted(base)? {
+            &self.trusted
+        } else {
+            &self.public
+        })
+    }
+    /// Upgrade requires HTTP/1.1 even when TLS also advertises h2. Build these
+    /// pools lazily and apply exactly the same egress policy as regular calls.
+    pub fn upgrade_client(&self, base: &str) -> Result<&Client> {
+        let trusted = self.trusted(base)?;
+        let pool = if trusted {
+            &self.ws_trusted
+        } else {
+            &self.ws_public
+        };
+        pool.get_or_init(|| Self::build(trusted, true).ok())
+            .as_ref()
+            .ok_or_else(Error::internal)
     }
 }
 pub fn remote(peer: IpAddr, headers: &HeaderMap, trusted: &[IpNet]) -> Result<IpAddr> {

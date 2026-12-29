@@ -3,9 +3,9 @@
 use super::*;
 #[path = "identity_github_flow.rs"]
 mod flow;
-pub(super) use flow::Flows;
 pub use flow::callback;
-use flow::{Action, Provider, Ticket, attach, expired};
+use flow::{Action, Provider, Ticket, expired};
+pub(super) use flow::{Flows, new_flows};
 
 pub(super) fn enabled(app: &App) -> bool {
     Provider::config(app).is_some()
@@ -17,22 +17,23 @@ fn key(uid: &str) -> String {
 
 fn find(db: &Store, github: &str) -> Result<Option<(String, String)>> {
     use rusqlite::OptionalExtension;
-    Ok(db.query_row("SELECT u.id, c.value->>'link' FROM users u JOIN config c ON c.key='identity:github:'||u.id WHERE c.value->>'id'=? AND u.enabled=1",
+    Ok(db.query_row("SELECT u.id, c.value->>'link' FROM users u JOIN config c ON c.key='identity:github:'||u.id WHERE c.value->>'id'=? AND u.enabled=1 AND u.role IN ('member','viewer')",
   [github],|row|Ok((row.get(0)?,row.get(1)?))).optional()?)
 }
 
 fn identify(db: &Store, github: &str, owner: Option<String>) -> Result<Action> {
     if let Some(owner) = owner {
         let s = require(db, &owner, None)?;
-        available(db, &s.id, github)?;
+        available(db, &s, github)?;
         return Ok(Action::Bind { owner });
     }
     let (uid, link) = find(db, github)?
         .ok_or_else(|| Error::new(409, "github_unbound", "此 GitHub 身份还没有绑定可用账号。"))?;
     Ok(Action::Login { uid, link })
 }
-fn available(db: &Store, uid: &str, github: &str) -> Result<()> {
-    if !db.setting(&key(uid))?.is_null()
+fn available(db: &Store, s: &Session, github: &str) -> Result<()> {
+    handoff::require_member(s)?;
+    if !db.setting(&key(&s.id))?.is_null()
         || db.exists(
             "SELECT 1 FROM config WHERE key GLOB 'identity:github:*' AND value->>'id'=?",
             [github],
@@ -57,14 +58,14 @@ fn check(db: &Store, ticket: &Ticket, hash: &str, csrf: Option<&str>) -> Result<
                 return Err(expired());
             }
             let s = require(db, hash, csrf)?;
-            available(db, &s.id, &ticket.github)?;
+            available(db, &s, &ticket.subject)?;
             Ok(s.id)
         }
         Action::Login { uid, link } => {
             if session(db, hash)?.is_some() {
                 return Err(already_signed());
             }
-            let (found, active) = find(db, &ticket.github)?.ok_or_else(expired)?;
+            let (found, active) = find(db, &ticket.subject)?.ok_or_else(expired)?;
             if uid != &found || link != &active {
                 return Err(expired());
             }
@@ -79,13 +80,13 @@ fn already_signed() -> Error {
 
 fn update(db: &Store, s: &Session, github: Option<&str>, d: &V) -> Result<()> {
     let event = if let Some(gh) = github {
-        available(db, &s.id, gh)?;
+        available(db, s, gh)?;
         // A new link revision invalidates an outstanding login after unlink/relink.
         db.set(&key(&s.id), &json!({"id":gh,"link":id("link")}))?;
         "identity.github.bind"
     } else {
         let linked = db.setting(&key(&s.id))?;
-        if text(d, "github", 24)? != linked["id"] {
+        if text(d, "github", 24)? != linked["id"] || text(d, "link", 64)? != linked["link"] {
             return Err(Error::conflict());
         }
         db.execute("DELETE FROM config WHERE key=?", [key(&s.id)])?;
@@ -97,6 +98,10 @@ fn update(db: &Store, s: &Session, github: Option<&str>, d: &V) -> Result<()> {
         params![s.id, s.hash],
     )?;
     db.audit(&s.name, event, &s.id, json!({"revoked":others}))
+}
+
+fn matches_ticket(ticket: &Ticket, d: &V) -> bool {
+    d["github"] == ticket.subject && ticket.matches_intent(d)
 }
 
 pub(super) async fn handle(
@@ -115,12 +120,16 @@ pub(super) async fn handle(
         return Ok(Json(
             app.db
                 .call(move |db| {
-                    let linked = if let Some(s) = session(db, &hash)? {
-                        db.setting(&key(&s.id))?["id"].take()
-                    } else {
-                        V::Null
-                    };
-                    Ok(json!({"enabled":enabled,"github":linked}))
+                    let mut info = json!({"enabled":enabled,"github":null});
+                    if let Some(s) = session(db, &hash)? {
+                        info["enabled"] = json!(enabled && handoff::require_member(&s).is_ok());
+                        let linked = db.setting(&key(&s.id))?;
+                        if !linked.is_null() {
+                            info["github"] = linked["id"].clone();
+                            info["link"] = linked["link"].clone();
+                        }
+                    }
+                    Ok(info)
                 })
                 .await?,
         )
@@ -141,7 +150,10 @@ pub(super) async fn handle(
                 update(db, &s, None, &d)
             })
             .await?;
-        return attach(Json(json!({"ok":true})).into_response(), "");
+        return app
+            .auth
+            .github
+            .attach(Json(json!({"ok":true})).into_response(), "");
     }
     let provider = cfg.ok_or_else(Error::missing)?;
     let flows = &app.auth.github;
@@ -154,6 +166,7 @@ pub(super) async fn handle(
                 .call(move |db| {
                     if bind {
                         let s = require(db, &hash, Some(&csrf))?;
+                        handoff::require_member(&s)?;
                         if !db.setting(&key(&s.id))?.is_null() {
                             return Err(Error::conflict());
                         }
@@ -168,22 +181,19 @@ pub(super) async fn handle(
                     Ok(None)
                 })
                 .await?;
-            flows.begin(&provider, owner)
+            flows.begin("github", owner, |state, verifier| {
+                provider.url(state, verifier)
+            })
         }
         ("confirm", true) => {
-            let (_, ticket) = flows.ticket(h, false)?;
+            let ticket = flows.peek(h)?;
             let out = app
                 .db
                 .call(move |db| {
                     let uid = check(db, &ticket, &hash, None)?;
                     let mfa = db.exists("SELECT 1 FROM authenticators WHERE user=?", [uid])?;
-                    let mode = if matches!(ticket.kind, Action::Bind { .. }) {
-                        "bind"
-                    } else {
-                        "login"
-                    };
                     Ok(json!({
-                        "mode":mode, "github":ticket.github,
+                        "mode":ticket.mode(), "github":ticket.subject, "confirmation":ticket.confirmation,
                         "twoFactor":mfa, "expires":ticket.expires
                     }))
                 })
@@ -191,8 +201,8 @@ pub(super) async fn handle(
             Ok(Json(out).into_response())
         }
         ("cancel", false) => {
-            let (_, ticket) = flows.ticket(h, false)?;
-            if d["github"] != ticket.github {
+            let ticket = flows.peek(h)?;
+            if !matches_ticket(&ticket, &d) {
                 return Err(expired());
             }
             if matches!(ticket.kind, Action::Bind { .. }) {
@@ -204,16 +214,18 @@ pub(super) async fn handle(
                     })
                     .await?;
             }
-            flows.ticket(h, true)?;
-            attach(Json(json!({"ok":true})).into_response(), "")
+            flows.take(h, |ticket| matches_ticket(ticket, &d))?;
+            app.auth
+                .github
+                .attach(Json(json!({"ok":true})).into_response(), "")
         }
         ("complete", false) => {
             app.auth.attempt(remote)?;
-            let (nonce, ticket) = flows.ticket(h, true)?;
+            let (nonce, ticket) = flows.take(h, |ticket| matches_ticket(ticket, &d))?;
             let dev = device(h);
             let done = complete(app, hash, csrf, d, ticket.clone(), dev).await;
             match done {
-                Ok(r) => attach(r, ""),
+                Ok(r) => app.auth.github.attach(r, ""),
                 Err(e) => {
                     if matches!(
                         e.code,
@@ -236,20 +248,14 @@ async fn complete(
     ticket: Ticket,
     dev: String,
 ) -> Result<Response> {
-    // Bind the explicit confirmation to the account shown on this tab. A second
-    // OAuth flow in another tab can replace the browser cookie between steps.
-    let bind = matches!(ticket.kind, Action::Bind { .. });
-    if d["github"] != ticket.github || d["mode"] != if bind { "bind" } else { "login" } {
-        return Err(expired());
-    }
-    if bind {
+    if matches!(ticket.kind, Action::Bind { .. }) {
         let proof = reauth(app, &hash, &csrf, &d, false).await?;
         app.db
             .write(move |db| {
                 check(db, &ticket, &hash, Some(&csrf))?;
                 let s = require(db, &hash, Some(&csrf))?;
                 check_proof(db, &s, &proof, &d)?;
-                update(db, &s, Some(&ticket.github), &d)
+                update(db, &s, Some(&ticket.subject), &d)
             })
             .await?;
         return Ok(Json(json!({"ok":true})).into_response());

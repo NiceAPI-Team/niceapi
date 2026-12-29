@@ -242,6 +242,59 @@ spec.paths['/v1/responses'].get = {
     terminalEvents: ['response.completed', 'response.incomplete', 'response.cancelled', 'error'],
   },
 }
+spec.paths['/v1/realtime'] = {
+  get: {
+    operationId: 'connectRealtimeSession',
+    summary: 'Realtime 文本与语音会话',
+    description:
+      'HTTP/1.1 WebSocket Upgrade，Authorization Bearer 鉴权。只允许一个 model 参数，使用已发布的 realtime 别名。收到 session.created 后按一个会话结算。最长 120 秒、最多 8 次回复，空闲 30 秒断开。JSON 文本帧最多 512 KiB，双向各 8 MiB。无需上游密钥。',
+    security: [{ bearer: [] }],
+    parameters: [
+      {
+        in: 'query',
+        name: 'model',
+        required: true,
+        schema: { type: 'string', minLength: 1, maxLength: 160 },
+      },
+      ...spec.paths['/v1/chat/completions'].post.parameters.filter(
+        (p) => p.in === 'header' && /^X-NiceAPI-|^Idempotency-Key$/i.test(p.name),
+      ),
+    ],
+    responses: {
+      101: { description: '进入专用实时连接，首帧为 session.created 或 error。' },
+      400: { description: '无效握手、参数、路由偏好或错误类型的模型' },
+      401: { description: '需要有效的访问密钥' },
+      402: { description: '预算或单次上限不足' },
+      403: { description: '项目策略、来源或访问时段不允许实时会话' },
+      404: { description: '模型不可用' },
+      409: { description: '价格或计费时段已变化' },
+      429: { description: '次数上限已满' },
+      503: { description: '没有可用线路或连接已满' },
+    },
+    'x-websocket': {
+      clientEvents: [
+        'session.update',
+        'conversation.item.create',
+        'conversation.item.truncate',
+        'conversation.item.delete',
+        'input_audio_buffer.append',
+        'input_audio_buffer.clear',
+        'input_audio_buffer.commit',
+        'response.create',
+        'response.cancel',
+      ],
+      example: { type: 'response.create', response: { output_modalities: ['text'] } },
+      serverEvents: [
+        'session.created',
+        'response.output_text.delta',
+        'response.output_audio.delta',
+        'response.done',
+        'error',
+      ],
+      sessionLimits: { seconds: 120, replies: 8, frameBytes: 524288, bytesPerDirection: 8388608 },
+    },
+  },
+}
 const out = new URL('../gateway/openapi.json', import.meta.url)
 const body = JSON.stringify(spec) + '\n'
 if (process.argv.includes('--check')) {

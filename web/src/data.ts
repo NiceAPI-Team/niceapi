@@ -96,6 +96,7 @@ export type Tuning = {
   firstContentMs?: number
   emptyReply?: 'stop' | 'retry'
   allowPreference?: boolean
+  learnOutput?: boolean
   allowCount?: boolean
   continuationHours?: number
   vectorSize?: number
@@ -513,6 +514,7 @@ export const brandNames: Record<string, string> = {
 export const kinds: Record<string, string> = {
   chat: '对话',
   responses: 'Responses',
+  realtime: '实时语音 · WebSocket',
   embedding: '向量',
   completion: '文本补全',
   image: '图像生成',
@@ -613,7 +615,9 @@ export function unit(m: RawModel) {
   return m.rate.mode === 'tokens'
     ? '百万输入 tokens'
     : m.rate.mode === 'request'
-      ? '次'
+      ? m.kind === 'realtime'
+        ? '会话'
+        : '次'
       : m.rate.mode === 'variants'
         ? m.rate.unit === 'second'
           ? '秒起'
@@ -679,16 +683,19 @@ export const describe = (m: RawModel, at = Date.now()): Model => {
           fmt(agreementAmount(r, r.output)) +
           ' / 百万 tokens'
         : r.mode === 'request'
-          ? '每次调用 ' + fmt(agreementAmount(r, r.each))
+          ? (m.kind === 'realtime' ? '每个会话 ' : '每次调用 ') + fmt(agreementAmount(r, r.each))
           : r.mode === 'variants'
             ? Object.keys(r.values || {}).length + ' 种可用规格，按实际选择计费'
             : '免收调用费用'
-  const context = ['chat', 'responses', 'completion'].includes(m.kind)
-    ? (m.contextLimit ? '上下文 ' + number(m.contextLimit) + ' · ' : '') +
-      '最多输出 ' +
-      number(m.maxOutput) +
-      ' tokens'
-    : kinds[m.kind]
+  const context =
+    m.kind === 'realtime'
+      ? '最长 120 秒 · 8 次回复'
+      : ['chat', 'responses', 'completion'].includes(m.kind)
+        ? (m.contextLimit ? '上下文 ' + number(m.contextLimit) + ' · ' : '') +
+          '最多输出 ' +
+          number(m.maxOutput) +
+          ' tokens'
+        : kinds[m.kind]
   return {
     ...m,
     id: m.name,

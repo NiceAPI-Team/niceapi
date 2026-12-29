@@ -4,11 +4,13 @@ import { publicContract } from '../public-contract.mjs'
 import { fresh } from './lab.mjs'
 import { chat } from '../../test/helper.js'
 import { modelKinds } from '../../src/protocol.js'
+import { upstream, alias, remote, providerKey, connect } from './realtime-fixture.mjs'
 
 test('every published OpenAPI operation runs against the actual Rust binary', async (t) => {
   const fake = await fixture({ delay: 30 })
   t.after(fake.close)
-  const { root, url } = await fresh(t, { NICEAPI_ALLOW_ORIGINS: fake.url })
+  const voice = await upstream(t)
+  const { root, url } = await fresh(t, { NICEAPI_ALLOW_ORIGINS: [fake.url, voice.url].join(',') })
   const k1 = await root.ok('keys', { name: 'SDK', project: 'default' })
   await root.ok('projects/default', { version: 1, name: 'test', protection: { batches: true } })
   const lanes = []
@@ -35,12 +37,25 @@ test('every published OpenAPI operation runs against the actual Rust binary', as
     lanes: kind === 'chat' ? lanes : [lanes[0]],
     tuning: { allowCount: true, continuationHours: 2, allowPreference: true },
   }))
+  const mic = await root.ok('channels', {
+    name: 'voice',
+    provider: 'openai',
+    url: voice.url + '/v1',
+    apiKey: providerKey,
+  })
   models.push(
+    { kind: 'realtime', name: alias, rate: price, lanes: [{ channel: mic.id, upstream: remote }] },
     { name: hidden, rate: price, lanes: [lanes[0]] },
     { kind: 'embedding', name: 'native-vector', lanes: [lanes[2]], rate: price },
   )
   await root.ok('models/publish', { models })
-  await publicContract(t, { url, k1, fake }, chat, hidden, async (id) => {
-    await root.ok('logs/' + id + '/refund', { amount: '0.000000001', expected: 12345000, note: 'contract' })
-  })
+  await publicContract(
+    t,
+    { url, k1, fake, realtime: () => connect(t, { url }, k1, alias), alias },
+    chat,
+    hidden,
+    async (id) => {
+      await root.ok('logs/' + id + '/refund', { amount: '0.000000001', expected: 12345000, note: 'contract' })
+    },
+  )
 })

@@ -284,15 +284,49 @@ pub(crate) fn simulate(db: &Store, app: &App, d: &V) -> Result<V> {
             ..Usage::default()
         }
     };
+    let stream = m["kind"] == "realtime" || flag(d, "stream", true)?;
+    let text_model = matches!(
+        m["kind"].as_str(),
+        Some("chat" | "completion" | "responses")
+    );
+    let exclusions = lanes
+        .iter()
+        .filter_map(|l| {
+            let limits = &l.constraints;
+            let blocked = if stream
+                && limits["exclude"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|x| x == "stream"))
+            {
+                "线路不支持流式"
+            } else if text_model
+                && (m["maxOutput"].as_i64().is_some_and(|n| sample.output > n)
+                    || limits["output"]
+                        .as_i64()
+                        .is_some_and(|n| n > 0 && sample.output > n))
+            {
+                "输出超过线路上限"
+            } else if text_model
+                && limits["context"]
+                    .as_i64()
+                    .is_some_and(|n| n > 0 && sample.total_in() + sample.output > n)
+            {
+                "上下文超过线路上限"
+            } else {
+                return None;
+            };
+            Some((l.id.clone(), blocked.to_owned()))
+        })
+        .collect();
     app.routes.preview(&RouteQuery {
         model: &m,
         policy,
         lanes: &lanes,
-        stream: flag(d, "stream", true)?,
+        stream,
         sample,
         tried: &tried,
         seed: d["session"].as_str().unwrap_or(""),
-        exclusions: &Default::default(),
+        exclusions: &exclusions,
         ceiling: None,
     })
 }
@@ -366,6 +400,7 @@ fn write(db: &Store, app: &App, s: &Session, p: &str, d: &V) -> Result<V> {
     match p {
         "models/card" => crate::market::publish(db, &s.name, d),
         "finance/policy" | "finance/decide" | "finance/void" => crate::finance::write(db, s, p, d),
+        "extensions/balances/configure" => crate::extensions::balances::configure(db, &s.name, d),
         "extensions/preview"
         | "extensions/publish"
         | "extensions/rollback"
@@ -507,6 +542,25 @@ pub async fn handle(
     if !get && path == "monitor/run" {
         let job = tokio::spawn(crate::monitor::run(a, key, csrf, d));
         return Ok(Json(job.await.map_err(|_| Error::internal())??).into_response());
+    }
+    if !get && path == "extensions/balances/check" {
+        return Ok(
+            Json(crate::extensions::balances::run(app, key, csrf, d).await?).into_response(),
+        );
+    }
+    if get && path == "pricing/catalog" {
+        app.db
+            .call(move |db| auth::require(db, &key, None)?.admin())
+            .await?;
+        return app
+            .quotes
+            .get(
+                app.net.public_client(),
+                q.get("source").map(String::as_str),
+                app.cfg.demo,
+                crate::web::accepts_gzip(h),
+            )
+            .await;
     }
     if !get
         && (path == "inventory/check"

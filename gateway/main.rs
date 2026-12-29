@@ -48,6 +48,8 @@ mod pricing;
 mod protect;
 mod pulse;
 mod quality;
+mod quotes;
+mod realtime;
 mod relay;
 mod reports;
 mod request;

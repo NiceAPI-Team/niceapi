@@ -1,6 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { initialLength, outputLength, plotModels, rankModels } from '../../web/src/model-rank-metrics.ts'
+import {
+  forecastLengths,
+  estimateDuration,
+  initialLength,
+  outputLength,
+  plotModels,
+  rankModels,
+} from '../../web/src/model-rank-metrics.ts'
 const model = (id, extra = {}) => ({ id, name: id, kind: 'chat', maxOutput: 4096, available: true, ...extra })
 const entry = (name, extra = {}) => [
   name,
@@ -28,6 +35,24 @@ test('初始长度适配小模型输出上限，只有首字样本时只看首�
   assert.equal(initialLength(models, new Map([entry('a'), entry('b'), entry('c')])), '64')
   assert.equal(initialLength(models, new Map([entry('a', { speed: null, decoded: 0 })])), '1')
   assert.equal(initialLength(models, new Map()), '512')
+})
+
+test('预测滑块只提供可完成的长度，时间和费用面板沿用同一份估算', () => {
+  const rows = [
+    model('a', { maxOutput: 256 }),
+    model('b', { contextLimit: 257 }),
+    model('c', { available: false }),
+    model('d'),
+  ]
+  const scores = new Map([entry('a'), entry('b'), entry('c'), entry('d', { speed: 0 })])
+  const options = forecastLengths(rows, scores)
+  assert.deepEqual(options, { initial: '256', max: 256, presets: [32, 64, 128, 256] })
+  assert.equal(estimateDuration(rows[0], scores.get('a'), 256), 2675)
+  assert.equal(estimateDuration(rows[0], scores.get('a'), 257), null)
+  assert.deepEqual(forecastLengths([model('a', { contextLimit: 4 })], scores).presets, [1, 2, 3])
+  assert.deepEqual(forecastLengths([model('d')], scores).presets, [1])
+  assert.deepEqual(forecastLengths([model('a')], scores).presets, [128, 512, 1024, 4096])
+  assert.deepEqual(forecastLengths([rows[2]], scores).presets, [])
 })
 
 test('首字只需首字样本，完成时间仅按其后 N−1 个 token 计入生成时间', () => {

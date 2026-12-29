@@ -1,0 +1,311 @@
+.quote-dialog .modal-scroll {
+  min-width: 0;
+}
+.quote-panel,
+.quote-online,
+.quote-cost {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--copy);
+  font-variant-numeric: tabular-nums;
+}
+.quote-panel {
+  container-type: inline-size;
+  grid-template-columns: minmax(0, 1fr);
+}
+.quote-dialog small {
+  font-size: 12px;
+  color: var(--quiet);
+  line-height: 1.55;
+}
+.quote-dialog :is(.quote-local, .quote-online) small,
+.quote-table small {
+  display: block;
+  margin-top: 3px;
+}
+.quote-local,
+.quote-head,
+.quote-pager,
+.quote-submit,
+.quote-submit > div,
+.quote-submit label,
+.quote-online > div,
+.quote-bar,
+.quote-margin,
+.quote-model,
+.quote-directory td:last-child > div,
+.quote-head > div,
+.quote-pager > div,
+.quote-delta {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.quote-local,
+.quote-pager,
+.quote-submit,
+.quote-online > div,
+.quote-head {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.quote-local,
+.quote-cost,
+.quote-head {
+  background: linear-gradient(115deg, var(--blue-low), color-mix(in srgb, var(--blue-low) 25%, var(--paper)));
+  border: 1px solid var(--blue-br);
+  border-radius: 14px;
+  padding: 15px 17px;
+}
+.quote-local {
+  gap: 14px;
+}
+.quote-local > div {
+  flex: 1 1 200px;
+}
+.quote-local > svg,
+.quote-head strong,
+.quote-map,
+.quote-delta b[data-changed='true'] {
+  color: var(--blue-ink);
+}
+.quote-local strong,
+.quote-online strong {
+  color: var(--ink);
+  font-size: 15px;
+}
+.quote-dialog textarea.quote-paste {
+  resize: vertical;
+  font: 12px/1.65 var(--mono);
+  padding: 12px;
+  height: 112px;
+  min-height: 84px;
+  max-height: 280px;
+  overflow: auto;
+}
+.quote-online {
+  border-top: 1px solid var(--stroke);
+  padding-top: 17px;
+  gap: 5px;
+}
+.quote-online > div {
+  margin-top: 9px;
+}
+.quote-online > div > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.quote-quantities {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.quote-bar {
+  flex-wrap: wrap;
+}
+.quote-bar > .find-bar {
+  flex: 1 1 185px;
+  min-width: 0;
+}
+.quote-margin {
+  white-space: nowrap;
+  margin-left: auto;
+  font-size: 13px;
+}
+.quote-dialog .quote-margin input.entry {
+  width: 93px;
+  text-align: right;
+}
+.quote-margin input[aria-invalid='true'] {
+  border-color: var(--bad);
+}
+.quote-head {
+  padding: 11px 14px;
+}
+.quote-head > div {
+  gap: 6px;
+}
+.quote-table {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0;
+}
+.quote-table th,
+.quote-table td {
+  text-align: left;
+  padding: 11px 9px;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+.quote-table th {
+  font-size: 12px;
+  font-weight: 570;
+  color: var(--quiet);
+  background: var(--wash);
+}
+.quote-site th:first-child {
+  width: 20%;
+}
+.quote-site th:nth-child(2) {
+  width: 21%;
+}
+.quote-site th:nth-child(5) {
+  width: 17%;
+}
+.quote-site th:last-child {
+  width: 10%;
+}
+.quote-directory th:first-child {
+  width: 31%;
+}
+.quote-directory th:last-child {
+  width: 20%;
+}
+.quote-table th:first-child {
+  border-radius: 9px 0 0 9px;
+}
+.quote-table th:last-child {
+  border-radius: 0 9px 9px 0;
+}
+.quote-table td {
+  border-bottom: 1px solid var(--stroke);
+}
+.quote-table td:last-child,
+.quote-table th:last-child {
+  text-align: right;
+}
+.quote-table td:last-child > div {
+  justify-content: flex-end;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.quote-table tr:is(:hover, :focus-within) td {
+  background: var(--wash);
+}
+.quote-table tr[data-selected='true'] td {
+  background: color-mix(in srgb, var(--blue-low) 56%, transparent);
+}
+.quote-table b {
+  font-weight: 600;
+  color: var(--ink);
+}
+.quote-dialog input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  vertical-align: middle;
+  flex-shrink: 0;
+  accent-color: var(--blue);
+}
+.quote-dialog input[type='checkbox']:enabled {
+  cursor: pointer;
+}
+.quote-map {
+  text-align: left;
+  overflow-wrap: anywhere;
+  font-weight: 550;
+  cursor: pointer;
+}
+.quote-map:hover {
+  text-decoration: underline;
+}
+.quote-delta {
+  gap: 4px;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.quote-delta svg {
+  color: var(--quiet);
+}
+.quote-table .quote-warning {
+  color: var(--warm);
+  font-size: 12px;
+}
+.quote-submit {
+  width: 100%;
+  gap: 9px;
+  font-size: 13px;
+}
+.quote-submit > div {
+  flex-wrap: wrap;
+}
+.quote-submit label {
+  font-size: 12px;
+  gap: 6px;
+  cursor: pointer;
+}
+.quote-schedule summary {
+  color: var(--blue-ink);
+  cursor: pointer;
+}
+.quote-schedule .fld {
+  margin-top: 9px;
+  max-width: 360px;
+}
+.quote-dialog :is(button, input, textarea, summary):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+@container (max-width:850px) {
+  .quote-table,
+  .quote-table tbody {
+    display: block;
+  }
+  .quote-table thead {
+    display: none;
+  }
+  .quote-table tbody {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .quote-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+    border: 1px solid var(--stroke);
+    padding: 13px;
+    border-radius: 12px;
+  }
+  .quote-table td {
+    border: none;
+    padding: 0;
+    min-width: 0;
+  }
+  .quote-table tr:is(:hover, :focus-within, [data-selected='true']) td {
+    background: none;
+  }
+  .quote-table tr[data-selected='true'] {
+    background: var(--blue-low);
+    border-color: var(--blue-br);
+  }
+  .quote-table td:first-child,
+  .quote-site td:nth-child(2),
+  .quote-directory td:last-child {
+    grid-column: 1/-1;
+  }
+  .quote-table td[data-name]::before {
+    content: attr(data-name);
+    display: block;
+    margin-bottom: 4px;
+    color: var(--quiet);
+    font-size: 11px;
+  }
+}
+@container (max-width:570px) {
+  .quote-table tbody {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .quote-head {
+    gap: 8px;
+  }
+}
+@media (max-width: 570px) {
+  .quote-submit > button {
+    width: 100%;
+  }
+  .quote-quantities {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

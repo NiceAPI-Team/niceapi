@@ -1,4 +1,4 @@
-import { useState, useRef, useLayoutEffect, type ReactNode } from 'react'
+import { lazy, Suspense, useState, useRef, useLayoutEffect, type ReactNode } from 'react'
 import {
   ArrowRight,
   Plus,
@@ -9,6 +9,7 @@ import {
   Layers3,
   Calculator,
   BadgePercent,
+  FileInput,
 } from 'lucide-react'
 import { useSite, api, useAction, useLoad } from './brain'
 import { Input, LoadState } from './common'
@@ -32,6 +33,7 @@ import { Table } from './access'
 import { ImageMax, UnitRate, measured, meterStart } from './unit-rate'
 import { unitName, qtyName } from './data'
 import { PriceMatrix } from './rate-grid'
+const PriceSync = lazy(() => import('./price-sync'))
 export const rateModes: Record<string, string> = {
   tokens: '按用量',
   request: '按次',
@@ -150,13 +152,15 @@ export function RateEditor({
       )
       .map(([k, v]) => [
         k,
-        k === 'metered'
-          ? kind === 'speech'
-            ? '按字符'
-            : kind.startsWith('image')
-              ? '按张'
-              : '按音频时长'
-          : v,
+        k === 'request' && kind === 'realtime'
+          ? '按会话'
+          : k === 'metered'
+            ? kind === 'speech'
+              ? '按字符'
+              : kind.startsWith('image')
+                ? '按张'
+                : '按音频时长'
+            : v,
       ]),
   )
   const next = (mode: string) => {
@@ -169,6 +173,13 @@ export function RateEditor({
   }
   return (
     <div className="stack">
+      {kind === 'realtime' && value.mode === 'request' && (
+        <Hint>
+          {wholesale
+            ? '按单个会话填写折算采购成本。供应商按音频时长或 tokens 计费时，实际成本可能不同。'
+            : '只在 session.created 送达后按会话计费一次。同一会话内的后续回复不重复收取，重连另计。'}
+        </Hint>
+      )}
       {!priceOnly && (
         <Field
           label={label + '计价方式'}
@@ -195,6 +206,7 @@ export function RateEditor({
           set={change}
           label={label}
           priceOnly={priceOnly}
+          session={kind === 'realtime'}
           templates={kind === 'chat' || kind === 'responses' || kind === 'completion'}
         />
       ) : value.mode === 'metered' ? (
@@ -243,6 +255,7 @@ export function Publisher({
     [read, cache] = useState('0'),
     [output, max] = useState('300')
   const meter = models.length === 1 ? models[0].rate : undefined
+  const session = models.length === 1 && models[0].kind === 'realtime'
   const physical = meter?.mode === 'metered' || meter?.mode === 'variants'
   const [sampleQty, setQty] = useState('')
   const exampleQty =
@@ -259,9 +272,9 @@ export function Publisher({
     models,
     reason: note,
     sample: {
-      input: Number(input),
-      read: Number(read),
-      output: Number(output),
+      input: session ? 0 : Number(input),
+      read: session ? 0 : Number(read),
+      output: session ? 0 : Number(output),
       ...(physical ? { quantity: Number(exampleQty) } : {}),
     },
   }
@@ -300,7 +313,9 @@ export function Publisher({
           <details className="live-detail">
             <summary>预演用量与变更说明</summary>
             <div className="stack">
-              {physical && meter ? (
+              {session ? (
+                <small>按一个成功建立的会话试算。</small>
+              ) : physical && meter ? (
                 <Input
                   type="number"
                   label={'示例用量 · ' + qtyName(meter)}
@@ -326,7 +341,9 @@ export function Publisher({
             <b>发布前核对 · {preview.changes.length} 个模型</b>
             <p>
               {note}。
-              {physical && meter ? (
+              {session ? (
+                '按一个已送达 session.created 的会话试算。'
+              ) : physical && meter ? (
                 '按 ' +
                 exampleQty +
                 ' ' +
@@ -409,6 +426,7 @@ const decode = (v: string) => {
 }
 export function Prices() {
   const { s, pop, target, workspace } = useSite(),
+    [sync, openSync] = useState(false),
     [query, set] = useState(decode(target)),
     [mode, filter] = useState('')
   const list = s.models.filter(
@@ -451,6 +469,9 @@ export function Prices() {
         sub="按用量的价格单位为 USD / 百万 tokens，其他价格按表中所列单位。"
         action={
           <div className="row gap-2 flex-wrap">
+            <B size="sm" icon={FileInput} variant="border" onClick={() => openSync(true)}>
+              导入报价 / 比价
+            </B>
             <B size="sm" icon={BadgePercent} variant="border" onClick={() => pop('agreements')}>
               项目协议价
             </B>
@@ -485,6 +506,7 @@ export function Prices() {
                 </td>
                 <td data-hint="输入 / 输出">
                   <RateValue rate={m.applied} />
+                  {m.kind === 'realtime' && m.applied.mode === 'request' && ' / 会话'}
                 </td>
                 <td data-hint="缓存命中">{m.applied.read ? fmt(m.applied.read) : '—'}</td>
                 <td data-hint="缓存写入">{m.applied.write ? fmt(m.applied.write) : '—'}</td>
@@ -508,6 +530,11 @@ export function Prices() {
           <Empty title="暂无匹配的模型" />
         )}
       </Box>
+      {sync && (
+        <Suspense fallback={<span role="status">正在载入比价工具…</span>}>
+          <PriceSync close={() => openSync(false)} />
+        </Suspense>
+      )}
     </>
   )
 }

@@ -36,6 +36,7 @@ import {
 import { Crystal, tilt } from './visual'
 import { Input, LoadState } from './common'
 import { Publisher } from './prices'
+import { duration } from './model-rank-metrics'
 type Ranked = {
   channel: string
   name: string
@@ -44,6 +45,8 @@ type Ranked = {
   weight: number
   metrics: Metric
   score: number
+  finishMs: number | null
+  horizon: { tokens: number; samples: number; p75: number | null } | null
   flags: string[]
   cold: boolean
   reason: string | null
@@ -61,6 +64,8 @@ const choices: [string, string, string, LucideIcon][] = [
 ]
 const summary = (row: Ranked, stream: boolean) => {
   const { ttft, response, tps } = row.metrics
+  if (stream && row.finishMs != null && row.horizon)
+    return `预计 ${duration(row.finishMs)}` + (tps != null ? ` · ${Math.round(tps)} t/s` : '')
   const ms = stream ? ttft : response
   return (
     (ms != null ? Math.round(ms) + ' ms' : '待采样') +
@@ -101,7 +106,8 @@ function Limit({
         value={value}
         aria-valuetext={number(value) + unit}
         onChange={(e) => set(Number(e.target.value))}
-        style={vars({ '--pct': ((value - min) / (max - min)) * 100 + '%' })}
+        disabled={max <= min}
+        style={vars({ '--pct': ((value - min) / Math.max(1, max - min)) * 100 + '%' })}
       />
     </div>
   )
@@ -275,6 +281,15 @@ function Diagram({
             />
             <Pair k="进行中" v={selected.inFlight + ' 笔'} />
             <Pair k="预计采购" v={money(selected.estimate, 8)} />
+            {selected.horizon && (
+              <>
+                <Pair
+                  k="首字 P90"
+                  v={selected.metrics.ttft == null ? '—' : duration(selected.metrics.ttft)}
+                />
+                <Pair k="预计完成" v={selected.finishMs == null ? '—' : duration(selected.finishMs)} />
+              </>
+            )}
           </div>
         </div>
       )}
@@ -286,17 +301,25 @@ function Lab({ model: m }: { model: Model }) {
   const { s, workspace, pop } = useSite(),
     [policy, choose] = useState(m.policy || 'adaptive'),
     [tuning, tune] = useState<Tuning>(m.tuning || {})
+  const realtime = m.kind === 'realtime'
+  const timed = ['chat', 'responses', 'completion'].includes(m.kind)
+  const policyList = Object.fromEntries(
+    Object.entries(policies).filter(([key]) => key !== 'throughput' || timed),
+  )
+  const maxLength = Math.max(1, m.maxOutput || 4096)
   const [down, exclude] = useState<string[]>([]),
-    [stream, mode] = useState(['chat', 'responses', 'completion'].includes(m.kind)),
+    [stream, mode] = useState(realtime || timed),
     [attempts, tries] = useState(m.attempts || 2)
-  const [input, tokens] = useState('1000'),
-    [output, limit] = useState('300'),
+  const [input, tokens] = useState(realtime ? '0' : '1000'),
+    [output, limit] = useState(timed ? String(Math.min(300, maxLength)) : '0'),
     [seed, setSeed] = useState('studio-1')
   const [result, show] = useState<Result | null>(null),
     [error, fail] = useState(''),
     [tick, bump] = useState(0),
     [loading, pending] = useState(false),
     [submit, open] = useState(false)
+  const selected = result?.rows.find((row) => row.channel === result.selected)
+  const horizon = selected?.horizon
   const change = (v: Tuning) => tune({ ...tuning, ...v })
   const pick = (id: string) => workspace('routing/' + encodeURIComponent(id))
   const flip = (id: string) => exclude(down.includes(id) ? down.filter((x) => x !== id) : [...down, id])
@@ -306,6 +329,11 @@ function Lab({ model: m }: { model: Model }) {
     JSON.stringify(tuning) !== JSON.stringify(m.tuning || {})
   useEffect(() => {
     const ctl = new AbortController()
+    if (timed && (!/^[1-9]\d*$/.test(output) || Number(output) > maxLength)) {
+      fail(`预演输出需在 1 至 ${number(maxLength)} 之间`)
+      pending(false)
+      return
+    }
     pending(true)
     const timer = window.setTimeout(() => {
       api<Result>(
@@ -338,7 +366,7 @@ function Lab({ model: m }: { model: Model }) {
       clearTimeout(timer)
       ctl.abort()
     }
-  }, [m.id, policy, tuning, stream, input, output, down, seed, tick])
+  }, [m.id, policy, tuning, stream, input, output, down, seed, tick, timed, maxLength])
   return (
     <>
       <PageTitle
@@ -363,17 +391,40 @@ function Lab({ model: m }: { model: Model }) {
                 <Select label="当前模型" options={options(s.models)} value={m.id} onChange={pick} />
               </Field>
               <div className="route-modes">
-                {choices.map(([k, title, sub, Icon]) => (
-                  <button key={k} aria-pressed={k === policy} onClick={() => choose(k)}>
-                    <Icon size={17} />
-                    <div>
-                      <b>{title}</b>
-                      <small>{sub}</small>
-                    </div>
-                  </button>
-                ))}
+                {choices
+                  .filter(([k]) => k in policyList)
+                  .map(([k, title, sub, Icon]) => (
+                    <button key={k} aria-pressed={k === policy} onClick={() => choose(k)}>
+                      <Icon size={17} />
+                      <div>
+                        <b>{title}</b>
+                        <small>
+                          {k === 'latency' && !timed
+                            ? realtime
+                              ? '更快建立会话'
+                              : '更快完成请求'
+                            : k === 'adaptive' && !timed
+                              ? '综合延迟、负载与失败率'
+                              : sub}
+                        </small>
+                      </div>
+                    </button>
+                  ))}
               </div>
-              <Select label="全部路由策略" value={policy} options={policies} onChange={choose} />
+              <Select label="全部路由策略" value={policy} options={policyList} onChange={choose} />
+              {timed && policy === 'adaptive' && (
+                <Row
+                  name="学习常用输出长度"
+                  desc="按最近约四分之三的流式回答都能满足的长度估算耗时。仅用于选路，输出上限和预扣不变。"
+                  side={
+                    <Toggle
+                      label="学习常用输出长度"
+                      on={!!tuning.learnOutput}
+                      change={(learnOutput) => change({ learnOutput })}
+                    />
+                  }
+                />
+              )}
               {adaptive(policy) ? (
                 <Row
                   name="允许调用者选择偏好"
@@ -394,7 +445,7 @@ function Lab({ model: m }: { model: Model }) {
           <Box title="服务目标" sub="按近期样本判断。优先满足目标，再比较优先级与评分。">
             <div className="live-pad stack pt-0">
               <Limit
-                label={stream ? '首字延迟 P90' : '响应耗时 P90'}
+                label={realtime ? '建连耗时 P90' : stream ? '首字延迟 P90' : '响应耗时 P90'}
                 min={0}
                 max={Math.max(tuning.maxLatency || 0, 5000)}
                 step={10}
@@ -402,15 +453,17 @@ function Lab({ model: m }: { model: Model }) {
                 value={tuning.maxLatency ?? 1800}
                 set={(maxLatency) => change({ maxLatency })}
               />
-              <Limit
-                label="生成速率中位数"
-                min={0}
-                max={Math.max(tuning.minSpeed || 0, 160)}
-                step={1}
-                unit="tokens/s"
-                value={tuning.minSpeed ?? 20}
-                set={(minSpeed) => change({ minSpeed })}
-              />
+              {timed && (
+                <Limit
+                  label="生成速率中位数"
+                  min={0}
+                  max={Math.max(tuning.minSpeed || 0, 160)}
+                  step={1}
+                  unit="tokens/s"
+                  value={tuning.minSpeed ?? 20}
+                  set={(minSpeed) => change({ minSpeed })}
+                />
+              )}
               <Limit
                 label="最高失败率"
                 min={0}
@@ -448,6 +501,55 @@ function Lab({ model: m }: { model: Model }) {
                 <Label>{policies[policy]}</Label>
               )}
             </div>
+            {timed && stream && policy === 'adaptive' && (
+              <div className="route-modeling">
+                <div className="route-range">
+                  <Limit
+                    label="预演输出上限"
+                    unit="tokens"
+                    value={Math.min(maxLength, Math.max(1, Number(output) || 1))}
+                    min={1}
+                    max={maxLength}
+                    step={1}
+                    set={(n) => limit(String(n))}
+                  />
+                  <div className="route-picks">
+                    {[...new Set([32, 256, 1024, 4096, maxLength].filter((n) => n <= maxLength))].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        aria-pressed={n === Number(output)}
+                        onClick={() => limit(String(n))}
+                      >
+                        {number(n)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="route-forecast" aria-live="polite">
+                  <b>
+                    {loading
+                      ? '正在计算…'
+                      : selected?.finishMs != null
+                        ? '预计完成 ' + duration(selected.finishMs)
+                        : '缺少完整样本'}
+                  </b>
+                  <span>
+                    {tuning.learnOutput
+                      ? horizon?.p75 != null
+                        ? `近期 ${horizon.samples} 笔 · P75 为 ${number(horizon.p75)}`
+                        : `样本 ${horizon?.samples ?? 0} / ${Math.max(3, tuning.minSamples ?? 3)}，暂按上限`
+                      : '首字 P90 + 后续生成时间'}
+                  </span>
+                  {horizon && <span>本次按 {number(horizon.tokens)} tokens 选路</span>}
+                </div>
+              </div>
+            )}
+            {realtime && (
+              <div className="route-realtime">
+                <Hint>按建连速度选择实时线路。只在会话建立前切换，连接后不重发语音。</Hint>
+              </div>
+            )}
             {error ? (
               <LoadState error={error} retry={() => bump(tick + 1)} />
             ) : result ? (
@@ -455,17 +557,39 @@ function Lab({ model: m }: { model: Model }) {
             ) : (
               <LoadState />
             )}
-            <details className="live-detail route-options">
-              <summary>预演请求参数</summary>
-              <div className="stack">
-                <div className="live-fields">
-                  <Input label="示例输入" type="number" v={input} min={0} max={10000000} change={tokens} />
-                  <Input label="示例输出" type="number" v={output} min={0} max={1000000} change={limit} />
+            {(!realtime || policy === 'sticky') && (
+              <details className="live-detail route-options">
+                <summary>预演请求参数</summary>
+                <div className="stack">
+                  {!realtime && (
+                    <div className="live-fields">
+                      <Input
+                        label="示例输入"
+                        type="number"
+                        v={input}
+                        min={0}
+                        max={10000000}
+                        change={tokens}
+                      />
+                      {timed && (
+                        <Input
+                          label="示例输出"
+                          type="number"
+                          v={output}
+                          min={1}
+                          max={maxLength}
+                          change={limit}
+                        />
+                      )}
+                    </div>
+                  )}
+                  {timed && (
+                    <Row name="流式响应" side={<Toggle label="流式响应" on={stream} change={mode} />} />
+                  )}
+                  {policy === 'sticky' && <Input label="会话标识" v={seed} change={setSeed} />}
                 </div>
-                <Row name="流式响应" side={<Toggle label="流式响应" on={stream} change={mode} />} />
-                {policy === 'sticky' && <Input label="会话标识" v={seed} change={setSeed} />}
-              </div>
-            </details>
+              </details>
+            )}
           </Box>
           <Box title="故障切换" sub="仅在安全条件下切换。已输出正文时不会自动重发。">
             <div className="live-pad stack pt-0">
@@ -478,14 +602,16 @@ function Lab({ model: m }: { model: Model }) {
                   v={attempts}
                   change={(v) => tries(Number(v))}
                 />
-                <Input
-                  label="首字等待 · ms"
-                  type="number"
-                  min={0}
-                  max={120000}
-                  v={tuning.firstContentMs ?? 0}
-                  change={(v) => change({ firstContentMs: Number(v) })}
-                />
+                {m.kind === 'chat' && (
+                  <Input
+                    label="首字等待 · ms"
+                    type="number"
+                    min={0}
+                    max={120000}
+                    v={tuning.firstContentMs ?? 0}
+                    change={(v) => change({ firstContentMs: Number(v) })}
+                  />
+                )}
               </div>
               {['chat', 'responses', 'completion'].includes(m.kind) && (
                 <Field
@@ -536,9 +662,17 @@ function Lab({ model: m }: { model: Model }) {
             <Pair k="路由策略" v={policies[policy]} />
             <Pair k="最多尝试" v={attempts + ' 次'} />
             <Pair
-              k="延迟与生成速率"
-              v={(tuning.maxLatency ?? 1800) + ' ms · ' + (tuning.minSpeed ?? 20) + ' t/s'}
+              k={timed ? '延迟与生成速率' : realtime ? '建连延迟' : '响应耗时'}
+              v={
+                (tuning.maxLatency ?? 1800) + ' ms' + (timed ? ' · ' + (tuning.minSpeed ?? 20) + ' t/s' : '')
+              }
             />
+            {timed && policy === 'adaptive' && (
+              <Pair
+                k="预计输出长度"
+                v={tuning.learnOutput ? '跟随近期流式输出 P75' : '按请求上限，最多 2,048 tokens'}
+              />
+            )}
             <Hint>模拟故障不会发布。配置生效后，仅影响新请求。</Hint>
           </Publisher>
         </Overlay>

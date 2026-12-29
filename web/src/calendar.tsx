@@ -204,7 +204,17 @@ function Changes({ items }: { items: Item[] }) {
     </>
   )
 }
-function Review({ input, preview, back }: { input: Draft; preview: Preview; back: () => void }) {
+export function Review({
+  input,
+  preview,
+  back,
+  close,
+}: {
+  input: Draft
+  preview: Preview
+  back: () => void
+  close?: () => void
+}) {
   const { dismiss } = useSite(),
     { run, busy } = useAction(),
     [confirmed, confirm] = useState(false)
@@ -223,7 +233,8 @@ function Review({ input, preview, back }: { input: Draft; preview: Preview; back
         run(
           async () => {
             await api('pricing/submit', { ...input, revision: preview.revision, confirmed })
-            dismiss()
+            if (close) close()
+            else dismiss()
           },
           future ? '已安排调价，到时将再次核对版本' : '新价格已生效，历史账单保持原价',
         )
@@ -249,7 +260,10 @@ function Review({ input, preview, back }: { input: Draft; preview: Preview; back
     </Form>
   )
 }
-type Verified = { input: Draft; preview: Preview }
+export type Verified = { input: Draft; preview: Preview }
+export async function previewPricing(input: Draft): Promise<Verified> {
+  return { input, preview: await api<Preview>('pricing/preview', input) }
+}
 export function PriceForm() {
   const { s, popup, pop } = useSite(),
     { busy, run } = useAction()
@@ -275,6 +289,11 @@ export function PriceForm() {
   })
   const [batch, asBatch] = useState(false)
   const list = useMemo(() => s.models.filter((m) => selected.includes(m.id)), [s.models, selected])
+  const [sessionRate, editSession] = useState<Rate | null>(null)
+  const session = list.find((m) => m.kind === 'realtime')
+  const onlySessions = !!session && list.every((m) => m.kind === 'realtime')
+  const mixedSessions = mode === 'absolute' && !!session && !onlySessions
+  const draftRate = session ? (sessionRate ?? session.rate) : rate
   const bulkValue = mode === 'sheet' ? sheet : markup
   const bulk = useMemo(
     () =>
@@ -297,24 +316,25 @@ export function PriceForm() {
           list.map((m) => ({
             name: m.name,
             version: m.version,
-            rate: mode === 'relative' ? adjust(m.rate, Math.round(Number(percent) * 100)) : rate,
+            rate: mode === 'relative' ? adjust(m.rate, Math.round(Number(percent) * 100)) : draftRate,
           }))
         const input = {
           entries,
           reason,
-          batch,
-          sample: {
-            input: +sample.input,
-            read: +sample.read,
-            write: +sample.write,
-            write1h: +sample.write1h,
-            output: +sample.output,
-            detail: { reasoning: +sample.reasoning, webSearch: +sample.webSearch },
-          },
+          batch: onlySessions ? false : batch,
+          sample: onlySessions
+            ? undefined
+            : {
+                input: +sample.input,
+                read: +sample.read,
+                write: +sample.write,
+                write1h: +sample.write1h,
+                output: +sample.output,
+                detail: { reasoning: +sample.reasoning, webSearch: +sample.webSearch },
+              },
           scheduled: future ? new Date(time).getTime() : null,
         }
-        const preview = await api<Preview>('pricing/preview', input)
-        show({ preview, input })
+        show(await previewPricing(input))
       },
       '',
       false,
@@ -326,9 +346,13 @@ export function PriceForm() {
         popup?.id
           ? popup.id +
             ' · ' +
-            { tokens: '按用量', request: '按次', variants: '按规格', metered: '按实际数量', free: '免费' }[
-              source.rate.mode
-            ]
+            {
+              tokens: '按用量',
+              request: source.kind === 'realtime' ? '按会话' : '按次',
+              variants: '按规格',
+              metered: '按实际数量',
+              free: '免费',
+            }[source.rate.mode]
           : '批量变更将作为同一批次生效，支持整批撤回。'
       }
       sheet
@@ -352,7 +376,7 @@ export function PriceForm() {
           onSubmit={submit}
           busy={busy}
           submit="预览影响"
-          disabled={!list.length || (bulk !== null && !bulk.entries.length)}
+          disabled={!list.length || mixedSessions || (bulk !== null && !bulk.entries.length)}
         >
           {!popup?.id && (
             <>
@@ -427,9 +451,18 @@ export function PriceForm() {
             </>
           ) : bulk ? (
             <BulkFields plan={bulk} value={bulkValue} change={mode === 'sheet' ? setSheet : setMarkup} />
+          ) : mixedSessions ? (
+            <Hint tone="orange">
+              统一设置单价时，请将实时会话与其他模型分开选择。按比例、按采购价及表格调价可分别保留原有规则。
+            </Hint>
           ) : (
             <>
-              <RateEditor kind={list[0]?.kind || source.kind} value={rate} change={set} priceOnly />
+              <RateEditor
+                kind={list[0]?.kind || source.kind}
+                value={draftRate}
+                change={session ? editSession : set}
+                priceOnly
+              />
               <small>
                 可调整单价和分时规则。
                 {popup?.id ? (
@@ -442,39 +475,42 @@ export function PriceForm() {
               </small>
             </>
           )}
-          {(mode !== 'absolute' ? list.some((m) => m.rate.mode === 'tokens') : rate.mode === 'tokens') && (
-            <details className="live-detail">
-              <summary>试算一笔费用</summary>
-              <div className="stack">
-                <div className="live-fields">
-                  {Object.entries({
-                    input: '未命中输入',
-                    read: '缓存命中',
-                    write: '短时写入',
-                    write1h: '1 小时写入',
-                    output: '总输出',
-                    reasoning: '其中推理',
-                    webSearch: '联网搜索次数',
-                  }).map(([k, title]) => (
-                    <Input
-                      key={k}
-                      label={title}
-                      type="number"
-                      min={0}
-                      max={k === 'reasoning' ? Number(sample.output) : 100000000}
-                      v={sample[k as keyof typeof sample]}
-                      change={(v) => example({ ...sample, [k]: v })}
-                    />
-                  ))}
+          {!mixedSessions &&
+            (mode !== 'absolute'
+              ? list.some((m) => m.rate.mode === 'tokens')
+              : draftRate.mode === 'tokens') && (
+              <details className="live-detail">
+                <summary>试算一笔费用</summary>
+                <div className="stack">
+                  <div className="live-fields">
+                    {Object.entries({
+                      input: '未命中输入',
+                      read: '缓存命中',
+                      write: '短时写入',
+                      write1h: '1 小时写入',
+                      output: '总输出',
+                      reasoning: '其中推理',
+                      webSearch: '联网搜索次数',
+                    }).map(([k, title]) => (
+                      <Input
+                        key={k}
+                        label={title}
+                        type="number"
+                        min={0}
+                        max={k === 'reasoning' ? Number(sample.output) : 100000000}
+                        v={sample[k as keyof typeof sample]}
+                        change={(v) => example({ ...sample, [k]: v })}
+                      />
+                    ))}
+                  </div>
+                  <Row
+                    name="按批处理试算"
+                    desc="只用于本次预览。"
+                    side={<Toggle label="按批处理试算" on={batch} change={asBatch} />}
+                  />
                 </div>
-                <Row
-                  name="按批处理试算"
-                  desc="只用于本次预览。"
-                  side={<Toggle label="按批处理试算" on={batch} change={asBatch} />}
-                />
-              </div>
-            </details>
-          )}
+              </details>
+            )}
           <Input label="变更说明" required maxLength={140} v={reason} change={update} />
           <Row
             name="定时生效"
@@ -619,7 +655,7 @@ export function ReleaseDetail() {
                         reason: '撤回调价 ' + r.id,
                         undo: r.id,
                       }
-                      show({ input, preview: await api<Preview>('pricing/preview', input) })
+                      show(await previewPricing(input))
                     },
                     '',
                     false,

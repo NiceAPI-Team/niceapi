@@ -163,7 +163,7 @@ export function ModelTile({ m }: { m: Model }) {
             </>
           ) : r.mode === 'request' ? (
             <span>
-              每次 <b>{fmt(r.each || 0)}</b>
+              {m.kind === 'realtime' ? '每个会话' : '每次'} <b>{fmt(r.each || 0)}</b>
             </span>
           ) : (
             <span>

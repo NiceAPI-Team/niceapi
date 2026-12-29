@@ -8,6 +8,23 @@ use std::io::Read;
 
 #[cfg(embedded_ui)]
 include!(concat!(env!("OUT_DIR"), "/niceapi_modules.rs"));
+pub fn accepts_gzip(h: &HeaderMap) -> bool {
+    header(h, "accept-encoding").is_some_and(|s| {
+        s.split(',').any(|enc| {
+            let mut split = enc.split(';');
+            split
+                .next()
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("gzip"))
+                && split.all(|param| {
+                    param
+                        .trim()
+                        .strip_prefix("q=")
+                        .and_then(|v| v.parse::<f32>().ok())
+                        != Some(0.0)
+                })
+        })
+    })
+}
 fn module(name: &str) -> bool {
     name.strip_prefix("module-")
         .and_then(|name| name.strip_suffix(".js"))
@@ -68,21 +85,7 @@ pub fn render(path: &str, h: &HeaderMap) -> Result<Response> {
             "此构建仅提供 API。请运行 npm run build --prefix web 并重新构建。",
         )
     })?;
-    let gzip = header(h, "accept-encoding").is_some_and(|s| {
-        s.split(',').any(|enc| {
-            let mut split = enc.split(';');
-            split
-                .next()
-                .is_some_and(|s| s.trim().eq_ignore_ascii_case("gzip"))
-                && split.all(|param| {
-                    param
-                        .trim()
-                        .strip_prefix("q=")
-                        .and_then(|v| v.parse::<f32>().ok())
-                        != Some(0.0)
-                })
-        })
-    });
+    let gzip = accepts_gzip(h);
     let mut reply = Response::builder()
         .header("content-type", mime)
         .header("vary", "Accept-Encoding")

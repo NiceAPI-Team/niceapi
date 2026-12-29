@@ -76,15 +76,18 @@ function PriceGrid({
   peak,
   change,
   label,
+  session = false,
 }: {
+  session?: boolean
   base: Rate
   peak?: Rate
   label: string
   change: (base: Rate, peak?: Rate) => void
 }) {
+  const itemName = (k: PriceKey) => (session && k === 'each' ? '每个会话' : names[k])
   const cell = (card: Rate, k: PriceKey, high: boolean) => {
     const optional = ['read', 'write', 'write1h'].includes(k)
-    const title = (peak ? (high ? '高峰' : '低峰') : '') + label + names[k]
+    const title = (peak ? (high ? '高峰' : '低峰') : '') + label + itemName(k)
     const fallback = (k === 'write1h' && card.write) || card.input || '沿用输入'
     return (
       <input
@@ -114,7 +117,7 @@ function PriceGrid({
   const row = (k: PriceKey) => (
     <div key={k}>
       <span>
-        {names[k]}
+        {itemName(k)}
         {k === 'input' && <small>缓存未命中</small>}
       </span>
       {cell(base, k, false)}
@@ -125,7 +128,7 @@ function PriceGrid({
   return (
     <section className={'rate-grid' + (peak ? ' timed' : '')} aria-label={label + '价格'}>
       <div className="rate-head">
-        <span>{token ? 'USD / 百万 tokens' : 'USD / 次'}</span>
+        <span>{token ? 'USD / 百万 tokens' : session ? 'USD / 会话' : 'USD / 次'}</span>
         {peak ? (
           <>
             <b>
@@ -476,7 +479,13 @@ function tierFrom(r: Rate, above: number): Rate & { above: number } {
   return { mode: 'tokens', above, input, output, read, write, write1h, extra }
 }
 
-export function PriceMatrix({ rate, set, label, templates }: { templates: boolean } & Props) {
+export function PriceMatrix({
+  rate,
+  set,
+  label,
+  templates,
+  session = false,
+}: { templates: boolean; session?: boolean } & Props) {
   const [previous, save] = useState<Rate | null>(null)
   const [preset, pick] = useState('')
   const [revision, bump] = useState(0)
@@ -577,7 +586,7 @@ export function PriceMatrix({ rate, set, label, templates }: { templates: boolea
           }}
         />
       </div>
-      <PriceGrid label={label} base={rate} peak={peak} change={update} />
+      <PriceGrid session={session} label={label} base={rate} peak={peak} change={update} />
       {rate.mode === 'tokens' && <small>缓存价留空时沿用输入价，1 小时写入默认沿用短时写入价。</small>}
       {rule && <ScheduleEditor key={revision} rule={rule} edit={(v) => set({ ...rate, schedule: v })} />}
       {rate.mode === 'tokens' && (
@@ -637,7 +646,7 @@ export function PriceMatrix({ rate, set, label, templates }: { templates: boolea
           <Fees rate={rate} set={set} />
         </>
       )}
-      {label === '销售' && <BatchRule key={revision} rate={rate} set={set} />}
+      {!session && label === '销售' && <BatchRule key={revision} rate={rate} set={set} />}
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, lazy, Suspense } from 'react'
 import {
   Check,
   ArrowLeft,
@@ -16,6 +16,8 @@ import { Overlay, Hint, Field, IconBtn, B, art } from './ui'
 import { stamp } from './data'
 import { tilt } from './visual'
 import { GithubLogin } from './identity-github'
+import type { OAuthSource } from './identity-oauth'
+const OAuthLogin = lazy(() => import('./identity-oauth').then((m) => ({ default: m.OAuthLogin })))
 
 type Gate = {
   mode: 'closed' | 'open' | 'review'
@@ -23,6 +25,7 @@ type Gate = {
   gated: boolean
   paused?: boolean
   github?: boolean
+  oauth?: OAuthSource[]
   note: string
   modelCount: number
   budget: string
@@ -176,6 +179,11 @@ export default function IdentityLogin({ next, close }: { next: string; close: ()
             {error && <Hint tone="red">{error}</Hint>}
           </Form>
           {gate?.github && <GithubLogin disabled={busy} />}
+          {!!gate?.oauth?.length && (
+            <Suspense fallback={null}>
+              <OAuthLogin providers={gate.oauth} disabled={busy} />
+            </Suspense>
+          )}
           {gate && gate.mode !== 'closed' && (
             <div className="id-login-join">
               {gate.paused ? (
