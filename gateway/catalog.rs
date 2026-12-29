@@ -349,6 +349,8 @@ pub fn tuning(v: &V) -> Result<V> {
         ("firstContentMs", 0, 120000),
         ("window", 60, 86400),
         ("explore", 0, 25),
+        ("sessionMinutes", 0, 120),
+        ("sessionSlack", 0, 50),
     ] {
         if out.get(k).is_some() && !out[k].is_null() {
             number(&out, k, 0, min, max)?;

@@ -34,6 +34,7 @@ pub struct Server {
     pub jobs: tokio::sync::Notify,
     pub status: crate::status::Cache,
     pub quotes: crate::quotes::Cache,
+    pub key_usage: crate::key_usage::Limiter,
     pub db: Db,
     pub auth: Auth,
     pub cfg: Config,
@@ -61,6 +62,7 @@ impl Server {
             jobs: Default::default(),
             status: Default::default(),
             quotes: Default::default(),
+            key_usage: Default::default(),
             db,
             cfg,
             auth: Auth::new(),
@@ -79,6 +81,9 @@ pub async fn listen(listener: TcpListener, app: App) -> anyhow::Result<()> {
             tokio::time::sleep(Duration::from_secs(20)).await;
             if let Err(e) = crate::inventory::due(&worker).await {
                 eprintln!("catalog refresh: {}", e.code)
+            }
+            if let Err(e) = crate::status::external::due(&worker).await {
+                eprintln!("external status: {}", e.code)
             }
         }
     });
@@ -256,6 +261,9 @@ async fn handle(app: App, peer: IpAddr, req: Request<Body>) -> Result<Response> 
     let remote = remote(peer, h, &app.cfg.trusted)?;
     if parts.uri.to_string().len() > 8192 {
         return Err(Error::invalid("路径过长"));
+    }
+    if crate::key_usage::matches(path) {
+        return crate::key_usage::handle(&app, remote, &parts).await;
     }
     let q: Query = url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
         .into_owned()

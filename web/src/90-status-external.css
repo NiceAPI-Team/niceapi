@@ -1,0 +1,141 @@
+.kuma-settings {
+  display: grid;
+  gap: 14px;
+  padding: 0 22px 22px;
+  color: var(--copy);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.kuma-settings b,
+.kuma-result b {
+  font-weight: 600;
+  color: var(--ink);
+}
+.kuma-settings small,
+.kuma-help,
+.kuma-result,
+.kuma-line {
+  font-size: 12px;
+  color: var(--quiet);
+}
+.kuma-line,
+.kuma-result,
+.kuma-line > span,
+.kuma-source,
+.kuma-actions,
+.kuma-caption,
+.kuma-mapped {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.kuma-line,
+.kuma-source,
+.kuma-caption,
+.kuma-mapped {
+  justify-content: space-between;
+}
+.kuma-line {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  line-height: 1.6;
+}
+.kuma-line > span {
+  gap: 6px;
+  color: var(--copy);
+}
+.kuma-line > span > svg {
+  color: var(--blue);
+}
+.kuma-result {
+  font-variant-numeric: tabular-nums;
+  gap: 7px 13px;
+}
+.kuma-actions {
+  gap: 8px;
+}
+.kuma-source {
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  background: linear-gradient(115deg, var(--blue-low), var(--wash));
+  gap: 14px;
+}
+.kuma-source > div:first-child {
+  min-width: min(270px, 100%);
+  flex: 1;
+}
+.kuma-source p {
+  font-size: 12px;
+  margin-top: 3px;
+}
+.kuma-help summary {
+  cursor: pointer;
+  color: var(--blue-ink);
+  width: fit-content;
+}
+.kuma-help p {
+  margin-top: 7px;
+}
+.kuma-help code {
+  overflow-wrap: anywhere;
+}
+.kuma-mapped,
+.kuma-binding {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.kuma-mapped > div:first-child {
+  display: grid;
+  overflow-wrap: anywhere;
+}
+.kuma-current > small {
+  display: block;
+  margin-top: 10px;
+}
+.kuma-current .kuma-mapped:first-child {
+  padding-top: 0;
+}
+.kuma-bindings {
+  max-height: 390px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.kuma-binding {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.8fr) minmax(142px, 1fr) minmax(150px, 2fr);
+  gap: 18px;
+  align-items: center;
+}
+.kuma-binding > b {
+  overflow-wrap: anywhere;
+}
+.kuma-binding .pick-trigger {
+  width: 100%;
+}
+.kuma-caption {
+  padding-top: 6px;
+}
+.kuma-end {
+  justify-content: flex-end;
+}
+@media (max-width: 760px) {
+  .kuma-settings {
+    padding: 0 15px 16px;
+  }
+  .kuma-binding {
+    grid-template-columns: minmax(80px, 1fr) minmax(130px, 1.2fr);
+    gap: 9px;
+  }
+  .kuma-binding > :last-child {
+    grid-column: 1/-1;
+  }
+  .kuma-bindings {
+    max-height: 360px;
+  }
+  .kuma-actions {
+    gap: 6px;
+  }
+}

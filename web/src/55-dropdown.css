@@ -103,6 +103,19 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 11%, transparent);
   background: var(--paper);
 }
+.selector.picker-root[data-focus-visible='true'] {
+  outline: none;
+}
+.selector.picker-root:is([data-focus-visible='true'], :has(.pick-trigger:focus-visible)) .pick-trigger {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 17%, transparent);
+}
+@media (forced-colors: active) {
+  .selector.picker-root:focus-within .pick-trigger {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
 .selector.picker-root:has([aria-expanded='true']) .pick-arrow,
 .selector.picker-root .pick-arrow[data-open='true'] {
   transform: rotate(180deg);

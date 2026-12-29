@@ -1,4 +1,5 @@
 import type { Model } from './data'
+import type { adjustment } from './price-convert-data'
 
 export const sources = { openrouter: 'OpenRouter', litellm: 'LiteLLM' }
 export type Source = keyof typeof sources
@@ -260,17 +261,18 @@ export function warnings(q: Quote) {
     ...(!q.input || !q.output ? ['缺少输入或输出价'] : []),
   ]
 }
-export function suggestion(q: Quote, bps: bigint | null) {
-  if (
-    !q.input ||
-    !q.output ||
-    bps === null ||
-    bps < 0n ||
-    bps > 1_000_000n ||
-    q.flags.some((f) => f === 'precision' || f === 'dynamic' || f === 'other')
+export function canEstimate(q: Quote): q is Quote & { input: string; output: string } {
+  return (
+    !!q.input && !!q.output && !q.flags.some((f) => f === 'precision' || f === 'dynamic' || f === 'other')
   )
-    return null
-  const apply = (s: string) => (scaled(s, 6) * (10000n + bps) + 9999n) / 10000n
+}
+// Keep the exact adjustment ratio. A rounded markup cannot represent many target margins.
+type Factor = bigint | ReturnType<typeof adjustment>
+export function suggestion(q: Quote, factor: Factor) {
+  if (!canEstimate(q) || factor === null) return null
+  const { n, d } = typeof factor === 'bigint' ? { n: 10000n + factor, d: 10000n } : factor
+  if (n < 10000n || n > 1_010_000n || d < 1n || d > 10000n || (d !== 10000n && n !== 10000n)) return null
+  const apply = (s: string) => (scaled(s, 6) * n + d - 1n) / d
   const input = apply(q.input),
     output = apply(q.output)
   if (input > max || output > max) return null
@@ -284,7 +286,7 @@ export function matchQuote(model: Local, prices: Map<string, Quote>, manual?: st
   if (found.length !== 1) return { quote: undefined, via: found.length ? '匹配到多条报价' : '未匹配报价' }
   return { quote: prices.get(found[0]), via: found[0] === model.name ? '模型同名' : '上游同名' }
 }
-export function compareQuote(model: Local, prices: Map<string, Quote>, bps: bigint | null, manual?: string) {
+export function compareQuote(model: Local, prices: Map<string, Quote>, bps: Factor, manual?: string) {
   const { quote, via } = matchQuote(model, prices, manual)
   const next = quote && suggestion(quote, bps)
   const rate = model.rate
@@ -298,7 +300,7 @@ export function compareQuote(model: Local, prices: Map<string, Quote>, bps: bigi
     (model.kind === 'embedding' && quote.output !== '0')
   )
     blocked = '模型用途不匹配'
-  else if (!next) blocked = bps === null ? '请检查加价率' : notes.length ? '需核对报价' : '单价超限'
+  else if (!next) blocked = bps === null ? '请检查定价比例' : notes.length ? '需核对报价' : '单价超限'
   else if (next.input === '0' && next.output === '0') blocked = '零价，仅试算'
   else if (rate.input === next.input && rate.output === next.output) blocked = '售价不变'
   if (rate.mode === 'tokens') {
@@ -317,6 +319,24 @@ export function compareQuote(model: Local, prices: Map<string, Quote>, bps: bigi
   return { model, quote, via, blocked, notes, next, entry }
 }
 
+export function groupNotices(rows: string[][], cacheVisible = false) {
+  const collapsed = new Set<string>()
+  const summary: string[] = []
+  if (rows.length > 1) {
+    const counts = new Map<string, number>()
+    for (const notes of rows) for (const text of new Set(notes)) counts.set(text, (counts.get(text) || 0) + 1)
+    for (const [text, count] of counts) {
+      if (count <= 1 || text.startsWith('别名 → ')) continue
+      // A missing cache field remains visible in the cell itself. Other risks
+      // stay on their individual rows unless they apply to this entire page.
+      if (count === rows.length || (cacheVisible && text === labels.cache)) {
+        collapsed.add(text)
+        summary.push(count + ' 款 · ' + text)
+      }
+    }
+  }
+  return { summary, details: rows.map((notes) => notes.filter((text) => !collapsed.has(text))) }
+}
 export function trial(price: Price, input: string, output: string) {
   if (
     !price.input ||

@@ -531,6 +531,9 @@ fn evaluate(
         *out = V::Null;
     }
     let mut out = json!({"version":live["version"],"matched":matched,"fields":fields});
+    if inspected_history {
+        out["stateless"] = json!(true);
+    }
     if details {
         out["steps"] = json!(steps);
         out["skipped"] = json!(skipped);

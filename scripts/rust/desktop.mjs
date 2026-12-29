@@ -237,6 +237,15 @@ test('operator desktop · inspect route paths and review a private price before 
   await l('.route-picks button').last().click()
   await p.waitForFunction(() => document.querySelector('.route-forecast')?.innerText.includes('P75'))
   await shot('adaptive-routing')
+  await p.getByLabel('同一会话优先沿用线路', { exact: true }).last().press('Space')
+  await l('.route-last .pick-trigger').click()
+  await p.getByRole('option', { name: /星河/ }).first().click()
+  await l('.route-last')
+    .getByText(/超出容差/)
+    .first()
+    .waitFor()
+  await l('.route-last span').first().click()
+  await shot('session-routing')
   await l('.network-node').first().locator('button').last().click()
   await p.getByText('故障演练', { exact: true }).first().waitFor()
   await b('全部恢复').click()
@@ -292,6 +301,34 @@ test('operator desktop · compare prices offline, view vendor balances and copy 
   await shot('vendor-balances')
   await b('关闭').click()
   await go('admin/prices', '[data-layout=price]')
+  await b('单价换算').click()
+  let box = l('.convert-workspace')
+  await box.getByText('CNY 人民币', { exact: true }).click()
+  const choose = async (label, name) => {
+    const picker = p
+      .locator('.picker-root')
+      .filter({ has: p.locator('[aria-label="' + label + '"]') })
+      .last()
+    if (await picker.count()) await picker.locator('button').first().click()
+    else await box.locator('.picker-root button').first().click()
+    const x = p.getByRole('option', { name, exact: true })
+    if (await x.count()) await x.last().click()
+    else await p.getByText(name, { exact: true }).last().click()
+  }
+  await choose('报价单位', '每千 tokens')
+  await box.getByText('目标毛利率', { exact: true }).click()
+  const inp = async (label, value) => box.locator('input[aria-label="' + label + '"]').fill(value)
+  await inp('1 USD 兑换 CNY', '7')
+  await inp('原报价 输入 · 未命中', '0.007')
+  await inp('原报价 输出', '0.014')
+  await inp('原报价 缓存读取', '0.0014')
+  await inp('目标毛利率', '20')
+  await box.getByText('标准成本', { exact: true }).click()
+  assert.equal((await box.locator('tbody .convert-sale').first().innerText()).trim(), '1.25')
+  await shot('convert-cny')
+  await b('带入价格试算').click()
+  await p.getByText('本次换算 · 建议售价', { exact: true }).first().waitFor()
+  await p.keyboard.press('Escape')
   await b('导入报价 / 比价').click()
   await l('.quote-source input[type=file]')
     .first()
@@ -309,7 +346,7 @@ test('operator desktop · compare prices offline, view vendor balances and copy 
   await select.check()
   await l('.quote-submit input').check()
   assert.equal(await b('预览影响').isEnabled(), true)
-  await p.getByLabel('加价率', { exact: true }).fill('15')
+  await p.getByRole('textbox', { name: '加价率', exact: true }).fill('15')
   assert.equal(await b('预览影响').isDisabled(), true)
   await shot('price-review-list')
   await p.keyboard.press('Escape')
@@ -325,4 +362,125 @@ test('operator desktop · compare prices offline, view vendor balances and copy 
   await check()
   assert.deepEqual(external, [])
   assert.equal((await root.ok('logs')).rows.length, 0)
+})
+
+test('desktop · self-service key statistics and an isolated external status observation', async (t) => {
+  const { fixture } = await import('../provider.js')
+  const mock = await fixture()
+  t.after(mock.close)
+  const app = await fresh(t, { NICEAPI_ALLOW_ORIGINS: mock.url })
+  const root = app.root
+  const lane = await root.ok('channels', {
+    name: 'private node',
+    url: mock.url + '/ok/v1',
+    provider: 'openai',
+    apiKey: 'isolated-only',
+  })
+  const model = 'sample-writer'
+  await root.ok('models/publish', {
+    models: [
+      {
+        name: model,
+        rate: { mode: 'free' },
+        maxOutput: 256,
+        lanes: [{ channel: lane.id, upstream: 'private-upstream' }],
+      },
+    ],
+  })
+  const key = await root.ok('keys', {
+    name: 'private key',
+    project: 'default',
+    budget: '3',
+    windows: { week: '1' },
+  })
+  for (let i = 0; i < 2; i++) {
+    const response = await app.call('/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + key.token, 'content-type': 'application/json' },
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: 'fixture' }], max_tokens: 80 }),
+    })
+    await response.arrayBuffer()
+    assert.equal(response.status, 200)
+  }
+  const change = {
+    action: 'settings',
+    enabled: true,
+    title: '服务状态',
+    services: [{ model, label: '文本对话' }],
+  }
+  const { revision } = await root.ok('status-page/preview', { version: 0, change })
+  await root.ok('status-page/publish', { version: 0, change, confirmed: true, revision })
+  const { p, l, b, go, check, shot, wh } = await openBrowser(t, app, 'settings/status')
+  await b('接入观测').click()
+  const info = {
+    heartbeatList: {
+      17: [
+        { time: new Date(Date.now() - 48000).toISOString(), status: 0 },
+        { time: new Date(Date.now() - 4000).toISOString(), status: 1, msg: 'never-forward-heartbeat' },
+      ],
+    },
+    uptimeList: { '17_24': 0.992 },
+  }
+  const posts = []
+  p.on('request', (r) => {
+    if (r.method() === 'POST') posts.push(r.postData() || '')
+  })
+  await l('.kuma-source input[type=file]').setInputFiles({
+    name: 'heartbeat.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(info)),
+  })
+  await l('.kuma-binding .pick-trigger').first().click()
+  await p.getByRole('option', { name: '监控 #17' }).first().click()
+  await l('.kuma-binding .kuma-result').first().waitFor()
+  await p
+    .getByRole('button', { name: /预览站外观测/ })
+    .last()
+    .click()
+  await l('[role=dialog] .kuma-line').waitFor()
+  await b('确认公开').click()
+  await l('[role=dialog]').waitFor({ state: 'hidden' })
+  assert.ok(!posts.some((x) => x.includes('never-forward-heartbeat')))
+  await p.context().clearCookies()
+  await p.goto('about:blank')
+  await go('status', '.kuma-line')
+  assert.match(await l('.kuma-line').innerText(), /99\.20%/)
+  assert.doesNotMatch(await l('body').innerText(), /private-upstream|never-forward|#17|private node/)
+  await shot('kuma-status')
+  await go('quota', '.quota-form input')
+  let sent = false
+  p.on('request', (r) => {
+    if (new URL(r.url()).pathname === '/v1/usage/key')
+      sent ||= r.method() === 'GET' && !r.url().includes('?') && !r.headers().cookie
+  })
+  await l('.quota-form input').fill(key.token)
+  await b('查询用量').click()
+  await l('.quota-result .quota-column').first().waitFor()
+  assert.ok(sent)
+  assert.equal(await l('.quota-column').count(), 7)
+  assert.equal(await p.getByRole('tab', { name: '请求', exact: true }).getAttribute('aria-selected'), 'true')
+  assert.match(await l('.quota-detail').innerText(), /2/)
+  await p.getByRole('tab', { name: 'Tokens', exact: true }).click()
+  assert.doesNotMatch(await l('.quota-result').innerText(), /private key|private node|nk_/)
+  assert.equal(
+    await p.evaluate(
+      (v) =>
+        [
+          JSON.stringify(localStorage),
+          JSON.stringify(sessionStorage),
+          document.documentElement.outerHTML,
+        ].some((x) => x.includes(v)),
+      key.token,
+    ),
+    false,
+  )
+  await shot('quota-trend')
+  await l('.quota-model button').first().click()
+  assert.equal(await p.evaluate(() => navigator.clipboard.readText()), model)
+  await wh(390, 840)
+  await check()
+  await b('清除结果').click()
+  await l('.quota-form').waitFor()
+  assert.equal(await l('.quota-form input').inputValue(), '')
+  assert.equal(await l('.quota-result').count(), 0)
 })

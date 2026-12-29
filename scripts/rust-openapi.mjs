@@ -179,6 +179,11 @@ Object.assign(schemas.EstimateResult.properties, {
   price_window: maybeBand,
   time_zone: maybeText,
   route_reason: maybeText,
+  session_route: {
+    type: ['string', 'null'],
+    enum: ['new', 'optimal', 'reused', 'priority', 'sampling', 'slower', 'unavailable', null],
+    description: '多线路智能路由的本次预演结果。实际请求会重新选择，复用不保证命中缓存。',
+  },
   reservation_input: { ...count, description: '预留和限流使用的保守输入量' },
   service_reserve_bps: { anyOf: [serviceBps, { type: 'null' }] },
   capacity_ok: { type: 'boolean' },
@@ -198,6 +203,10 @@ schemas.BatchCreate.properties.agreement_version = versionGuard
 Object.assign(schemas.BatchPreview.properties, { ...terms, price_window: maybeBand, batch_bps: maybeFactor })
 for (const path of Object.values(spec.paths)) {
   const params = path.post?.parameters
+  const session = params?.find((p) => p.name === 'X-NiceAPI-Session')
+  if (session)
+    session.description =
+      '应用为每个会话分配的不含隐私的短标识。会话粘性使用确定性分流。启用会话复用的智能路由可能沿用上次健康线路。'
   if (
     params?.some((v) => v.name === 'X-NiceAPI-Price-Version') &&
     !params.some((v) => v.name === 'X-NiceAPI-Agreement-Version')
@@ -295,6 +304,98 @@ spec.paths['/v1/realtime'] = {
     },
   },
 }
+// Both reads require a key, never a browser login or URL arguments.
+const nullable = (schema) => ({ anyOf: [schema, { type: 'null' }] })
+const object = (properties) => ({ type: 'object', required: Object.keys(properties), properties })
+const yes = { type: 'boolean' }
+const meter = { spent: dollars, held: dollars, limit: nullable(dollars), remaining: nullable(dollars) }
+const cycle = {
+  ...meter,
+  period: { type: 'string', enum: ['day', 'week', 'month', 'lifetime'] },
+  since_ms: count,
+  reset_ms: nullable(count),
+}
+schemas.KeyUsage = object({
+  ...cycle,
+  object: { const: 'key_usage' },
+  currency: { const: 'USD' },
+  zone: text,
+  as_of: count,
+  expires: nullable(count),
+  rotated: yes,
+  unlimited: yes,
+  effective_remaining: nullable(dollars),
+  binding_period: maybeText,
+  windows: { type: 'array', items: object(cycle) },
+  daily: {
+    type: 'array',
+    minItems: 7,
+    maxItems: 7,
+    items: object({
+      date: text,
+      spent: dollars,
+      held: dollars,
+      requests: count,
+      tokens: count,
+      reported_requests: count,
+      truncated: {
+        type: 'boolean',
+        description: '为真时请求数与 token 只统计当日最近的部分记录，费用仍是完整汇总。',
+      },
+    }),
+  },
+  available_models: { type: 'array', items: text },
+  models: { type: 'object', additionalProperties: object(meter) },
+})
+schemas.CompatibleUsage = object({
+  code: { const: true },
+  success: { const: true },
+  message: text,
+  data: object({
+    object: { const: 'token_usage' },
+    name: { const: 'NiceAPI' },
+    total_granted: count,
+    total_used: count,
+    total_available: count,
+    unlimited_quota: yes,
+    model_limits: { type: 'object', additionalProperties: yes },
+    model_limits_enabled: yes,
+    expires_at: count,
+  }),
+})
+function usagePath(operationId, summary, description, schema) {
+  return {
+    get: {
+      operationId,
+      summary,
+      description,
+      security: [{ bearer: [] }],
+      responses: {
+        200: {
+          description: '只含当前密钥的信息，禁止缓存。',
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/' + schema } } },
+        },
+        400: { description: '不接受参数' },
+        401: { description: '无有效密钥' },
+        403: { description: '来源、时段或策略限制' },
+        405: { description: '只读接口' },
+        429: { description: '查询过于频繁' },
+      },
+    },
+  }
+}
+spec.paths['/v1/usage/key'] = usagePath(
+  'keyUsage',
+  '单密钥用量明细',
+  '按站点时区汇总当日及前六天的消费和预留。只返回本密钥适用的预算和可用模型，未设置限额并不代表项目无限额。',
+  'KeyUsage',
+)
+spec.paths['/api/usage/token'] = usagePath(
+  'compatibleUsage',
+  '密钥用量兼容接口',
+  '可带末尾斜线。每美元折算 500000 单位，取整。到期时间为 Unix 秒，0 表示无期限。需要精确金额请用 /v1/usage/key。',
+  'CompatibleUsage',
+)
 const out = new URL('../gateway/openapi.json', import.meta.url)
 const body = JSON.stringify(spec) + '\n'
 if (process.argv.includes('--check')) {

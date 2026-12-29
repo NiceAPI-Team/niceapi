@@ -85,6 +85,7 @@ test('extensions run in preview, estimate and relay without exposing request con
   assert.equal(p.sample.ok, true)
   assert.deepEqual(p.sample.trace.fields, ['temperature'])
   assert.equal(p.sample.trace.matched, rules.length)
+  assert.equal(p.sample.trace.stateless, true)
   assert.doesNotMatch(JSON.stringify(p), /safe preview example|private-fixture/)
   assert.equal((await a.ok('extensions')).live.version, 0)
   await a.expect(409, publish, { ...draft, reason: 'no review' })
@@ -125,7 +126,12 @@ test('extensions run in preview, estimate and relay without exposing request con
   }
   assert.equal((await a.ok('state')).hasRequests, false)
   const quoted = (await post('estimate', { request: body })).data
-  assert.deepEqual(quoted.request_rules, { version: 1, matched: rules.length, fields: ['temperature'] })
+  assert.deepEqual(quoted.request_rules, {
+    version: 1,
+    matched: rules.length,
+    fields: ['temperature'],
+    stateless: true,
+  })
   assert.equal(mock.count, 0)
   const { id } = await post('chat/completions', body)
   assert.equal(mock.calls[0].body.temperature, 0.4)

@@ -84,6 +84,10 @@ export async function publicContract(t, s, chat, hidden, refundFirst) {
   const input = { model: 'responses', input: 'hi' }
   for (const op of ['listModels', 'getModel', 'listGeminiModels', 'getGeminiModel', 'usage', 'listRefunds'])
     await run(op)
+  if (operations.has('keyUsage')) {
+    assert.equal((await run('keyUsage')).daily.length, 7)
+    assert.equal((await run('compatibleUsage')).data.object, 'token_usage')
+  }
   await run('estimate', { request: chat })
   await run('chat', chat, idem)
   await run('chat', chat, idem, {}, 409)

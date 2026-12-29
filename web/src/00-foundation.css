@@ -827,6 +827,11 @@ input.input:focus,
   padding: 0;
   box-shadow: none;
 }
+.find-bar:not(.simple-search) input:focus-visible,
+.find-bar:not(.simple-search) input[data-focus-visible='true'] {
+  outline: none;
+  box-shadow: none;
+}
 .find-bar .icon-control {
   height: 26px;
   width: 26px;

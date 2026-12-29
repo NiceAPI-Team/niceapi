@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, lazy, Suspense } from 'react'
 import { RefreshCw, Radio, ArrowUpRight, Activity, Plus, Trash2, Rss } from 'lucide-react'
 import { api, useLoad, useAction, useSite } from './brain'
 import { options, stamp } from './data'
@@ -20,6 +20,11 @@ import {
 import { Input, LoadState, Form } from './common'
 import { Choices } from './access'
 
+import { ExternalLine, type PublicObservation } from './status-external-view'
+import type { ExternalConfig } from './status-external'
+
+const ExternalSettings = lazy(() => import('./status-external'))
+
 type Update = { stage: string; at: number; message: string }
 type Notice = {
   id: string
@@ -39,10 +44,12 @@ type Summary = {
   history: (number | null)[]
   recent: number | null
   ttft_p90_ms: number | null
+  external?: PublicObservation
 }
 type Service = { model: string; label: string }
 type Config = {
   version: number
+  external?: ExternalConfig
   enabled: boolean
   services: Service[]
   support: string
@@ -107,6 +114,7 @@ function Snapshot({ page: p, small = false }: { page: Page; small?: boolean }) {
                 : states[p.status]}
         </h2>
         <p>{p.intro || '服务情况根据真实调用结果与维护公告汇总。'}</p>
+        {p.services.some((v) => v.external) && <p>站外观测单独列出，不计入本站服务状态与成功率。</p>}
       </div>
       {p.notices.length > 0 && (
         <Box title="服务动态">
@@ -160,6 +168,7 @@ function Snapshot({ page: p, small = false }: { page: Page; small?: boolean }) {
                 <span>近 2 小时 {pct(v.recent)}</span>
                 {p.timing && <span>首字 P90 {v.ttft_p90_ms == null ? '—' : v.ttft_p90_ms + ' ms'}</span>}
               </div>
+              {v.external && <ExternalLine view={v.external} />}
             </div>
           ))}
           {!p.services.length && <Empty title="未选择公开服务" />}
@@ -238,6 +247,15 @@ function PublishStatus({
             {preview.enabled
               ? '访客可以阅读下方全部内容，核对无误后再发布。'
               : '应用设置后，公开状态页及订阅将关闭。'}
+            {change.action === 'external' &&
+              change.mode === 'live' &&
+              ' 确认后会每 5 分钟读取部署时指定的公开心跳，自动更新已关联的服务。'}
+            {change.action === 'external' &&
+              change.mode === 'off' &&
+              ' 确认后将移除全部站外观测并停止定时读取。'}
+            {change.action === 'external' &&
+              change.mode === 'offline' &&
+              ' 确认后仅显示本次离线快照，原有定时读取将被关闭。'}
           </Hint>
           <Snapshot page={preview.snapshot} small />
           <div className="live-submit">
@@ -280,7 +298,15 @@ function StatusEditor({ config: c, done }: { config: Config; done: () => void })
   const { s, go } = useSite()
   const [enabled, enable] = useState(c.enabled),
     [timing, show] = useState(c.timing),
-    [services, set] = useState(c.services)
+    [services, set] = useState(c.services),
+    [fields, editFields] = useState({ title: c.title, intro: c.intro, support: c.support })
+  const dirty =
+    enabled !== c.enabled ||
+    timing !== c.timing ||
+    JSON.stringify(services) !== JSON.stringify(c.services) ||
+    fields.title !== c.title ||
+    fields.intro !== c.intro ||
+    fields.support !== c.support
   const available = s.models.filter((m) => !services.some((v) => v.model === m.id))
   const [kind, select] = useState('notice'),
     [severity, mark] = useState('degraded'),
@@ -329,17 +355,31 @@ function StatusEditor({ config: c, done }: { config: Config; done: () => void })
               side={<Toggle label="允许访客查看" on={enabled} change={enable} />}
             />
             <div className="live-fields">
-              <Input label="站点名称" name="title" defaultValue={c.title} required maxLength={48} />
+              <Input
+                label="站点名称"
+                name="title"
+                v={fields.title}
+                change={(title) => editFields({ ...fields, title })}
+                required
+                maxLength={48}
+              />
               <Input
                 label="帮助链接"
                 name="support"
                 type="url"
-                defaultValue={c.support}
+                v={fields.support}
+                change={(support) => editFields({ ...fields, support })}
                 placeholder="https://"
                 maxLength={320}
               />
             </div>
-            <Input label="服务说明" name="intro" defaultValue={c.intro} maxLength={180} />
+            <Input
+              label="服务说明"
+              name="intro"
+              v={fields.intro}
+              change={(intro) => editFields({ ...fields, intro })}
+              maxLength={180}
+            />
             <Row
               name="公开首字响应 P90"
               desc="至少有 10 个有效样本才展示，只显示取整后的时间。"
@@ -388,6 +428,17 @@ function StatusEditor({ config: c, done }: { config: Config; done: () => void })
           </Form>
         </div>
       </Box>
+      {c.enabled && c.external && (
+        <Suspense fallback={null}>
+          <ExternalSettings
+            settings={c.external}
+            version={c.version}
+            services={c.services}
+            dirty={dirty}
+            preview={preview}
+          />
+        </Suspense>
+      )}
       {c.enabled && (
         <Box title="公告与维护" sub="进展以时间线保留，故障和维护状态会反映在受影响的服务上。">
           <div className="settings-list">

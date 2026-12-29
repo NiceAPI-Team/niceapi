@@ -325,7 +325,11 @@ pub(crate) fn simulate(db: &Store, app: &App, d: &V) -> Result<V> {
         stream,
         sample,
         tried: &tried,
-        seed: d["session"].as_str().unwrap_or(""),
+        seed: &crate::crypto::sha(d["session"].as_str().unwrap_or("")),
+        continuity: d["previousLane"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(crate::routing::Continuity::Simulate),
         exclusions: &exclusions,
         ceiling: None,
     })
@@ -538,6 +542,9 @@ pub async fn handle(
             path == "checkout/start",
         ));
         return Ok(Json(job.await.map_err(|_| Error::internal())??).into_response());
+    }
+    if !get && path == "status-page/external/check" {
+        return Ok(Json(crate::status::external::check(app, key, csrf, d).await?).into_response());
     }
     if !get && path == "monitor/run" {
         let job = tokio::spawn(crate::monitor::run(a, key, csrf, d));

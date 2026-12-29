@@ -1,15 +1,25 @@
-import { useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Calculator, Check, Download, RefreshCw } from 'lucide-react'
 import { useSite, useAction } from './brain'
 import { Input } from './common'
-import { B, Overlay, Hint, SearchBox, Seg, Pair, Empty } from './ui'
+import { B, Overlay, Hint, SearchBox, Seg, Pair, Empty, Select } from './ui'
+import {
+  adjustment,
+  percentError,
+  methods,
+  emptyConversion,
+  priceKeys,
+  type Method,
+} from './price-convert-data'
+import { ConvertTrigger } from './price-convert-trigger'
 import { previewPricing, Review, type Verified } from './calendar'
 import { planBulk } from './price-bulk'
 import { extras, fees } from './rate-options'
 import { QuoteSource, type Loaded } from './price-sync-source'
 import {
   compareQuote,
-  markupBps,
+  canEstimate,
+  groupNotices,
   perToken,
   snapshot,
   sources,
@@ -37,37 +47,54 @@ function download(catalog: Catalog) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-function Margin({ value, change }: { value: string; change: (v: string) => void }) {
+function Margin({
+  value,
+  method,
+  change,
+}: {
+  value: string
+  method: Method
+  change: (v: string, mode: Method) => void
+}) {
   return (
-    <label className="quote-margin">
-      加价率
+    <div className="quote-margin">
+      <Select
+        label="售价算法"
+        value={method}
+        options={{ markup: '加价率', margin: '毛利率' }}
+        onChange={(m) => change(value, m as Method)}
+      />
       <input
         className="entry"
-        aria-label="加价率"
+        aria-label={method === 'markup' ? '加价率' : '目标毛利率'}
         inputMode="decimal"
         value={value}
-        aria-invalid={markupBps(value) === null}
-        onChange={(e) => change(e.currentTarget.value)}
+        aria-invalid={!adjustment(method, value)}
+        onChange={(e) => change(e.currentTarget.value, method)}
       />
       %
-    </label>
+    </div>
   )
 }
 function QuoteTrial({
   quote,
   initial,
+  initialMethod,
   back,
   close,
 }: {
   quote: Quote
   initial: string
+  initialMethod: Method
   back: () => void
   close: () => void
 }) {
   const [input, setInput] = useState('1000')
   const [output, setOutput] = useState(quote.embedding ? '0' : '500')
   const [margin, change] = useState(initial)
-  const after = suggestion(quote, markupBps(margin))
+  const [method, selectMethod] = useState(initialMethod)
+  const factor = adjustment(method, margin)
+  const after = suggestion(quote, factor)
   const base = trial(quote, input, output)
   const result = after && trial(after, input, output)
   return (
@@ -96,15 +123,29 @@ function QuoteTrial({
             disabled={quote.embedding}
           />
         </div>
-        <Margin value={margin} change={change} />
+        <div className="quote-trial-factor">
+          <Margin
+            value={margin}
+            method={method}
+            change={(v, mode) => {
+              change(v)
+              selectMethod(mode)
+            }}
+          />
+          {factor && (
+            <small>
+              折合{method === 'markup' ? '毛利率' : '加价率'} {factor.equivalent}
+            </small>
+          )}
+        </div>
         {base === null ? (
           <Hint tone="orange">用量须为 0 至 100,000,000 的整数。</Hint>
         ) : !after ? (
-          <Hint tone="orange">请核对加价率和单价上限。</Hint>
+          <Hint tone="orange">{factor ? '建议售价超过单价上限。' : percentError(method)}</Hint>
         ) : (
           <div className="quote-cost">
             <Pair k="源报价估算" v={'$' + base} />
-            <Pair k="加价后估算" v={'$' + result} />
+            <Pair k="按建议售价估算" v={'$' + result} />
             <small>建议输入 / 输出单价为 {pair(after.input, after.output)} USD / 百万 tokens。</small>
           </div>
         )}
@@ -112,9 +153,20 @@ function QuoteTrial({
           仅本地估算未命中输入和输出，不含缓存、阶梯、工具、时段及其他附加费。不会创建或修改模型。
           {warnings(quote).join(' · ')}
         </small>
-        <B variant="border" onClick={back}>
-          返回比价
-        </B>
+        <div className="quote-trial-actions">
+          <ConvertTrigger
+            label="按此报价换算"
+            initial={{
+              ...emptyConversion,
+              method,
+              percent: margin,
+              values: Object.fromEntries(priceKeys.map((k) => [k, quote[k]])),
+            }}
+          />
+          <B size="sm" variant="border" onClick={back}>
+            返回比价
+          </B>
+        </div>
       </div>
     </Overlay>
   )
@@ -136,6 +188,8 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
   const { catalog, origin, at } = loaded
   const [view, flip] = useState<'site' | 'all'>(s.models.length ? 'site' : 'all')
   const [margin, mark] = useState('0')
+  const [method, selectMethod] = useState<Method>('markup')
+  const [usable, onlyUsable] = useState(false)
   const [aliases, map] = useState(new Map<string, string>())
   const [target, setTarget] = useState('')
   const [query, find] = useState('')
@@ -143,7 +197,7 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
   const panel = useRef<HTMLDivElement>(null)
   const toPage = (page: number) => {
     move(page)
-    panel.current?.scrollIntoView({ block: 'start' })
+    panel.current?.closest('.modal-scroll')?.scrollTo({ top: 0 })
   }
   const [active, inspect] = useState<Quote | null>(null)
   const [checked, check] = useState<string[]>([])
@@ -151,7 +205,19 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
   const [scheduled, plan] = useState('')
   const [review, show] = useState<Verified | null>(null)
   const prices = useMemo(() => new Map(catalog.items.map((q) => [q.id, q])), [catalog])
-  const bps = markupBps(margin)
+  const bps = useMemo(() => adjustment(method, margin), [method, margin])
+  const previous = useRef<{ top: number; id: string } | null>(null)
+  useLayoutEffect(() => {
+    const view = panel.current?.closest('.modal-scroll')
+    if (!view || !previous.current) return
+    const { top, id } = previous.current
+    previous.current = null
+    view.scrollTop = top
+    Array.from(panel.current!.querySelectorAll<HTMLElement>('[data-quote]'))
+      .find((el) => el.dataset.quote === id)
+      ?.querySelector('button')
+      ?.focus({ preventScroll: true })
+  }, [active])
   const rows = useMemo(
     () => s.models.map((m) => compareQuote(m, prices, bps, aliases.get(m.name))),
     [s.models, prices, bps, aliases],
@@ -165,16 +231,25 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
         (r.model.name + ' ' + (r.quote?.id || '') + ' ' + r.via).toLowerCase().includes(term),
       )
     : []
-  const quotes = local ? [] : catalog.items.filter((q) => q.id.toLowerCase().includes(term))
+  const quotes = useMemo(
+    () =>
+      local
+        ? []
+        : catalog.items.filter((q) => (!usable || canEstimate(q)) && q.id.toLowerCase().includes(term)),
+    [local, term, usable, catalog],
+  )
   const total = local ? list.length : quotes.length
   const pages = Math.max(1, Math.ceil(total / pageSize))
   const offset = Math.min(page, pages - 1) * pageSize
   const shown = list.slice(offset, offset + pageSize)
+  const directory = quotes.slice(offset, offset + pageSize)
+  const notices = groupNotices(local ? shown.map((row) => row.notes) : directory.map(warnings), !local)
   const eligible = shown.filter((r) => r.entry).map(key)
   const marked = eligible.length > 0 && eligible.every((k) => checked.includes(k))
   const switchView = (v: 'site' | 'all', name = '') => {
     flip(v)
     setTarget(name)
+    onlyUsable(false)
     find('')
     move(0)
   }
@@ -211,7 +286,7 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
           await previewPricing({
             entries: selected.map((r) => r.entry!),
             scheduled: date,
-            reason: `按 ${sources[catalog.source]} 格式报价调整基础价 · 加价 ${margin}%`,
+            reason: `按 ${sources[catalog.source]} 格式报价调整基础价 · ${methods[method]} ${margin.trim()}%`,
             sample: {
               input: 1000,
               read: 0,
@@ -232,12 +307,36 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
         <Review {...review} back={() => show(null)} close={close} />
       </Overlay>
     )
-  if (active) return <QuoteTrial quote={active} initial={margin} close={close} back={() => inspect(null)} />
-  const trialButton = (q: Quote) => (
-    <B size="sm" icon={Calculator} variant="border" disabled={!suggestion(q, 0n)} onClick={() => inspect(q)}>
-      试算
-    </B>
-  )
+  if (active)
+    return (
+      <QuoteTrial
+        quote={active}
+        initial={margin}
+        initialMethod={method}
+        close={close}
+        back={() => inspect(null)}
+      />
+    )
+  const trialButton = (q: Quote, actionId = q.id) =>
+    canEstimate(q) ? (
+      <span data-quote={actionId}>
+        <B
+          size="sm"
+          icon={Calculator}
+          variant="border"
+          onClick={() => {
+            previous.current = { top: panel.current?.closest('.modal-scroll')?.scrollTop || 0, id: actionId }
+            inspect(q)
+          }}
+        >
+          试算
+        </B>
+      </span>
+    ) : (
+      <span className="quote-reference" title={warnings(q).join(' · ')}>
+        仅参考
+      </span>
+    )
   const foot =
     local && checked.length > 0 ? (
       <div className="quote-submit">
@@ -273,47 +372,80 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
       step={view + target}
     >
       <div className="quote-panel" ref={panel}>
-        <div className="quote-head">
-          <span>
-            源单价 USD / token <strong>× 1,000,000</strong>，下表均为 USD / 百万 tokens。
-          </span>
-          <div>
-            <B size="sm" variant="border" icon={Download} onClick={() => download(catalog)}>
-              导出报价
-            </B>
-            <B size="sm" variant="ghost" icon={RefreshCw} onClick={replace}>
-              更换来源
-            </B>
+        <div className="quote-toolbar">
+          <div className="quote-head">
+            <span>
+              <span>USD / token × 1,000,000 → </span>
+              <strong>USD / 百万 tokens</strong>
+            </span>
+            <div>
+              <B size="sm" variant="border" icon={Download} onClick={() => download(catalog)}>
+                导出报价
+              </B>
+              <B size="sm" variant="ghost" icon={RefreshCw} onClick={replace}>
+                更换来源
+              </B>
+            </div>
           </div>
-        </div>
-        <div className="quote-bar">
-          {target ? (
-            <B variant="border" size="sm" onClick={() => bind('')}>
-              恢复自动匹配
-            </B>
-          ) : (
-            <Seg
-              name="比价视图"
-              value={view}
-              onChange={(v) => switchView(v)}
-              options={{ site: '站内比价 ' + rows.length, all: '报价目录 ' + prices.size }}
+          <div className="quote-bar">
+            {target ? (
+              <B variant="border" size="sm" onClick={() => bind('')}>
+                恢复自动匹配
+              </B>
+            ) : (
+              <Seg
+                name="比价视图"
+                value={view}
+                onChange={(v) => switchView(v)}
+                options={{ site: '站内比价 ' + rows.length, all: '报价目录 ' + prices.size }}
+              />
+            )}
+            <SearchBox
+              placeholder={local ? '搜索模型或映射' : '搜索报价模型 ID'}
+              value={query}
+              onChange={(v) => {
+                find(v)
+                toPage(0)
+              }}
             />
-          )}
-          <SearchBox
-            placeholder={local ? '搜索模型或映射' : '搜索报价模型 ID'}
-            value={query}
-            onChange={(v) => {
-              find(v)
-              move(0)
-            }}
-          />
-          <Margin
-            value={margin}
-            change={(v) => {
-              mark(v)
-              confirm(false)
-            }}
-          />
+            {!local && (
+              <label className="quote-usable">
+                <input
+                  type="checkbox"
+                  checked={usable}
+                  onChange={(e) => {
+                    onlyUsable(e.currentTarget.checked)
+                    toPage(0)
+                  }}
+                />
+                仅可试算
+              </label>
+            )}
+            <Margin
+              value={margin}
+              method={method}
+              change={(v, m) => {
+                mark(v)
+                selectMethod(m)
+                confirm(false)
+              }}
+            />
+          </div>
+          <div className="quote-meter">
+            <span aria-live="polite">
+              {total ? '第 ' + (offset + 1) + '–' + Math.min(offset + pageSize, total) + ' 条 · ' : ''}共{' '}
+              {total} 条
+            </span>
+            {bps ? (
+              <span>
+                折合{method === 'markup' ? '毛利率' : '加价率'} {bps.equivalent} · 售价向上保留 6 位小数
+              </span>
+            ) : (
+              <span className="quote-error" role="status">
+                {percentError(method)}
+              </span>
+            )}
+          </div>
         </div>
         <small>
           {local
@@ -323,7 +455,14 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
               : '免费及未建模型可在这里独立试算。快照只含公开报价字段，不含本地模型、别名或凭据。'}
           {catalog.skipped > 0 && ` 已略过 ${catalog.skipped} 条说明或非报价记录。`}
         </small>
-        {bps === null && <Hint tone="orange">加价率应为 0 至 10000%，最多两位小数。</Hint>}
+        {!!notices.summary.length && (
+          <div className="quote-notices">
+            <b>本页提示</b>
+            {notices.summary.map((text) => (
+              <span key={text}>{text}</span>
+            ))}
+          </div>
+        )}
         {!valid && <Hint tone="orange">所选模型的版本、可调状态或价格已变化，请清空后重选。</Hint>}
         {error && <Hint tone="orange">{error}</Hint>}
         {!total ? (
@@ -334,7 +473,19 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
                 <B variant="border" onClick={() => switchView('all')}>
                   查看报价目录
                 </B>
-              ) : undefined
+              ) : (
+                <B
+                  size="sm"
+                  variant="border"
+                  onClick={() => {
+                    find('')
+                    onlyUsable(false)
+                    toPage(0)
+                  }}
+                >
+                  清除筛选
+                </B>
+              )
             }
           />
         ) : local ? (
@@ -359,7 +510,7 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
               </tr>
             </thead>
             <tbody>
-              {shown.map((r) => {
+              {shown.map((r, index) => {
                 const rate = r.model.rate,
                   selected = checked.includes(key(r))
                 return (
@@ -398,9 +549,9 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
                       <Delta before={rate.output} after={r.next?.output} />
                     </td>
                     <td data-name="需核对" className="quote-warning">
-                      {r.notes.join(' · ') || r.blocked || '—'}
+                      {notices.details[index].join(' · ') || '—'}
                     </td>
-                    <td>{r.quote && trialButton(r.quote)}</td>
+                    <td>{r.quote && trialButton(r.quote, r.model.name)}</td>
                   </tr>
                 )
               })}
@@ -418,19 +569,36 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
               </tr>
             </thead>
             <tbody>
-              {quotes.slice(offset, offset + pageSize).map((q) => {
+              {directory.map((q, index) => {
                 const after = suggestion(q, bps)
                 return (
                   <tr key={q.id}>
                     <td data-name="报价模型">
                       <b>{q.id}</b>
-                      <small className="quote-warning">{warnings(q).join(' · ')}</small>
+                      {!!notices.details[index].length && (
+                        <small className={canEstimate(q) ? 'quote-detail' : 'quote-warning'}>
+                          {notices.details[index].join(' · ')}
+                        </small>
+                      )}
                     </td>
                     <td data-name="输入 / 输出" title={each(q) + ' USD / token'}>
                       {pair(q.input, q.output)}
                     </td>
-                    <td data-name="缓存读 / 写">{pair(q.read, q.write)}</td>
-                    <td data-name="建议售价">{after ? pair(after.input, after.output) : '—'}</td>
+                    <td
+                      data-name="缓存读 / 写"
+                      title={!q.read || !q.write ? '缓存报价不完整，缺失项不代表零价' : undefined}
+                    >
+                      {pair(q.read, q.write)}
+                    </td>
+                    <td data-name="建议售价">
+                      {after ? (
+                        pair(after.input, after.output)
+                      ) : canEstimate(q) && bps ? (
+                        <small className="quote-warning">售价超限</small>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
                     <td>
                       <div>
                         {trialButton(q)}
@@ -449,7 +617,7 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
         )}
         {total > 0 && (
           <div className="quote-pager">
-            <small>共 {total} 条 · 加价向上保留 6 位小数。「—」代表未提供。</small>
+            <small>「—」表示未提供或不适用。单价为 USD / 百万 tokens。</small>
             {pages > 1 && (
               <div>
                 <B

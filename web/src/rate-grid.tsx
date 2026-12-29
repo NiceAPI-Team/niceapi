@@ -12,6 +12,7 @@ import {
   type Extra,
 } from './rate-options'
 import { Toggle, B, Field, IconBtn, Select } from './ui'
+import { ConvertTrigger } from './price-convert-trigger'
 import { Timeline, days } from './rate-windows'
 import type { Schedule, Rate } from './data'
 
@@ -124,7 +125,7 @@ function PriceGrid({
       {peak && cell(peak, k, true)}
     </div>
   )
-  const token = base.mode === 'tokens'
+  const token = base.mode === 'tokens' || 'above' in base
   return (
     <section className={'rate-grid' + (peak ? ' timed' : '')} aria-label={label + '价格'}>
       <div className="rate-head">
@@ -485,7 +486,8 @@ export function PriceMatrix({
   label,
   templates,
   session = false,
-}: { templates: boolean; session?: boolean } & Props) {
+  canConvert = true,
+}: { templates: boolean; session?: boolean; canConvert?: boolean } & Props) {
   const [previous, save] = useState<Rate | null>(null)
   const [preset, pick] = useState('')
   const [revision, bump] = useState(0)
@@ -585,6 +587,9 @@ export function PriceMatrix({
             set(on ? { ...base, schedule: schedule(high) } : base)
           }}
         />
+        {canConvert && rate.mode === 'tokens' && (
+          <ConvertTrigger target={{ rate, set, use: label === '采购' ? 'purchase' : 'draft' }} />
+        )}
       </div>
       <PriceGrid session={session} label={label} base={rate} peak={peak} change={update} />
       {rate.mode === 'tokens' && <small>缓存价留空时沿用输入价，1 小时写入默认沿用短时写入价。</small>}

@@ -1,8 +1,14 @@
-# NiceAPI v0.3.0-alpha.2 实际使用和升级手册
+# NiceAPI v0.3.0-alpha.3 实际使用和升级手册
 
 这是 Rust 测试版。首次安装先读[启动与目录](rust.md#启动与目录)。已有 NiceAPI 实例先阅读下方的[升级步骤](#升级现有实例)。从其他网关迁入请使用[迁移工具](migration.md)。
 
 ## 本次更新
+
+- 在[单价换算](price-convert.md)中统一币种和单位，按加价率或目标毛利率计算建议售价。
+- 在[会话预演](operations.md#同一会话优先沿用线路)中调整容差，观察什么时候会切换线路。
+- [密钥用量](key-usage.md)支持七日费用、请求数与 Tokens 趋势。管理员可以单独发布[站外观测](status-external.md)。
+
+## 同系列功能
 
 - 「智能路由」支持[学习实际输出长度](operations.md#智能选路)。用户在项目模型榜调整输出长度后，比较费用时可沿用该值。
 - 「定价中心」可将 [OpenRouter 或 LiteLLM 公开报价](price-sync.md)与在售价格并排核对。「上游渠道」可查[厂商账户余额或密钥额度](vendor-balances.md)，定时检查默认关闭。

@@ -2,7 +2,7 @@
 <h1 align="center">NiceAPI</h1>
 <p align="center"><strong>Make every call better.</strong><br>A self-hosted AI gateway for developers, teams and operators</p>
 <p align="center">
-  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.2"><strong>Download Rust Alpha</strong></a> ·
+  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.3"><strong>Download Rust Alpha</strong></a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="gateway/openapi.json">OpenAPI</a> ·
   <a href="README.md">简体中文</a>
@@ -15,9 +15,9 @@ Keep one model name in your app. NiceAPI chooses among eligible providers using 
   <img src="brand/rust/home.png" width="100%" alt="Public homepage and interactive routing example">
 </picture>
 
-<p align="center"><a href="brand/rust/work.png">Workspace</a> · <a href="brand/rust/rank.png">Model ranking</a> · <a href="brand/rust/compare.png">Compare</a> · <a href="brand/rust/studio.png">Playground</a> · <a href="brand/rust/search.png">Search</a> · <a href="brand/rust/admin.png">Operations</a> · <a href="brand/rust/routing.png">Route preview</a> · <a href="brand/rust/agreement.png">Project pricing</a> · <a href="brand/rust/wallet.png">Wallet</a></p>
+<p align="center"><a href="brand/rust/work.png">Workspace</a> · <a href="brand/rust/rank.png">Model ranking</a> · <a href="brand/rust/compare.png">Compare</a> · <a href="brand/rust/studio.png">Playground</a> · <a href="brand/rust/search.png">Search</a> · <a href="brand/rust/admin.png">Operations</a> · <a href="brand/rust/routing.png">Route preview</a> · <a href="brand/rust/agreement.png">Project pricing</a> · <a href="brand/rust/convert.png">Unit calculator</a> · <a href="brand/rust/wallet.png">Wallet</a></p>
 
-> **v0.3.0-alpha.2** is an early, single-host test release. The native binary embeds the console and SQLite. Use an isolated directory and test accounts. The console and detailed guides are in Simplified Chinese.
+> **v0.3.0-alpha.3** is an early, single-host test release. The native binary embeds the console and SQLite. Use an isolated directory and test accounts. The console and detailed guides are in Simplified Chinese.
 
 Compare time to first content and estimated completion time for your own project. Change the planned output length, compare prices for the same workload and open a side-by-side chat. Use Ctrl+K or ⌘K to copy a model ID. Operators can follow a request from project to provider and inspect each attempt.
 
@@ -25,9 +25,11 @@ The [routing simulator](docs/operations.md#智能选路) can use recent streamed
 
 Use the [pricing guide](docs/pricing.md) to configure peak hours, cache lifetimes, long-context tiers, metered tools, multimodal token rates and local batch discounts. The eight editable templates are opt-in USD snapshots. Verify prices and usage reporting with your provider before publishing.
 
+For chats with a session ID, [adaptive routing](docs/operations.md#同一会话优先沿用线路) can reuse a healthy provider within a score tolerance. The [unit calculator](docs/price-convert.md) handles USD and CNY with an explicit exchange rate. Check [key usage](docs/key-usage.md) without an account ([preview](brand/rust/usage.png)) or compare local service health with [Uptime Kuma](docs/status-external.md).
+
 ## Quick start
 
-Choose an archive from [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.2), verify the matching entry in `SHA256SUMS` and extract the entire archive. The test builds are unsigned.
+Choose an archive from [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.3), verify the matching entry in `SHA256SUMS` and extract the entire archive. The test builds are unsigned.
 
 | System | Architecture | In-memory demo | Persistent instance |
 | --- | --- | --- | --- |

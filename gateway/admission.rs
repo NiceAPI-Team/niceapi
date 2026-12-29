@@ -235,7 +235,11 @@ impl Headers {
         let preference = required("x-niceapi-preference")?
             .filter(|s| *s != "default")
             .map(str::to_owned);
-        let seed = required("x-niceapi-session")?.map(sha);
+        let session = required("x-niceapi-session")?;
+        if session.is_some_and(|v| v.len() > 160) {
+            return Err(Error::invalid("会话标识最多 160 字节"));
+        }
+        let seed = session.filter(|v| !v.trim().is_empty()).map(sha);
         let idem = required("idempotency-key")?.map(str::to_owned);
         Ok(Self {
             idem,
@@ -259,6 +263,7 @@ pub struct Plan {
     pub ticket: Ticket,
     exclusions: HashMap<String, String>,
     seed: String,
+    session: Option<String>,
     identity: Identity,
     remote: IpAddr,
     pub first_wait: u64,
@@ -279,6 +284,7 @@ impl Plan {
             },
             tried,
             seed: &self.seed,
+            continuity: self.session.as_deref().map(routing::Continuity::Scoped),
             exclusions: &self.exclusions,
             ceiling: None,
         }
@@ -382,6 +388,40 @@ impl Admission {
         let policy = preference
             .unwrap_or_else(|| model["policy"].as_str().unwrap_or("adaptive"))
             .to_owned();
+        // Scope the short-lived hint to the effective caller, key and configuration.
+        // Explicit provider continuations and requests subject to stateless rules
+        // never read or update this map.
+        let session = h
+            .seed
+            .as_ref()
+            .filter(|_| {
+                !batch
+                    && !request.counting
+                    && request.chain.previous.is_none()
+                    && key.rules["protection"]["stateless"] != true
+                    && extension_trace["stateless"] != true
+                    && routing::affinity_enabled(&model, &policy)
+            })
+            .map(|value| {
+                let caller = match &who {
+                    Identity::Key(digest) => digest,
+                    Identity::Browser { hash, .. } => hash,
+                };
+                sha(&json!([
+                    caller,
+                    key.project,
+                    key.id,
+                    key.record["keyRevision"],
+                    key.record["projectRevision"],
+                    model["name"],
+                    model["version"],
+                    request.endpoint,
+                    request.stream,
+                    extension_trace["version"],
+                    value
+                ])
+                .to_string())
+            });
         let seed = h.seed.unwrap_or_else(|| key.id.clone());
         let reserve = money::ceiling(&model["rate"], request.input, request.output)?;
         let price_ok = h.version.is_none_or(|v| model["priceId"] == v)
@@ -433,6 +473,7 @@ impl Admission {
                 },
                 tried: &HashSet::new(),
                 seed: &seed,
+                continuity: session.as_deref().map(routing::Continuity::Scoped),
                 exclusions: &exclusions,
                 ceiling: None,
             };
@@ -480,6 +521,7 @@ impl Admission {
                 "limit_ok": limit_ok,
                 "route_available": available,
                 "route_reason":route_reason,
+                "session_route":preview["continuity"]["state"],
                 "input_estimate": request.context_estimate(),
                 "reservation_input":request.input,
                 "price_window":model["rate"]["priceWindow"],
@@ -557,6 +599,7 @@ impl Admission {
             ticket,
             exclusions,
             seed,
+            session,
             identity: who,
             remote,
             first_wait,

@@ -19,6 +19,8 @@ use std::{
     collections::{HashMap, HashSet},
     sync::Mutex,
 };
+#[path = "status_external.rs"]
+pub mod external;
 const MINIMUM: i64 = 10;
 const DAY: i64 = 86400000;
 const SEVERITY: [&str; 5] = [
@@ -29,10 +31,19 @@ const SEVERITY: [&str; 5] = [
     "unavailable",
 ];
 #[derive(Default)]
-pub struct Cache(Mutex<Option<V>>);
+pub struct Cache(Mutex<Option<V>>, Mutex<external::Staging>);
 
 pub fn settings(db: &Store) -> Result<V> {
-    let old = db.setting("statusPage")?;
+    let mut s = current(db)?;
+    s["external"] = external::admin(&s, now());
+    Ok(s)
+}
+fn current(db: &Store) -> Result<V> {
+    let mut old = db.setting("statusPage")?;
+    if old["enabled"] != true && old.is_object() {
+        // Restored backups must never revive a previously opted-in watcher.
+        old["external"] = V::Null;
+    }
     Ok(if old.is_null() {
         json!({"version":0,"enabled":false,"title":"NiceAPI","intro":"","support":"","timing":true,"services":[],"notices":[],"updated":0})
     } else {
@@ -90,7 +101,9 @@ fn page(db: &Store, c: &V, s: &mut V) -> Result<()> {
         }
         services.push(json!({"model":model,"label":label}))
     }
-    s["services"] = json!(services);
+    let services = json!(services);
+    external::prune(s, &services, enabled);
+    s["services"] = services;
     s["enabled"] = json!(enabled);
     s["timing"] = json!(flag(c, "timing", false)?);
     s["title"] = json!(required(c, "title", 48)?);
@@ -170,17 +183,19 @@ fn notice(s: &mut V, c: &V, action: &str, rev: &str, t: i64) -> Result<()> {
     Ok(())
 }
 pub fn change(db: &Store, app: &App, actor: &str, d: &V, preview: bool) -> Result<V> {
-    let mut next = settings(db)?;
+    let mut next = current(db)?;
     catalog::revision(&next, d)?;
     let c = &d["change"];
     let action = choice(
         text(c, "action", 16)?,
-        &["settings", "post", "remove", "update"],
+        &["settings", "post", "remove", "update", "external"],
     )?;
     let rev = sha(&json!([next["version"], c]).to_string());
     let t = now();
     if action == "settings" {
         page(db, c, &mut next)?
+    } else if action == "external" {
+        external::configure(app, actor, &mut next, c, t)?
     } else {
         notice(&mut next, c, action, &rev, t)?
     }
@@ -261,6 +276,7 @@ fn project(db: &Store, app: &App, s: &V, t: i64) -> Result<V> {
         .map(|offset| (today - Duration::days(offset)).to_string())
         .collect::<Vec<_>>();
     let mut services = vec![];
+    let observations = external::views(s, t);
     let mut overall = if defs.is_empty() { 1 } else { 0 };
     for def in defs {
         let model = def["model"].as_str().ok_or_else(Error::internal)?;
@@ -346,7 +362,11 @@ fn project(db: &Store, app: &App, s: &V, t: i64) -> Result<V> {
         }
         severity = severity.max(manual);
         overall = overall.max(severity);
-        services.push(json!({"label":label,"status":SEVERITY[severity],"success":pct(n,ok),"history":history,"recent":recent,"ttft_p90_ms":p90}))
+        let mut view = json!({"label":label,"status":SEVERITY[severity],"success":pct(n,ok),"history":history,"recent":recent,"ttft_p90_ms":p90});
+        if let Some(ext) = &observations {
+            view["external"] = ext[model].clone()
+        }
+        services.push(view)
     }
     Ok(
         json!({"title":s["title"],"intro":s["intro"],"support":s["support"],"timing":s["timing"],"zone":db.zone.name(),"status":SEVERITY[overall],"generated":t,"changed":s["updated"],"sample_minimum":MINIMUM,"dates":dates,"services":services,"notices":notices}),
@@ -362,7 +382,7 @@ pub fn public(db: &Store, app: &App) -> Result<V> {
     {
         return Ok(v.clone());
     }
-    let config = settings(db)?;
+    let config = current(db)?;
     if config["enabled"] != true {
         return Err(Error::missing());
     }

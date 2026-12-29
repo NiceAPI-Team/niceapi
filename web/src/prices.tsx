@@ -33,6 +33,7 @@ import { Table } from './access'
 import { ImageMax, UnitRate, measured, meterStart } from './unit-rate'
 import { unitName, qtyName } from './data'
 import { PriceMatrix } from './rate-grid'
+import { ConvertTrigger } from './price-convert-trigger'
 const PriceSync = lazy(() => import('./price-sync'))
 export const rateModes: Record<string, string> = {
   tokens: '按用量',
@@ -136,6 +137,10 @@ export function RateEditor({
   wholesale?: boolean
   priceOnly?: boolean
 }) {
+  const { popup } = useSite()
+  // A bulk absolute edit intentionally replaces an entire shared card.
+  // Restrict partial-cell conversion to one model or channel at a time.
+  const batch = priceOnly && popup?.kind === 'price' && !popup.id
   const token = canTokens(kind),
     label = wholesale ? '采购' : '销售'
   const unit = kind === 'video' ? 'second' : 'image'
@@ -206,6 +211,7 @@ export function RateEditor({
           set={change}
           label={label}
           priceOnly={priceOnly}
+          canConvert={!batch}
           session={kind === 'realtime'}
           templates={kind === 'chat' || kind === 'responses' || kind === 'completion'}
         />
@@ -469,6 +475,7 @@ export function Prices() {
         sub="按用量的价格单位为 USD / 百万 tokens，其他价格按表中所列单位。"
         action={
           <div className="row gap-2 flex-wrap">
+            <ConvertTrigger />
             <B size="sm" icon={FileInput} variant="border" onClick={() => openSync(true)}>
               导入报价 / 比价
             </B>

@@ -1202,3 +1202,59 @@ test('Gemini paths, endpoint discovery and internal model names agree for namesp
   const reply = await api('models/' + encodeURIComponent(name) + ':generateContent', body)
   assert.equal(reply.v.modelVersion, name)
 })
+test('adaptive sessions remember successes per caller, never override gating, and recover once on failure', async (t) => {
+  let reject = ''
+  const { a, api, svc, lane, mock, publish } = await setup(t, (call, r) => {
+    if (call.scenario !== reject) return false
+    r.writeHead(503, { 'content-type': 'application/json' })
+    r.end(JSON.stringify({ error: { message: 'temporary' } }))
+    return true
+  })
+  const alt = client(svc, await a.ok('keys', { name: 'Other', project: 'default' }))
+  const pair = [await lane('north'), await lane('south')]
+  const tuning = { allowPreference: true, sessionMinutes: 15, sessionSlack: 20, explore: 0, minSamples: 10 }
+  await publish('follow', pair, { tuning, attempts: 2 })
+  const payload = chat('follow')
+  const h = { 'X-NiceAPI-Session': 'session-must-remain-internal' }
+  const estimate = async (call = api, headers = h, request = payload) =>
+    (await call('estimate', { request }, headers)).v
+  await api('estimate', { request: payload }, { 'X-NiceAPI-Session': 'x'.repeat(161) }, 400)
+  const cold = await estimate()
+  assert.equal(cold.session_route, 'new')
+  assert.equal((await estimate()).session_route, 'new')
+  assert.equal(mock.count, 0)
+  await api('chat/completions', payload, h)
+  const first = mock.calls[0].scenario
+  assert.match((await estimate()).session_route, /^(optimal|reused)$/)
+  assert.equal((await estimate(alt)).session_route, 'new')
+  assert.equal((await estimate(api, { 'x-niceapi-session': 'other-session' })).session_route, 'new')
+  assert.equal((await estimate(api, h, { ...payload, stream: true })).session_route, 'new')
+  assert.equal((await estimate(api, {})).session_route, null)
+  assert.equal((await estimate(api, { ...h, 'x-niceapi-preference': 'latency' })).session_route, null)
+  const { id } = await api('chat/completions', payload, h)
+  assert.equal(mock.calls[1].scenario, first)
+  const audit = await a.ok('logs/' + id)
+  assert.doesNotMatch(JSON.stringify([audit, mock.calls]), /session-must-remain-internal|x-niceapi-session/i)
+  reject = first
+  const bounced = await api('chat/completions', payload, h)
+  assert.equal(mock.count, 4)
+  assert.equal(mock.calls[2].scenario, first)
+  assert.notEqual(mock.calls[3].scenario, first)
+  assert.equal((await a.ok('logs/' + bounced.id)).trail.length, 2)
+  const after = await estimate()
+  assert.equal(cold.reserve, after.reserve)
+  assert.match(after.session_route, /^(optimal|reused)$/)
+  assert.doesNotMatch(JSON.stringify(after), /private-north|private-south|session-must-remain-internal/)
+  const preview = await a.ok('models/simulate', {
+    model: 'follow',
+    previousLane: pair[1].channel,
+    exclude: [pair[1].channel],
+    tuning,
+  })
+  assert.equal(preview.selected, pair[0].channel)
+  assert.equal(preview.continuity.state, 'unavailable')
+  await a.expect(400, 'models/simulate', { model: 'follow', tuning: { sessionMinutes: 121 } })
+  await a.expect(400, 'models/simulate', { model: 'follow', tuning: { sessionSlack: 51 } })
+  await a.ok('projects/default', { version: 1, name: 'P', protection: { stateless: true } })
+  assert.equal((await estimate()).session_route, null)
+})

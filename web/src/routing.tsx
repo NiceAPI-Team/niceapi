@@ -55,7 +55,12 @@ type Ranked = {
   rpm: number
   tpm: number
 }
-type Result = { selected: string | null; policy: string; rows: Ranked[] }
+type Result = {
+  selected: string | null
+  policy: string
+  rows: Ranked[]
+  continuity?: { state: string; message: string } | null
+}
 const choices: [string, string, string, LucideIcon][] = [
   ['adaptive', '智能优选', '综合生成耗时与负载', Sparkles],
   ['latency', '低延迟', '更快收到首字', Timer],
@@ -312,12 +317,19 @@ function Lab({ model: m }: { model: Model }) {
     [attempts, tries] = useState(m.attempts || 2)
   const [input, tokens] = useState(realtime ? '0' : '1000'),
     [output, limit] = useState(timed ? String(Math.min(300, maxLength)) : '0'),
-    [seed, setSeed] = useState('studio-1')
+    [seed, setSeed] = useState('studio-1'),
+    [previous, setPrevious] = useState('')
   const [result, show] = useState<Result | null>(null),
     [error, fail] = useState(''),
     [tick, bump] = useState(0),
     [loading, pending] = useState(false),
     [submit, open] = useState(false)
+  const adaptiveText = timed && policy === 'adaptive'
+  const memory = adaptiveText && (tuning.sessionMinutes || 0) > 0
+  const laneOptions = Object.fromEntries(
+    (m.lanes || []).map((l) => [l.channel, s.channels.find((c) => c.id === l.channel)?.name || l.upstream]),
+  )
+  const several = Object.keys(laneOptions).length > 1
   const selected = result?.rows.find((row) => row.channel === result.selected)
   const horizon = selected?.horizon
   const change = (v: Tuning) => tune({ ...tuning, ...v })
@@ -346,6 +358,7 @@ function Lab({ model: m }: { model: Model }) {
           sample: { input: Number(input), output: Number(output) },
           exclude: down,
           session: seed,
+          previousLane: (memory && previous) || undefined,
         },
         ctl.signal,
       )
@@ -366,7 +379,7 @@ function Lab({ model: m }: { model: Model }) {
       clearTimeout(timer)
       ctl.abort()
     }
-  }, [m.id, policy, tuning, stream, input, output, down, seed, tick, timed, maxLength])
+  }, [m.id, policy, tuning, stream, input, output, down, seed, previous, memory, tick, timed, maxLength])
   return (
     <>
       <PageTitle
@@ -424,6 +437,51 @@ function Lab({ model: m }: { model: Model }) {
                     />
                   }
                 />
+              )}
+              {adaptiveText && (
+                <div className="route-keep">
+                  <Row
+                    name="同一会话优先沿用线路"
+                    desc={
+                      several
+                        ? '线路健康且表现接近时尽量复用，增加缓存命中机会。'
+                        : '只有一条线路，接入更多线路后才有切换空间。'
+                    }
+                    side={
+                      <Toggle
+                        label="同一会话优先沿用线路"
+                        on={memory}
+                        change={(yes) => change({ sessionMinutes: yes ? 15 : 0 })}
+                      />
+                    }
+                  />
+                  {memory && (
+                    <div className="route-memory">
+                      <Limit
+                        label="成功后记住线路"
+                        unit="分钟"
+                        min={1}
+                        max={120}
+                        step={1}
+                        value={tuning.sessionMinutes || 15}
+                        set={(sessionMinutes) => change({ sessionMinutes })}
+                      />
+                      <Limit
+                        label="允许评分差距"
+                        unit="%"
+                        min={0}
+                        max={50}
+                        step={1}
+                        value={tuning.sessionSlack ?? 12}
+                        set={(sessionSlack) => change({ sessionSlack })}
+                      />
+                      <p>
+                        只在同优先级内生效。外部客户端用 <code>X-NiceAPI-Session</code>{' '}
+                        标识会话。模型体验自动设置。
+                      </p>
+                    </div>
+                  )}
+                </div>
               )}
               {adaptive(policy) ? (
                 <Row
@@ -543,6 +601,24 @@ function Lab({ model: m }: { model: Model }) {
                   </span>
                   {horizon && <span>本次按 {number(horizon.tokens)} tokens 选路</span>}
                 </div>
+              </div>
+            )}
+            {memory && several && (
+              <div className="route-last">
+                <span>上次线路</span>
+                <Select
+                  label="模拟上次线路"
+                  value={previous || 'none'}
+                  onChange={(id) => setPrevious(id === 'none' ? '' : id)}
+                  options={{ none: '新会话', ...laneOptions }}
+                />
+                <small aria-live="polite">
+                  {loading
+                    ? '正在计算…'
+                    : previous
+                      ? result?.continuity?.message || '请选择有效线路'
+                      : '选择上次线路，查看是否沿用'}
+                </small>
               </div>
             )}
             {realtime && (
@@ -673,7 +749,17 @@ function Lab({ model: m }: { model: Model }) {
                 v={tuning.learnOutput ? '跟随近期流式输出 P75' : '按请求上限，最多 2,048 tokens'}
               />
             )}
-            <Hint>模拟故障不会发布。配置生效后，仅影响新请求。</Hint>
+            {adaptiveText && (
+              <Pair
+                k="沿用上次线路"
+                v={
+                  memory
+                    ? (tuning.sessionMinutes || 15) + ' 分钟 · 评分容差 ' + (tuning.sessionSlack ?? 12) + '%'
+                    : '关闭'
+                }
+              />
+            )}
+            <Hint>模拟故障和上次线路只用于预演。配置生效后，仅影响新请求。</Hint>
           </Publisher>
         </Overlay>
       )}

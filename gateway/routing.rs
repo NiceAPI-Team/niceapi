@@ -11,6 +11,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 use zeroize::Zeroizing;
+#[path = "affinity.rs"]
+mod affinity;
+pub use affinity::{Continuity, enabled as affinity_enabled};
 
 /// Never derive Debug or Serialize here: this struct holds the decrypted upstream token.
 pub struct Lane {
@@ -170,7 +173,7 @@ impl Channel {
     }
 }
 #[derive(Default)]
-pub struct Routes(Mutex<HashMap<String, Channel>>);
+pub struct Routes(Mutex<HashMap<String, Channel>>, Mutex<affinity::History>);
 pub struct RouteQuery<'a> {
     pub model: &'a V,
     pub policy: &'a str,
@@ -179,6 +182,7 @@ pub struct RouteQuery<'a> {
     pub sample: Usage,
     pub tried: &'a HashSet<String>,
     pub seed: &'a str,
+    pub continuity: Option<Continuity<'a>>,
     pub exclusions: &'a HashMap<String, String>,
     pub ceiling: Option<i64>,
 }
@@ -254,6 +258,7 @@ pub struct Lease {
     model: String,
     version: i64,
     probe: bool,
+    pending: Option<affinity::Pending>,
     pub reason: String,
 }
 impl Lease {
@@ -281,6 +286,15 @@ impl Lease {
                 st.until = s.at + cooldown;
             }
         }
+        if !s.active
+            && let Some(pending) = &self.pending
+        {
+            self.book
+                .1
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .report(pending, &self.channel, self.version, s.success);
+        }
         st.record(&self.model, s)
     }
 }
@@ -302,6 +316,7 @@ impl Drop for Lease {
 }
 struct Rank {
     index: usize,
+    degraded: bool,
     reason: Option<String>,
     breach: bool,
     priority: i64,
@@ -422,6 +437,7 @@ impl Routes {
             s.samples.clear();
             s.half = false;
         }
+        self.1.lock().unwrap_or_else(|e| e.into_inner()).forget(id);
     }
     pub fn observe(&self, channel: &str, version: i64, model: &str, sample: Sample) {
         let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -483,6 +499,7 @@ impl Routes {
             model: model.to_owned(),
             version: l.version,
             probe,
+            pending: None,
             reason: "线路实测".into(),
         })
     }
@@ -608,7 +625,7 @@ impl Routes {
                 let rate = metrics.tps.filter(|s| *s > 0.0)?;
                 Some(completion(h.tokens, first, rate).round() as i64)
             });
-            rows.push(Rank{index:i,reason:reason.map(str::to_owned),breach:!flags.is_empty(),priority:l.priority,cold:auto&&cold,score,lottery,
+            rows.push(Rank{index:i,degraded:s.failures>0||s.until!=0,reason:reason.map(str::to_owned),breach:!flags.is_empty(),priority:l.priority,cold:auto&&cold,score,lottery,
                 data:json!({"channel":l.id,"name":l.name,"upstream":l.remote,"priority":l.priority,"weight":l.weight,"metrics":metrics.json(),"score":score.round(),"finishMs":finish,"horizon":projected_length.map(|h|json!({"tokens":h.tokens,"p75":h.p75,"samples":h.samples})),"flags":flags,"cold":cold,"reason":reason,"estimate":cost,"inFlight":s.in_flight,"rpm":s.window.len(),"tpm":s.tokens})});
         }
         let explore = auto
@@ -638,20 +655,32 @@ impl Routes {
         });
         Ok(rows)
     }
+    fn prefer(&self, q: &RouteQuery, rows: &mut [Rank]) -> Option<affinity::Decision> {
+        q.continuity?;
+        if !q.tried.is_empty() && matches!(q.continuity, Some(Continuity::Scoped(_))) {
+            return None;
+        }
+        self.1
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .apply(q, rows)
+    }
     pub fn preview(&self, q: &RouteQuery) -> Result<V> {
         let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let rows = Self::rank(&mut map, q, true)?;
+        let mut rows = Self::rank(&mut map, q, true)?;
+        let decision = self.prefer(q, &mut rows);
         let selected = rows
             .iter()
             .find(|r| r.reason.is_none())
             .map(|r| q.lanes[r.index].id.as_str());
         Ok(
-            json!({"selected":selected,"policy":q.policy,"rows":rows.into_iter().map(|r|r.data).collect::<Vec<_>>() }),
+            json!({"selected":selected,"policy":q.policy,"continuity":decision.map(|d|json!({"state":d.code,"message":d.message})),"rows":rows.into_iter().map(|r|r.data).collect::<Vec<_>>() }),
         )
     }
     pub fn acquire(self: &Arc<Self>, q: &RouteQuery) -> Result<Lease> {
         let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let rows = Self::rank(&mut map, q, false)?;
+        let mut rows = Self::rank(&mut map, q, false)?;
+        let decision = self.prefer(q, &mut rows);
         let row = rows
             .iter()
             .find(|r| r.reason.is_none())
@@ -670,6 +699,8 @@ impl Routes {
             "冷却结束，试探恢复"
         } else if row.breach {
             "全部线路未达目标，降级选路"
+        } else if let Some(d) = decision {
+            d.message
         } else if row.cold {
             "正在积累样本"
         } else {
@@ -693,6 +724,7 @@ impl Routes {
             model: st_name(q.model),
             version: l.version,
             probe,
+            pending: affinity::Pending::new(q),
             reason: reason.into(),
         })
     }
@@ -707,7 +739,7 @@ fn st_name(r: &V) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn lane(id: &str) -> Lane {
+    pub(super) fn lane(id: &str) -> Lane {
         Lane {
             id: id.into(),
             name: id.into(),
@@ -728,6 +760,70 @@ mod tests {
             priority: 1,
             constraints: V::Null,
         }
+    }
+    #[test]
+    fn same_session_only_favours_close_healthy_peers() {
+        let routes = Routes::default();
+        let lanes = [
+            lane("early"),
+            lane("peer"),
+            lane("slower"),
+            Lane {
+                priority: 0,
+                ..lane("fallback")
+            },
+        ];
+        for (id, ms) in [
+            ("early", 100),
+            ("peer", 112),
+            ("slower", 113),
+            ("fallback", 20),
+        ] {
+            routes.observe(
+                id,
+                1,
+                "test",
+                Sample {
+                    success: true,
+                    at: now(),
+                    latency: ms,
+                    ..Default::default()
+                },
+            );
+        }
+        let model = json!({"name":"test","kind":"chat","tuning":{"sessionMinutes":15,"sessionSlack":12,"minSamples":1}});
+        let mut q = RouteQuery {
+            model: &model,
+            policy: "adaptive",
+            lanes: &lanes,
+            stream: false,
+            sample: Usage::default(),
+            tried: &HashSet::new(),
+            exclusions: &HashMap::new(),
+            seed: "",
+            ceiling: None,
+            continuity: None,
+        };
+        assert_eq!(routes.preview(&q).unwrap()["selected"], "early");
+        for (previous, expected, decision) in [
+            ("early", "early", "optimal"),
+            ("peer", "peer", "reused"),
+            ("slower", "early", "slower"),
+            ("fallback", "early", "priority"),
+        ] {
+            q.continuity = Some(Continuity::Simulate(previous));
+            let v = routes.preview(&q).unwrap();
+            assert_eq!(v["selected"], expected);
+            assert_eq!(v["continuity"]["state"], decision);
+        }
+        q.continuity = Some(Continuity::Simulate("peer"));
+        let blocked = HashMap::from([("peer".into(), "filtered".into())]);
+        q.exclusions = &blocked;
+        let v = routes.preview(&q).unwrap();
+        assert_eq!(v["selected"], "early");
+        assert_eq!(v["continuity"]["state"], "unavailable");
+        q.policy = "latency";
+        assert!(routes.preview(&q).unwrap()["continuity"].is_null());
     }
     #[test]
     fn short_streams_prefer_early_words_long_streams_prefer_throughput() {
@@ -786,6 +882,7 @@ mod tests {
             tried: &HashSet::new(),
             exclusions: &HashMap::new(),
             seed: "",
+            continuity: None,
             ceiling: None,
         };
         let long = routes.preview(&query).unwrap();

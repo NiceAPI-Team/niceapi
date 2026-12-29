@@ -7,6 +7,7 @@ import { Input } from './common'
 import { Signal } from './connect'
 import { meterStart, UnitRate } from './unit-rate'
 import { PriceMatrix, rateTemplate } from './rate-grid'
+import { ConvertTrigger } from './price-convert-trigger'
 import { templateNames, extras, fees, batchLabel, examples, sources, serviceTiers } from './rate-options'
 
 type Line = { kind: string; quantity: number; amount: number; unit: string; factorBps?: number }
@@ -110,7 +111,11 @@ function Breakdown({ lines, session = false }: { lines: Line[]; session?: boolea
     </div>
   )
 }
-export function Simulator() {
+export function Simulator({
+  initial,
+  close,
+  back,
+}: { initial?: Rate; close?: () => void; back?: () => void } = {}) {
   const { s } = useSite()
   const units: Record<string, Rate> = {
     duration: meterStart('transcription', '0.006'),
@@ -118,9 +123,10 @@ export function Simulator() {
     picture: { ...meterStart('image', '0.02'), maxQuantity: 4 },
   }
   const available = s.models.filter((m) => m.rate.mode !== 'free')
-  const cards = Object.fromEntries(available.map((m) => ['model:' + m.id, m.rate]))
-  const [id, choose] = useState('flash'),
-    [rate, setRate] = useState<Rate>(() => rateTemplate('flash'))
+  const cards: Record<string, Rate> = Object.fromEntries(available.map((m) => ['model:' + m.id, m.rate]))
+  if (initial) cards.converted = initial
+  const [id, choose] = useState(initial ? 'converted' : 'flash'),
+    [rate, setRate] = useState<Rate>(() => initial || rateTemplate('flash'))
   const [quantity, amount] = useState('1'),
     [spec, specify] = useState('')
   const [fields, set] = useState(sample),
@@ -211,7 +217,14 @@ export function Simulator() {
     </div>
   )
   return (
-    <Overlay title="价格试算" subtitle="只试算费用，不调用上游，也不改价。" sheet width={578}>
+    <Overlay
+      close={close}
+      back={back}
+      title="价格试算"
+      subtitle="只试算费用，不调用上游，也不改价。"
+      sheet
+      width={578}
+    >
       <div className="stack simulator">
         <div className="sim-source">
           <Select
@@ -219,6 +232,7 @@ export function Simulator() {
             value={id}
             onChange={reset}
             options={{
+              ...(initial ? { converted: '本次换算 · 建议售价' } : {}),
               ...templateNames,
               duration: '语音识别 · 时长示例',
               speech: '语音合成 · 字符示例',
@@ -226,6 +240,20 @@ export function Simulator() {
               ...Object.fromEntries(available.map((m) => ['model:' + m.id, '当前售价 · ' + m.name])),
             }}
           />
+          {rate.mode === 'tokens' && (
+            <ConvertTrigger
+              target={{
+                rate,
+                set: (v, selectedPeak) => {
+                  mark(true)
+                  setRate(v)
+                  peak(!!selectedPeak)
+                },
+                use: 'trial',
+                high: showPeak,
+              }}
+            />
+          )}
           <button
             type="button"
             className="route-link"
@@ -273,6 +301,8 @@ export function Simulator() {
                 '已调整单价'
               ) : units[id] ? (
                 '示例价，可在下方修改'
+              ) : id === 'converted' ? (
+                '本次换算的建议售价'
               ) : cards[id] ? (
                 '当前模型售价'
               ) : (
@@ -395,6 +425,7 @@ export function Simulator() {
                 }}
                 session={session}
                 templates={false}
+                canConvert={false}
                 priceOnly
                 label="销售"
               />

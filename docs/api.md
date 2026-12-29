@@ -51,6 +51,8 @@ if (preview.route_available && preview.budget_ok && preview.capacity_ok && previ
 | `GET /v1/models` | 全部 | 当前授权模型、可用接口 `endpoints`、能力限制、输出上限、价表版本、费率和适用的项目协议 |
 | `GET /v1beta/models` | Gemini | 只列出绑定了启用的 Gemini 线路的别名 |
 | `GET /v1/models/{alias}` 或 `GET /v1beta/models/{alias}` | 授权范围内 | 单个模型详情。无权查看与不存在均返回 404 |
+| `GET /v1/usage/key` | 本机 | [密钥用量](key-usage.md)、每日费用、请求数、Tokens 和可用模型。仅接受 Bearer，无 URL 参数 |
+| `GET /api/usage/token` | 本机 | 密钥用量兼容格式。每美元折合 500,000 单位，支持末尾斜线 |
 | `GET /v1/usage` | 本机 | 当前密钥的主周期、各周期限额、支出、预留、剩余预算、模型子预算和容量 `capacity`，金额是美元十进制字符串 |
 | `GET /v1/requests` | 本机 | 当前逻辑密钥的请求记录，按时间倒序，支持按模型和状态筛选 |
 | `GET /v1/requests/{id}` | 本机 | 原请求的状态、计费明细、资金来源与退款 |
@@ -213,7 +215,7 @@ await post('/responses/forget', {id:first.id})
 
 ### 重试和标识
 
-- `X-NiceAPI-Session` 用于会话亲和，可使用不含客户隐私的短标识。作用域是访问密钥和会话的组合。
+- `X-NiceAPI-Session` 请使用非敏感的随机标识，最长 160 字节。「会话粘性」按标识确定性分流。智能优选中的[线路复用](operations.md#同一会话优先沿用线路)会检查实时负载、健康与评分容差。预检的 `session_route` 为 `new`、`optimal`、`reused`、`priority`、`sampling`、`slower`、`unavailable` 或 `null`，只表示本次预演。
 - `Idempotency-Key` 最长 160 个字符。同一密钥重复使用时返回 409 和原请求编号。轮换密钥不重置已用标识。记录不保存原始响应，因此不会重放原文。
 - 响应携带 `x-request-id`。非流式已结算请求还会返回 `x-niceapi-status` 与 `x-niceapi-charge-nano-usd`。流式请求在发送头部后结算，最终费用请以收据为准。
 - 单次请求只会在未发送下游事件且存在明确可切换错误或满足首字等待切换规则时尝试备用线路。已输出的流中断时会发出错误事件，不与其他回答拼接。超时和中断若无法确认上游消耗，会保留预留。

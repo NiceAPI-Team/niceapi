@@ -97,6 +97,8 @@ export type Tuning = {
   emptyReply?: 'stop' | 'retry'
   allowPreference?: boolean
   learnOutput?: boolean
+  sessionMinutes?: number
+  sessionSlack?: number
   allowCount?: boolean
   continuationHours?: number
   vectorSize?: number

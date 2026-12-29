@@ -29,6 +29,7 @@ mod imports;
 mod insights;
 mod inventory;
 mod jobs;
+mod key_usage;
 mod ledger;
 mod market;
 mod measure;

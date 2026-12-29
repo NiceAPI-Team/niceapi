@@ -379,7 +379,7 @@ pub fn authorize(db: &Store, identity: &Identity, addr: IpAddr) -> Result<Access
             (selected.to_owned(), None)
         }
     };
-    let mut row=db.find("SELECT k.project,k.name,k.prefix,k.models AS 'models:json',k.budget,k.period,k.windows AS 'windows:json',k.modelCaps AS 'modelCaps:json',k.rpm,k.parallel,k.expires,p.budget projectBudget FROM keys k JOIN projects p ON k.project=p.id WHERE k.id=? AND k.enabled AND p.enabled AND k.revoked IS NULL AND (k.expires IS NULL OR k.expires>?)",params![kid,now()])?.ok_or_else(fail)?;
+    let mut row=db.find("SELECT k.project,k.version keyRevision,p.version projectRevision,k.name,k.prefix,k.models AS 'models:json',k.budget,k.period,k.windows AS 'windows:json',k.modelCaps AS 'modelCaps:json',k.rpm,k.parallel,k.expires,p.budget projectBudget FROM keys k JOIN projects p ON k.project=p.id WHERE k.id=? AND k.enabled AND p.enabled AND k.revoked IS NULL AND (k.expires IS NULL OR k.expires>?)",params![kid,now()])?.ok_or_else(fail)?;
     if grace.is_some() {
         row["prefix"] =
             db.one("SELECT prefix FROM key_grace WHERE key=?", [&kid])?["prefix"].clone()

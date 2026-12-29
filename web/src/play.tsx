@@ -57,6 +57,7 @@ type Quote = {
   reserve: string
   available: string | null
   budget_ok: boolean
+  session_route?: string | null
   capacity_reason?: string | null
   route_available: boolean
   price_ok: boolean
@@ -149,6 +150,7 @@ export function Play() {
     twin: string
   }>()
   const file = useRef<HTMLInputElement>(null)
+  const conversation = useRef('')
   const [panel, config] = useState(() => matchMedia('(min-width:1380px)').matches && !target.includes('~')),
     [turns, history] = useState<Turn[]>([]),
     [busy, setBusy] = useState(false),
@@ -196,6 +198,14 @@ export function Play() {
     setPane(p)
     config(true)
   }
+  useEffect(() => {
+    conversation.current = ''
+  }, [active?.id, s.project])
+  const sessionHeader = (): Record<string, string> => {
+    if (Number(depth) <= 0) return {}
+    conversation.current ||= crypto.randomUUID()
+    return { 'x-niceapi-session': conversation.current }
+  }
   const remember = () => {
     if (turns.length || input || system || media)
       setUndo({ turns, input, system, media, model: m?.id || '', twin: twin?.id || '' })
@@ -204,6 +214,7 @@ export function Play() {
   const fresh = () => {
     if (locked) return
     remember()
+    conversation.current = ''
     history([])
     write('')
     setSystem('')
@@ -213,6 +224,7 @@ export function Play() {
   }
   const revert = () => {
     if (locked || !undo) return
+    conversation.current = ''
     history(undo.turns)
     write(undo.input)
     setSystem(undo.system)
@@ -244,6 +256,7 @@ export function Play() {
     if (!t.models.length || !t.models.every((id) => list.some((x) => x.id === id)))
       return note('当前密钥无法使用这份收藏的模型，请先切换密钥。', true)
     remember()
+    conversation.current = ''
     history(t.turns)
     write('')
     setSystem('')
@@ -372,6 +385,7 @@ export function Play() {
     return { project: s.project, key: active?.id, request }
   }
   const guards = (model: Model, quote?: Quote): Record<string, string> => ({
+    ...sessionHeader(),
     'x-niceapi-preference': policy,
     'x-niceapi-price-version': String(quote?.price_version || model.priceId),
     ...(quote || s.user?.role !== 'admin'
@@ -819,6 +833,13 @@ export function Play() {
                     {q.model}
                     {q.agreement ? ' · ' + q.agreement.label + ' ' + q.agreement.bps / 100 + '%' : ''} ·
                     预留上限 ${q.reserve}
+                    {q.session_route &&
+                      !issue(q) &&
+                      (['optimal', 'reused'].includes(q.session_route)
+                        ? ' · 预计沿用线路'
+                        : q.session_route === 'new'
+                          ? ''
+                          : ' · 重新选路')}
                   </span>
                   <Label tone={issue(q) ? 'orange' : 'green'}>
                     {issue(q) ||

@@ -139,6 +139,44 @@
   border: 1px solid var(--blue-br);
   border-radius: 14px;
 }
+.route-memory {
+  display: grid;
+  gap: 13px;
+  background: var(--blue-low);
+  border-radius: 12px;
+  margin-top: 6px;
+  padding: 14px 16px;
+}
+.route-memory p,
+.route-last small {
+  line-height: 1.6;
+  font-size: 12px;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+.route-memory code {
+  color: var(--blue-ink);
+  white-space: nowrap;
+}
+.route-last {
+  display: grid;
+  align-items: center;
+  grid-template-columns: max-content minmax(140px, 1fr) minmax(0, 1.5fr);
+  gap: 10px;
+  margin: 0 19px 14px;
+  font-size: 13px;
+  color: var(--ink);
+}
+@media (max-width: 680px) {
+  .route-last {
+    grid-template-columns: max-content minmax(0, 1fr);
+    margin-inline: 14px;
+    gap: 8px;
+  }
+  .route-last small {
+    grid-column: 1/-1;
+  }
+}
 .route-realtime {
   margin: 0 18px 12px;
 }

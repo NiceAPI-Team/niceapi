@@ -2,7 +2,7 @@
 <h1 align="center">NiceAPI</h1>
 <p align="center"><strong>让每一次调用，都更好。</strong><br>给个人、团队和平台运营者的自托管 AI 网关</p>
 <p align="center">
-  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.2"><strong>下载 Rust 测试版</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.3"><strong>下载 Rust 测试版</strong></a> &nbsp;·&nbsp;
   <a href="#快速体验">本机演示</a> &nbsp;·&nbsp;
   <a href="#接入自己的模型">接入模型</a> &nbsp;·&nbsp;
   <a href="docs/api.md">接口手册</a> &nbsp;·&nbsp;
@@ -17,13 +17,13 @@
   <img src="brand/rust/home.png" width="100%" alt="NiceAPI 首页与交互式路由演示">
 </picture>
 
-<p align="center"><a href="brand/rust/work.png">工作台</a> · <a href="brand/rust/rank.png">项目模型榜</a> · <a href="brand/rust/compare.png">模型对比</a> · <a href="brand/rust/studio.png">并排对话</a> · <a href="brand/rust/search.png">快捷搜索</a> · <a href="brand/rust/wallet.png">钱包</a> · <a href="brand/rust/admin.png">运营总览</a> · <a href="brand/rust/routing.png">选线预演</a> · <a href="brand/rust/agreement.png">项目协议价</a></p>
+<p align="center"><a href="brand/rust/work.png">工作台</a> · <a href="brand/rust/rank.png">项目模型榜</a> · <a href="brand/rust/compare.png">模型对比</a> · <a href="brand/rust/studio.png">并排对话</a> · <a href="brand/rust/search.png">快捷搜索</a> · <a href="brand/rust/wallet.png">钱包</a> · <a href="brand/rust/admin.png">运营总览</a> · <a href="brand/rust/routing.png">选线预演</a> · <a href="brand/rust/agreement.png">项目协议价</a> · <a href="brand/rust/convert.png">单价换算</a></p>
 
-> **v0.3.0-alpha.2** 适合单机试用和小范围内测。Rust 程序内置网页与 SQLite，解压即可启动。请使用独立数据目录，先核对上游兼容性和账单。旧版用户从[升级步骤](docs/rust.md#从旧版升级)开始。
+> **v0.3.0-alpha.3** 适合单机试用和小范围内测。Rust 程序内置网页与 SQLite，解压即可启动。请使用独立数据目录，先核对上游兼容性和账单。旧版用户从[升级步骤](docs/rust.md#从旧版升级)开始。
 
 ## 快速体验
 
-在 [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.2) 选择对应架构，按[下载指南](docs/releases.md)核对 `SHA256SUMS`，完整解压。浏览器打开 [127.0.0.1:4198](http://127.0.0.1:4198/)，点击「登录」选择体验身份。
+在 [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.3) 选择对应架构，按[下载指南](docs/releases.md)核对 `SHA256SUMS`，完整解压。浏览器打开 [127.0.0.1:4198](http://127.0.0.1:4198/)，点击「登录」选择体验身份。
 
 | 平台 | 安装包 | 本机演示 | 独立实例 |
 | --- | --- | --- | --- |
@@ -33,11 +33,12 @@
 
 演示使用本机模拟上游和内存数据库，按 Ctrl+C 退出后清空。本机其他用户也能以管理员身份进入。请勿使用真实凭据或将演示端口开放给他人。
 
-### 试用时可以从三个问题开始
+### 试用时可以从四个问题开始
 
 1. **短回答和长回答，该选同一个模型吗？** 以个人身份打开「模型广场」，查看项目实测，改变输出长度。先比较预计耗时和费用，再进入[双栏对话](brand/rust/studio.png)。按 `Ctrl + K` 或 `⌘ K` 搜索模型，到「复制模型名」按回车。工作台可以复制根地址或完整调用地址，接入检查不发推理请求。
-2. **某个项目为什么变慢了？** 以管理员身份在「运营总览」从项目追到模型和线路，展开重试记录与收据。在「智能路由」拖动预演上限，比较短问答与长文的预计耗时，再模拟首选线路不可用。模拟不会改动实际配置。
+2. **某个项目为什么变慢了？** 以管理员身份在「运营总览」从项目追到模型和线路，展开重试记录与收据。在「智能路由」拖动预演上限，比较短问答与长文的预计耗时，再模拟首选线路不可用。可指定上次使用的线路，预演[何时沿用、何时切换](docs/operations.md#同一会话优先沿用线路)。
 3. **给一个团队优惠，会影响其他项目吗？** 在「定价中心」试算[缓存、分时、长上下文和服务档位](docs/pricing.md)。预览[项目协议价](brand/rust/agreement.png)，检查历史费用和成本缺口后再确认。也可[对比 OpenRouter 与 LiteLLM 报价](docs/price-sync.md)，或[按采购成本加价、粘贴表格](docs/price-bulk.md)。
+4. **采购报价按人民币每千 tokens，应该怎样填？** 在「单价换算」选择币种、单位和汇率，再按目标毛利率或成本加价率生成美元单价。[查看换算示例](docs/price-convert.md)
 
 切换到团队成员或只读身份查看不同的项目、权限和账单。试用数据来自本机模拟，实际站点的项目统计只使用自己的请求样本。
 
@@ -84,8 +85,8 @@ docker compose logs gateway
 | --- | --- |
 | 版本速览 | [新版工作流](docs/gateway-alpha3.md) · [功能对照与已知差距](docs/coverage.md) |
 | 开发接入 | [HTTP、Responses WebSocket、Messages 与 Gemini](docs/api.md) · [Realtime 语音会话](docs/realtime.md) · [媒体与视频](docs/tasks.md) · [JSONL 批处理](docs/batches.md) |
-| 运营与路由 | [学习常用输出长度](docs/operations.md#智能选路) · [线路观测](docs/operations.md#主动实测) · [上游余额](docs/vendor-balances.md) · [渠道管理和请求规则](docs/extensions.md) · [运行诊断](docs/diagnostics.md) |
-| 个人与团队 | [个人空间、签到与邀请](docs/workspace.md) · [提醒](docs/site-reminders.md) · [站点与公告](docs/site.md) · [注册与身份](docs/identity.md) · [报表凭据](docs/identity-automation.md) |
+| 运营与路由 | [学习常用输出长度](docs/operations.md#智能选路) · [线路观测](docs/operations.md#主动实测) · [站外状态](docs/status-external.md) · [上游余额](docs/vendor-balances.md) · [渠道管理和请求规则](docs/extensions.md) · [运行诊断](docs/diagnostics.md) |
+| 个人与团队 | [个人空间、签到与邀请](docs/workspace.md) · [密钥用量](docs/key-usage.md) · [查询页预览](brand/rust/usage.png) · [提醒](docs/site-reminders.md) · [站点与公告](docs/site.md) · [注册与身份](docs/identity.md) · [报表凭据](docs/identity-automation.md) |
 | 计价与资金 | [集中定价](docs/pricing.md) · [导入公开报价](docs/price-sync.md) · [批量调价](docs/price-bulk.md) · [套餐](docs/subscriptions.md) · [钱包与复核](docs/finance.md) · [用量退款](docs/insights.md) |
 | 迁入与恢复 | [旧版 NiceAPI](docs/rust.md) · [New API](docs/migration.md) · [备份、验证和恢复](docs/backup.md) |
 
@@ -105,7 +106,8 @@ npm run check:rust -- --release
 ./target/release/niceapi --demo
 ```
 
-`npm run check:rust` 检查生成文件、类型、前端构建、格式、Clippy、Rust 单元测试和启动真实进程的接口测试。Windows 使用 `.\target\release\niceapi.exe --demo`。更多命令见[开发说明](CONTRIBUTING.md)。
+`npm run check:rust` 检查生成文件、类型、前端构建、格式、Clippy、Rust 单元测试和启动真实进程的接口测试。Windows 使用 `.\target\release
+iceapi.exe --demo`。更多命令见[开发说明](CONTRIBUTING.md)。
 
 旧的 Node 实现保留在 `src/` 和 `public/`，`npm start`、`npm test` 和根目录 `package.json` 的版本仍对应 [v0.1.0-alpha.2](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.1.0-alpha.2)。Rust 发行版本以 [Cargo.toml](Cargo.toml) 为准。
 

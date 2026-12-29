@@ -24,10 +24,11 @@ export const publicNav: Record<string, string> = {
   models: '模型广场',
   plugins: '插件中心',
   docs: '开发文档',
+  quota: '密钥用量',
   status: '服务状态',
 }
 export function PublicHeader() {
-  const { go, s, role, base, pop, access, workspace, navOpen, setNav, session } = useSite()
+  const { go, s, role, base, pop, workspace, navOpen, setNav, session } = useSite()
   const pages = Object.entries(publicNav).filter(([k]) =>
     k === 'status'
       ? s.settings.showStatus
@@ -71,14 +72,9 @@ export function PublicHeader() {
               </B>
             </>
           ) : (
-            <>
-              <B variant="ghost" onClick={() => pop('login')}>
-                {session.setup ? '初始化' : '登录'}
-              </B>
-              <B end={ArrowUpRight} onClick={() => access('home')}>
-                {session.demo ? '体验工作台' : '进入控制台'}
-              </B>
-            </>
+            <B end={ArrowUpRight} onClick={() => pop('login')}>
+              {session.setup ? '初始化' : '登录'}
+            </B>
           )}
           <IconBtn
             label={navOpen ? '收起导航' : '展开导航'}
