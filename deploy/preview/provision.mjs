@@ -34,7 +34,7 @@ export async function provision(url,upstream,setup,secrets,cloud,includeGeneral,
     noKey:true,parallel:3,timeout:25,limits:{rpm:45,tpm:64000}})
   await admin('models/publish',{models:[{
     name:id,kind:'chat',rate:{mode:'free'},maxOutput:limits.output,
-    tuning:{allowPreference:true,explore:0},policy:'adaptive',
+    tuning:{allowPreference:true,learnOutput:true,explore:0},policy:'adaptive',
     lanes:[{channel:lane.id,upstream:id,dialect:'chat',cost:{mode:'free'},constraints:{messagesViaChat:true,output:limits.output,exclude:['vision','audio','tools','structured']}}]
   }]})
   await admin('models/card',{name:id,version:0,logo:'mark',vendor:'NiceAPI',description:'NiceAPI 中文使用问答与简单算术。适合熟悉接入流程，每轮最多输入 4096 个字符。',tags:['使用问答','简单算术','纯文本']})
@@ -44,7 +44,7 @@ export async function provision(url,upstream,setup,secrets,cloud,includeGeneral,
       noKey:true,parallel:2,timeout:220,limits:{rpm:15,tpm:24000}})
     await admin('models/publish',{models:[{
       name:general,kind:'chat',rate:{mode:'free'},maxOutput:limit,attempts:1,policy:'adaptive',
-      tuning:{allowPreference:true,context:2048,firstContentMs:120000,explore:0},
+      tuning:{allowPreference:true,learnOutput:true,context:2048,firstContentMs:120000,explore:0},
       lanes:[{channel:llm.id,upstream:general,dialect:'chat',cost:{mode:'free'},
         constraints:{messagesViaChat:true,context:2048,output:limit,exclude:['vision','audio','tools','structured']}}]
     }]})
@@ -64,9 +64,13 @@ export async function provision(url,upstream,setup,secrets,cloud,includeGeneral,
   for(const spec of specs) ids.push((await admin('keys',spec)).id)
   await admin('homepage',{version:0,published:true,models,name:'NiceAPI',intro:'让每一次调用，都更好',
     description:'在一个工作台接入模型、对比表现、核对用量。让个人开发和团队协作更简单。',
-    links:{help:'https://github.com/NiceAPI-Team/niceapi/blob/main/docs/api.md',support:'https://github.com/NiceAPI-Team/niceapi/releases'},
-    notices:[{scope:'all',title:includeGeneral?'新版体验站 · 两款模型免费试用':'NiceAPI 体验站',action:'help',
-      text:(includeGeneral?'工作台可一键复制接口地址和模型名，在模型体验中试试双栏对比。':'使用 NiceMini 试试中文问答和简单算术。')+' 本站仅用于测试，免费主机休眠后可能回到升级快照。请勿输入敏感内容。'}]})
+    links:{help:'https://github.com/NiceAPI-Team/niceapi/blob/v0.3.0-alpha.2/docs/api.md',support:'https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.2'},
+    notices:[
+      {scope:'all',title:includeGeneral?'两款文本模型免费试用':'NiceAPI 体验站',action:'help',
+       text:(includeGeneral?'在模型广场复制接入信息，或在模型体验并排比较回答。':'使用 NiceMini 试试中文问答和简单算术。')+' 测试站休眠后可能回到升级快照，原访问密钥可能失效。请勿输入敏感内容。'},
+      {scope:'admin',title:'新功能 · 路由预演与报价核对',action:'support',
+       text:'打开智能路由，调整输出长度看预计耗时。本站每个模型各有一条线路，自动切换需同一模型有多条可用线路。在定价中心可先比较公开报价，退出预览不会改动原价。'}
+    ]})
   await admin('logout',{})
   return ids
 }
