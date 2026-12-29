@@ -51,6 +51,7 @@ const endpoints: Record<string, string> = {
   completion: 'Completions',
   countMessages: 'Messages 计数',
   countResponses: 'Responses 计数',
+  compactResponses: 'Responses 上下文压缩',
   countGenerate: 'Gemini 计数',
 }
 type Kind =
@@ -259,6 +260,7 @@ function available(m: Model): Record<string, string> {
       : m.kind === 'responses'
         ? ['responses']
         : ['chat', 'messages', 'responses', 'generate']
+  if (m.tuning?.allowCompact || m.endpoints?.includes('compactResponses')) ids.push('compactResponses')
   if (m.nativeCount && m.kind !== 'completion')
     ids.push(
       ...(m.kind === 'responses' ? ['countResponses'] : ['countMessages', 'countResponses', 'countGenerate']),
@@ -270,7 +272,7 @@ function demoBody(ep: string, model: string) {
   const body =
     ep === 'countMessages'
       ? { model, messages: [message] }
-      : ep === 'responses' || ep === 'countResponses'
+      : ep === 'responses' || ep === 'countResponses' || ep === 'compactResponses'
         ? { model, input: message.content, ...(ep === 'responses' ? { max_output_tokens: 96 } : {}) }
         : ep === 'completion'
           ? { model, prompt: message.content, max_tokens: 96 }

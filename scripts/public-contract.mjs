@@ -104,6 +104,24 @@ export async function publicContract(t, s, chat, hidden, refundFirst) {
   const response = await run('responses', { ...input, store: true })
   await run('forgetResponse', { id: response.id })
   await run('countResponses', input)
+  if (operations.has('compactResponses')) {
+    const reply = await run('compactResponses', input)
+    assert.equal(reply.output[0].type, 'compaction')
+    await run('engineEmbedding', { input: 'sample' }, {}, { alias: 'embedding' })
+    // These providers have fixed public destinations. Never issue paid requests in CI.
+    // Check both contracts, and verify that no matching grant fails closed at the gateway.
+    for (const [id, body, result] of [
+      ['toolsSearch', { query: 'public docs', count: 2 }, { type: 'text', results: [] }],
+      ['toolsFetch', { url: 'https://www.rust-lang.org/' }, { title: 'Example', content: 'Test' }],
+    ]) {
+      const { op } = operations.get(id)
+      check(op.requestBody.content['application/json'].schema, body, id + ' input')
+      check(op.responses[200].content['application/json'].schema, result, id + ' sample')
+      const denied = await run(id, body, {}, {}, 404)
+      assert.equal(denied.error.code, 'model_not_found')
+      completed.add(id)
+    }
+  }
   // The legacy Node API only exposes HTTP. Exercise the upgrade whenever advertised.
   const socket = operations.get('connectResponseSocket')
   if (socket) {

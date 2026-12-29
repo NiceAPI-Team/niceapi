@@ -1,7 +1,7 @@
-import type { Model } from './data'
+import type { Model, Rate } from './data'
 import type { adjustment } from './price-convert-data'
 
-export const sources = { openrouter: 'OpenRouter', litellm: 'LiteLLM' }
+export const sources = { openrouter: 'OpenRouter', litellm: 'LiteLLM', newapi: 'New API' }
 export type Source = keyof typeof sources
 export const byteLimit = 8 * 1024 * 1024
 const unit = 'USD/1M tokens'
@@ -9,7 +9,7 @@ const format = 'niceapi-quotes-v1'
 const fields = ['input', 'output', 'read', 'write', 'write1h'] as const
 type Field = (typeof fields)[number]
 type ObjectMap = Record<string, unknown>
-type Price = Partial<Record<Field, string>>
+type Price = Partial<Record<Field | 'each' | 'write30m' | 'write12h', string>>
 const labels = {
   dynamic: '动态定价',
   precision: '单价无效或精度超限',
@@ -18,13 +18,34 @@ const labels = {
   cachePrecision: '缓存单价无效或精度超限，保留原价',
   missingAlias: '别名无有效目标',
   other: '非标准文本计费',
+  unavailable: '未定价或缺少必要单价',
+  unknownMode: '计费单位或模式待核对',
+  fallback: '疑似缺省倍率 37.5，请核对真实报价',
+  groupMismatch: '所选组不可用或启用范围缺失',
+  expression: '含计费表达式，需人工迁入',
+  plugin: '插件计费，需核对任务单位',
+  media: '含音频或图片倍率，需单独核对',
+  fixedFirst: '同时有按量字段，按次价优先',
 }
 type Flag = keyof typeof labels
-export type Quote = Price & { id: string; flags: Flag[]; embedding: boolean; aliasOf?: string }
-export type Catalog = { source: Source; items: Quote[]; skipped: number }
+export type Quote = Price & {
+  id: string
+  flags: Flag[]
+  embedding: boolean
+  aliasOf?: string
+  fixed?: boolean
+  purpose?: 'text' | 'embedding' | 'rerank'
+}
+export type Catalog = {
+  source: Source
+  items: Quote[]
+  skipped: number
+  migration?: Migration
+  basis?: { name: string; ratio: string; quota: string; kind: Migration['kind'] }
+}
 type Local = Pick<Model, 'name' | 'kind' | 'lanes' | 'rate' | 'version' | 'priceId'>
 const object = (v: unknown): v is ObjectMap => !!v && typeof v === 'object' && !Array.isArray(v)
-const invalid = '只接受 OpenRouter /models、LiteLLM 价格目录或 NiceAPI 报价快照。'
+const invalid = '只接受 OpenRouter、LiteLLM、New API 公开报价或 NiceAPI 报价快照。'
 const sensitive = '文件疑似包含密钥或连接配置。请先删除敏感内容，只导入公开报价。'
 const credential =
   /^(?:token|key|auth|bearer|(?:.*[_-])?(?:api[-_]?key|secret|secret[-_]?key|password|passwd|(?:auth|access|refresh|id|bearer|authorization)[-_]?token|(?:private|access)[-_]?key(?:[-_]?id)?|credentials?|authorization|api[-_]?base|base[-_]?url|headers?|cookie|litellm_params|model_list))$/i
@@ -55,14 +76,25 @@ function parse(text: string): ObjectMap {
       }
       if (stack.length > 32) throw new Error(invalid)
     }
-    const raw: unknown = JSON.parse(
-      text.replace(/^\uFEFF/, ''),
-      (_key: string, v: unknown, context?: { source?: string }) => {
-        if (typeof v === 'string' && privateValue.test(v)) throw new Error(sensitive)
-        if (typeof v === 'number') return context?.source ?? String(v)
-        return v
-      },
-    )
+    const source = text.replace(/^\uFEFF/, '')
+    let legacy = false
+    let raw: unknown = JSON.parse(source, (_key: string, v: unknown, context?: { source?: string }) => {
+      if (typeof v === 'string' && privateValue.test(v)) throw new Error(sensitive)
+      if (typeof v === 'number') {
+        if (!context?.source) legacy = true
+        return context?.source
+      }
+      return v
+    })
+    // Legacy revivers cannot expose the source token. The payload is already
+    // valid JSON, so quote number literals outside strings without converting
+    // them to binary floats, including underflow and long decimal fractions.
+    if (legacy)
+      raw = JSON.parse(
+        source.replace(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?/g, (t) =>
+          t.startsWith('"') ? t : '"' + t + '"',
+        ),
+      )
     if (object(raw)) return raw
     throw new Error(invalid)
   } catch (error) {
@@ -183,9 +215,297 @@ function validId(id: unknown): id is string {
   )
 }
 
-export function parseCatalog(text: string, expected?: Source): Catalog {
+// New API's public responses contain ratios and per-request prices. Resolve
+// those only after the operator has selected a price basis. Do not retain
+// arbitrary metadata, billing expressions or executable provider rules.
+type Ratio = { n: bigint; d: bigint }
+type MigratingRow = {
+  id: string
+  flags: Flag[]
+  fixed: boolean
+  groups?: string[]
+  purpose?: Quote['purpose']
+  embedding: boolean
+  base?: Ratio
+  output?: Ratio
+  read?: Ratio
+  write?: Ratio
+}
+type Migration = {
+  kind: 'pricing' | 'ratio_config'
+  groups: { name: string; ratio: string }[]
+  rows: MigratingRow[]
+}
+export type Basis = { quota: string; group: string; custom?: string }
+const rateKeys = [
+  'model_ratio',
+  'completion_ratio',
+  'cache_ratio',
+  'create_cache_ratio',
+  'model_price',
+  'billing_mode',
+  'billing_expr',
+  'image_ratio',
+  'audio_ratio',
+  'audio_completion_ratio',
+]
+const knownPricing = new Set([
+  ...rateKeys,
+  'quota_type',
+  'price_unavailable',
+  'pricing_version',
+  'ordinary_pricing',
+  'ordinary_pricing_groups',
+  'billing_plugin_usage_schemas',
+  'billing_plugin_variants',
+  'billing_usage_schema',
+  'billing_usage_examples',
+  'plugin_billing_expr',
+])
+const supported = new Set([
+  'openai',
+  'openai-response',
+  'openai-response-compact',
+  'anthropic',
+  'gemini',
+  'embeddings',
+  'jina-rerank',
+])
+const factorOne = { n: 1n, d: 1n }
+function ratio(raw: unknown): Ratio | undefined {
+  if (typeof raw !== 'string' || raw.length > 56) return
+  const match = /^(0|[1-9]\d{0,17})(?:\.(\d{1,30}))?(?:[eE]([+-]?\d{1,2}))?$/.exec(raw)
+  if (!match) return
+  const tail = match[2] || ''
+  const shift = Number(match[3] || 0) - tail.length
+  if (Math.abs(shift) > 42) return
+  const digits = BigInt(match[1] + tail)
+  return shift < 0 ? { n: digits, d: 10n ** BigInt(-shift) } : { n: digits * 10n ** BigInt(shift), d: 1n }
+}
+function nonempty(value: unknown) {
+  if (value == null || value === '') return false
+  if (Array.isArray(value)) return !!value.length
+  return !object(value) || !!Object.keys(value).length
+}
+function migrationInput(raw: ObjectMap): Catalog | null {
+  const list =
+    Array.isArray(raw.data) && raw.data.some((r) => object(r) && Object.hasOwn(r, 'model_name'))
+      ? raw.data
+      : null
+  const maps = object(raw.data) ? raw.data : raw
+  if (!list && !['model_ratio', 'model_price', 'billing_mode', 'billing_expr'].some((k) => object(maps[k])))
+    return null
+  if (raw.success !== undefined && raw.success !== true) throw new Error('源站未返回成功的公开报价。')
+  if ((raw.currency && raw.currency !== 'USD') || raw.unit || raw.format || raw.quota_per_unit != null)
+    throw new Error('此文件声明了非标准单位或额度，请核实源站计价口径。')
+  const groups: Migration['groups'] = []
+  if (raw.group_ratio != null) {
+    if (!object(raw.group_ratio)) throw new Error('分组倍率格式无效。')
+    for (const [name, r] of Object.entries(raw.group_ratio)) {
+      if (!validId(name) || name.length > 80 || groups.length >= 500)
+        throw new Error('请检查报价中的分组名称或数量。')
+      if (!ratio(r) || typeof r !== 'string') throw new Error('发现缺少或无效的分组倍率，请核对源站文件。')
+      if (name !== 'auto' && (!object(raw.usable_group) || Object.hasOwn(raw.usable_group, name)))
+        groups.push({ name, ratio: r })
+    }
+  }
+  const rows: MigratingRow[] = []
+  const names = new Set<string>()
+  const add = (id: unknown, row: ObjectMap) => {
+    if (!validId(id) || rows.length >= 20000) throw new Error('请检查 New API 的模型名称与数量。')
+    if (names.has(id)) throw new Error('报价中有重复模型 ID，请先去重。')
+    names.add(id)
+    const flags = new Set<Flag>()
+    const fixed = list ? row.quota_type === '1' : Object.hasOwn(row, 'model_price')
+    if (
+      (row.price_unavailable !== undefined && row.price_unavailable !== false) ||
+      row.ordinary_pricing === false
+    )
+      flags.add('unavailable')
+    if (list && row.quota_type !== '0' && row.quota_type !== '1') flags.add('unknownMode')
+    if (
+      (row.billing_mode != null && row.billing_mode !== '' && row.billing_mode !== 'ratio') ||
+      nonempty(row.billing_expr)
+    )
+      flags.add('expression')
+    if (
+      Object.entries(row).some(
+        ([k, v]) =>
+          (k.startsWith('billing_plugin') || k.startsWith('billing_usage') || k === 'plugin_billing_expr') &&
+          nonempty(v),
+      )
+    )
+      flags.add('plugin')
+    if (
+      (row.currency && row.currency !== 'USD') ||
+      row.unit ||
+      row.quota_per_unit != null ||
+      Object.keys(row).some(
+        (k) =>
+          !knownPricing.has(k) &&
+          /(?:^|_)(?:ratio|price|pricing|cost|quota|fee|multiplier|surcharge|billing|expr|cache|discount|tier|tiers)(?:_|$)/i.test(
+            k,
+          ),
+      )
+    )
+      flags.add('unknownMode')
+    // Media model names can carry per-image, duration or task multipliers
+    // even on an otherwise ordinary compatibility endpoint.
+    if (
+      /(?:^|[-_/.])(?:dall-e|imagen|flux|(?:gpt|qwen|z)-image|wanx?\d[\d.]*-(?:image|t2i)|sora|midjourney|tts|whisper)(?:[-_/.]|$)/i.test(
+        id,
+      )
+    )
+      flags.add('other')
+    const endpoints = row.supported_endpoint_types
+    if (endpoints != null && (!Array.isArray(endpoints) || endpoints.some((e) => !supported.has(e))))
+      flags.add('other')
+    if (['image_ratio', 'audio_ratio', 'audio_completion_ratio'].some((k) => row[k] != null))
+      flags.add('media')
+    const purposes = new Set(
+      Array.isArray(endpoints)
+        ? endpoints.map((e) =>
+            e === 'embeddings'
+              ? ('embedding' as const)
+              : e === 'jina-rerank'
+                ? ('rerank' as const)
+                : ('text' as const),
+          )
+        : [],
+    )
+    if (purposes.size > 1) flags.add('other')
+    const [purpose] = purposes
+    const embedding = purpose === 'embedding'
+    const enabled = row.enable_groups
+    let access = Array.isArray(enabled) && enabled.every(validId) ? enabled : undefined
+    if (enabled !== undefined && !access?.length) flags.add('groupMismatch')
+    const ordinary = row.ordinary_pricing_groups
+    if (ordinary !== undefined) {
+      if (!Array.isArray(ordinary) || !ordinary.every(validId) || !ordinary.length) flags.add('groupMismatch')
+      else if (!ordinary.includes('all')) {
+        access = access?.includes('all') ? ordinary : access?.filter((name) => ordinary.includes(name))
+        if (!access?.length) flags.add('groupMismatch')
+      }
+    }
+    const base = ratio(fixed ? row.model_price : row.model_ratio)
+    const output = ratio(row.completion_ratio)
+    if ((!base || (!fixed && !output)) && !flags.has('expression') && !flags.has('plugin'))
+      flags.add('unavailable')
+    if (list && !fixed && base && base.n * 2n === base.d * 75n) flags.add('fallback')
+    if (!fixed && row.model_price != null && ratio(row.model_price)?.n !== 0n) flags.add('unknownMode')
+    if (fixed && !list && row.model_ratio != null) flags.add('fixedFirst')
+    const read = ratio(row.cache_ratio),
+      write = ratio(row.create_cache_ratio)
+    if (!fixed && !flags.size) {
+      if ((row.cache_ratio != null && !read) || (row.create_cache_ratio != null && !write))
+        flags.add('cachePrecision')
+      if (!read || !write) flags.add('cache')
+    }
+    rows.push({ id, flags: [...flags], fixed, groups: access, purpose, embedding, base, output, read, write })
+  }
+  if (list) {
+    for (const item of list) {
+      if (!object(item) || item.pricing != null) throw new Error('报价来源混用，请分开导入。')
+      add(item.model_name, item)
+    }
+  } else {
+    const dict = new Map<string, ObjectMap>()
+    if (
+      Object.keys(maps).some(
+        (k) => !rateKeys.includes(k) && /(ratio|billing|price|cost|expr|quota|group)/i.test(k),
+      )
+    )
+      throw new Error('倍率目录包含未知计费字段，请改用公开 pricing 响应。')
+    for (const key of rateKeys) {
+      const map = maps[key]
+      if (map == null) continue
+      if (!object(map)) throw new Error('倍率目录应按模型名称列出各项倍率。')
+      for (const [id, value] of Object.entries(map)) {
+        const row = dict.get(id) || {}
+        row[key] = value
+        dict.set(id, row)
+        if (dict.size > 20000) throw new Error('模型数量超过 20,000。')
+      }
+    }
+    for (const [id, row] of dict) add(id, row)
+  }
+  if (!rows.length) throw new Error('未找到可核对的模型报价。')
+  return {
+    source: 'newapi',
+    items: [],
+    skipped: 0,
+    migration: { kind: list ? 'pricing' : 'ratio_config', rows, groups },
+  }
+}
+
+export function migrateCatalog(catalog: Catalog, basis: Basis): Catalog {
+  const m = catalog.migration
+  if (!m) throw new Error('请选择 New API 公开报价。')
+  const quota = ratio(basis.quota)
+  if (!quota?.n || quota.n > 1_000_000_000_000n * quota.d)
+    throw new Error('每美元额度须大于 0，且不超过 1 万亿。')
+  const selected = m.groups.find((g) => 'g:' + g.name === basis.group)
+  const manual = basis.group === 'custom' && m.kind === 'ratio_config'
+  const value = selected?.ratio ?? (manual ? basis.custom : basis.group === 'base' ? '1' : undefined)
+  if ((value?.length || 0) + basis.quota.length > 72)
+    throw new Error('请简化每美元额度或组倍率的十进制表示。')
+  const multiplier = ratio(value)
+  if (!multiplier) throw new Error('请明确选择计价口径，并核对分组倍率。')
+  const items = m.rows.map((r): Quote => {
+    const flags = [...r.flags]
+    if (
+      selected &&
+      m.kind === 'pricing' &&
+      !r.groups?.some((g) => g === 'all' || g === selected.name) &&
+      !flags.includes('groupMismatch')
+    )
+      flags.push('groupMismatch')
+    const q: Quote = { id: r.id, embedding: r.embedding, flags, fixed: r.fixed, purpose: r.purpose }
+    if (!r.base || flags.some((flag) => !['cache', 'cachePrecision', 'fixedFirst'].includes(flag))) return q
+    const n = r.base.n * multiplier.n * (r.fixed ? 1n : 1_000_000n * quota.d)
+    const d = r.base.d * multiplier.d * (r.fixed ? 1n : quota.n)
+    function exact(rate: Ratio, cache = false, ttl = factorOne) {
+      const num = n * rate.n * ttl.n * 1_000_000n,
+        den = d * rate.d * ttl.d
+      if (num % den || num > max * den) {
+        const flag = cache ? 'cachePrecision' : 'precision'
+        if (!flags.includes(flag)) flags.push(flag)
+        return undefined
+      }
+      return decimal(num / den)
+    }
+    if (r.fixed) q.each = exact(factorOne)
+    else {
+      q.input = exact(factorOne)
+      if (r.output) q.output = exact(r.output)
+      if (r.read) q.read = exact(r.read, true)
+      if (r.write) {
+        q.write = exact(r.write, true)
+        if (/claude/i.test(r.id)) q.write1h = exact(r.write, true, { n: 8n, d: 5n })
+        else if (/gpt/i.test(r.id)) {
+          q.write30m = q.write
+          q.write12h = exact(r.write, true, { n: 2n, d: 1n })
+        }
+      }
+    }
+    return q
+  })
+  const name = selected?.name || (manual ? '手填' : '原始价')
+  return {
+    source: 'newapi',
+    items,
+    skipped: 0,
+    basis: { name, ratio: value!, quota: basis.quota, kind: m.kind },
+  }
+}
+
+export function parseCatalog(text: string, expected?: Exclude<Source, 'newapi'>): Catalog {
   const raw = parse(text)
   const snapshot = raw.format === format
+  if (!snapshot && !expected) {
+    const migration = migrationInput(raw)
+    if (migration) return migration
+  }
   const source = snapshot ? raw.source : Array.isArray(raw.data) ? 'openrouter' : 'litellm'
   if ((source !== 'litellm' && source !== 'openrouter') || (expected && (expected !== source || snapshot)))
     throw new Error(invalid)
@@ -252,33 +572,64 @@ export function parseCatalog(text: string, expected?: Source): Catalog {
   return { source, items, skipped }
 }
 export function snapshot(catalog: Catalog) {
+  if (catalog.source === 'newapi') throw new Error('离线迁入的报价不生成公开快照。')
   return JSON.stringify({ format, source: catalog.source, unit, items: catalog.items }, null, 2)
 }
 export function warnings(q: Quote) {
   return [
     ...(q.aliasOf ? ['别名 → ' + q.aliasOf] : []),
     ...q.flags.map((f) => labels[f]),
-    ...(!q.input || !q.output ? ['缺少输入或输出价'] : []),
+    ...(q.fixed === undefined && (!q.input || !q.output) ? ['缺少输入或输出价'] : []),
+    ...(q.each === '0' || (q.input === '0' && q.output === '0') ? ['零价，仅试算'] : []),
   ]
 }
-export function canEstimate(q: Quote): q is Quote & { input: string; output: string } {
-  return (
-    !!q.input && !!q.output && !q.flags.some((f) => f === 'precision' || f === 'dynamic' || f === 'other')
-  )
+export function canEstimate(q: Quote) {
+  if (q.fixed) return !!q.each && q.flags.every((f) => f === 'fixedFirst')
+  return !!q.input && !!q.output && q.flags.every((f) => ['cache', 'cachePrecision', 'special'].includes(f))
 }
 // Keep the exact adjustment ratio. A rounded markup cannot represent many target margins.
 type Factor = bigint | ReturnType<typeof adjustment>
-export function suggestion(q: Quote, factor: Factor) {
+const cacheNames = {
+  read: '读取',
+  write: '短写',
+  write1h: '1 小时',
+  write30m: '30 分钟',
+  write12h: '12 小时',
+}
+const cacheKeys = Object.keys(cacheNames) as (keyof typeof cacheNames)[]
+export function suggestion(q: Quote, factor: Factor, cache = false): Price | null {
   if (!canEstimate(q) || factor === null) return null
   const { n, d } = typeof factor === 'bigint' ? { n: 10000n + factor, d: 10000n } : factor
   if (n < 10000n || n > 1_010_000n || d < 1n || d > 10000n || (d !== 10000n && n !== 10000n)) return null
-  const apply = (s: string) => (scaled(s, 6) * n + d - 1n) / d
-  const input = apply(q.input),
-    output = apply(q.output)
-  if (input > max || output > max) return null
-  return { input: decimal(input), output: decimal(output) }
+  const next: Price = {}
+  const keys: (keyof Price)[] = q.fixed ? ['each'] : ['input', 'output']
+  if (cache && q.fixed === false) {
+    if (q.flags.includes('cachePrecision')) return null
+    keys.push(...cacheKeys)
+  }
+  for (const key of keys) {
+    const value = q[key]
+    if (!value) continue
+    const rated = (scaled(value, 6) * n + d - 1n) / d
+    if (rated > max) return null
+    next[key] = decimal(rated)
+  }
+  return next
 }
-
+function mergePrice(rate: Rate, prices: Price): Rate {
+  const { write30m, write12h, ...base } = prices
+  if (!write30m && !write12h) return { ...rate, ...base }
+  return {
+    ...rate,
+    ...base,
+    extra: { ...rate.extra, ...(write30m ? { write30m } : {}), ...(write12h ? { write12h } : {}) },
+  }
+}
+export function trialRate(q: Quote, factor: Factor) {
+  const next = suggestion(q, factor, true)
+  if (!next || next.each === '0' || (next.input === '0' && next.output === '0')) return null
+  return mergePrice({ mode: q.fixed ? 'request' : 'tokens' }, next)
+}
 export function matchQuote(model: Local, prices: Map<string, Quote>, manual?: string) {
   if (manual) return { quote: prices.get(manual), via: '手动指定' }
   const ids = [model.name, ...(model.lanes || []).filter((l) => l.weight > 0).map((l) => l.upstream)]
@@ -286,39 +637,65 @@ export function matchQuote(model: Local, prices: Map<string, Quote>, manual?: st
   if (found.length !== 1) return { quote: undefined, via: found.length ? '匹配到多条报价' : '未匹配报价' }
   return { quote: prices.get(found[0]), via: found[0] === model.name ? '模型同名' : '上游同名' }
 }
-export function compareQuote(model: Local, prices: Map<string, Quote>, bps: Factor, manual?: string) {
+export function compareQuote(
+  model: Local,
+  prices: Map<string, Quote>,
+  bps: Factor,
+  manual?: string,
+  cache = false,
+) {
   const { quote, via } = matchQuote(model, prices, manual)
-  const next = quote && suggestion(quote, bps)
+  const next = quote && suggestion(quote, bps, cache)
   const rate = model.rate
   const notes = quote ? warnings(quote) : []
+  const cacheChanges: string[] = []
+  let cacheDiff = false
+  if (quote && !quote.fixed && rate.mode === 'tokens')
+    for (const key of cacheKeys) {
+      const before = key === 'write12h' || key === 'write30m' ? rate.extra?.[key] : rate[key]
+      if (next?.[key] && next[key] !== before)
+        cacheChanges.push(cacheNames[key] + ' ' + (before || '未填') + ' → ' + next[key])
+      if (quote[key] && quote[key] !== before) cacheDiff = true
+    }
+  if (cacheChanges.length) notes.push('更新 ' + cacheChanges.length + ' 项缓存价')
+  else if (cacheDiff) notes.push('保留站内缓存价')
+  if (rate.schedule || rate.tier || rate.extra || rate.fees || rate.serviceBps || rate.batch)
+    notes.push(rate.schedule ? '仅调低峰基础价' : '保留原特殊规则')
   let blocked = ''
   if (!quote) blocked = via
-  else if (rate.mode !== 'tokens') blocked = rate.mode === 'free' ? '免费，仅试算' : '非 token 计费'
-  else if (!model.version || !model.priceId || !rate.input || !rate.output) blocked = '站内价表不完整'
+  else if (rate.mode === 'free') blocked = '免费，仅试算'
+  else if (rate.mode !== (quote.fixed ? 'request' : 'tokens')) blocked = '计费单位不同'
+  else if (!model.version || !model.priceId || (quote.fixed ? !rate.each : !rate.input || !rate.output))
+    blocked = '站内价表不完整'
   else if (
+    (quote.fixed && !['chat', 'responses', 'completion', 'embedding', 'rerank'].includes(model.kind)) ||
+    (quote.purpose === 'rerank' && model.kind !== 'rerank') ||
+    (quote.purpose === 'text' && ['embedding', 'rerank'].includes(model.kind)) ||
     (quote.embedding && model.kind !== 'embedding') ||
-    (model.kind === 'embedding' && quote.output !== '0')
+    (model.kind === 'embedding' && (quote.fixed ? !quote.embedding : quote.output !== '0'))
   )
     blocked = '模型用途不匹配'
-  else if (!next) blocked = bps === null ? '请检查定价比例' : notes.length ? '需核对报价' : '单价超限'
-  else if (next.input === '0' && next.output === '0') blocked = '零价，仅试算'
-  else if (rate.input === next.input && rate.output === next.output) blocked = '售价不变'
-  if (rate.mode === 'tokens') {
-    if (rate.schedule || rate.tier || rate.extra || rate.fees || rate.serviceBps || rate.batch)
-      notes.push('保留原特殊规则')
-    if (
-      quote &&
-      (['read', 'write', 'write1h'] as const).some(
-        (field) => quote[field] !== undefined && quote[field] !== rate[field],
-      )
-    )
-      notes.push('缓存价不同')
-  }
+  else if (!next)
+    blocked =
+      bps === null
+        ? '请检查定价比例'
+        : !canEstimate(quote)
+          ? '需人工核对'
+          : cache && quote.flags.includes('cachePrecision')
+            ? '缓存须单独核对'
+            : '单价超限'
+  else if (next.each === '0' || (next.input === '0' && next.output === '0')) blocked = '零价，仅试算'
+  else if (rate.tier && (next.write30m || next.write12h)) blocked = '扩展写入会影响阶梯，请手动调整'
+  else if (
+    quote.fixed
+      ? rate.each === next.each
+      : rate.input === next.input && rate.output === next.output && !cacheChanges.length
+  )
+    blocked = '售价不变'
   const entry =
-    !blocked && next ? { name: model.name, version: model.version, rate: { ...rate, ...next } } : undefined
-  return { model, quote, via, blocked, notes, next, entry }
+    !blocked && next ? { name: model.name, version: model.version, rate: mergePrice(rate, next) } : undefined
+  return { model, quote, via, blocked, notes, next, entry, cacheChanges }
 }
-
 export function groupNotices(rows: string[][], cacheVisible = false) {
   const collapsed = new Set<string>()
   const summary: string[] = []
@@ -338,6 +715,10 @@ export function groupNotices(rows: string[][], cacheVisible = false) {
   return { summary, details: rows.map((notes) => notes.filter((text) => !collapsed.has(text))) }
 }
 export function trial(price: Price, input: string, output: string) {
+  if (price.each !== undefined)
+    return /^(0|[1-9]\d{0,8})$/.test(input) && Number(input) <= 100_000_000
+      ? decimal(scaled(price.each, 6) * BigInt(input))
+      : null
   if (
     !price.input ||
     !price.output ||

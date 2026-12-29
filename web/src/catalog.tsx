@@ -21,7 +21,7 @@ import {
   Toggle,
   CopyButton,
 } from './ui'
-import { options, kinds, policies, type Lane, type Rate, type Tuning } from './data'
+import { options, kinds, policies, type Channel, type Lane, type Rate, type Tuning } from './data'
 import { Table, Choices } from './access'
 import { Publisher, RateValue, RateEditor, defaultRate, canTokens } from './prices'
 
@@ -147,6 +147,15 @@ export function Catalog() {
     </>
   )
 }
+const searchName = (kind: string) =>
+  kind === 'toolsFetch' ? 'deepseek-fetch' : kind === 'toolsSearch' ? 'deepseek-search' : ''
+const searchChannel = (c: Channel) =>
+  c.provider === 'openai' &&
+  c.configured &&
+  !c.limits.profile &&
+  !c.limits.quotaProject &&
+  ['https://api.deepseek.com', 'https://api.deepseek.com/v1'].includes(c.url)
+
 function LaneForm({
   lane: l,
   update,
@@ -167,7 +176,10 @@ function LaneForm({
   const patch = (v: Partial<Lane>) => update({ ...l, ...v })
   const constraints = l.constraints || {}
   const realtime = kind === 'realtime'
-  const allowed = s.channels.filter((ch) => !realtime || realtimeChannel(ch))
+  const tool = searchName(kind)
+  const allowed = tool
+    ? s.channels.filter(searchChannel)
+    : s.channels.filter((ch) => !realtime || realtimeChannel(ch))
   return (
     <div className="lane-form">
       <div className="row justify-between">
@@ -201,6 +213,7 @@ function LaneForm({
           }
           required
           v={l.upstream}
+          readOnly={!!tool}
           maxLength={160}
           change={(upstream) => patch({ upstream })}
         />
@@ -223,7 +236,9 @@ function LaneForm({
           hint="填 0 暂停这条线路。"
         />
       </div>
-      {realtime ? (
+      {tool ? (
+        (!c || !searchChannel(c)) && <Hint tone="orange">请改用已配置密钥的 DeepSeek 官方渠道。</Hint>
+      ) : realtime ? (
         (!c || !realtimeChannel(c)) && (
           <Hint tone="orange">请更换为已配置密钥且未设置 TPM 上限的标准 OpenAI 渠道。</Hint>
         )
@@ -353,12 +368,36 @@ export function EditModel() {
   )
   const realtime = kind === 'realtime'
   const native = s.channels.filter(realtimeChannel)
-  const allowed = realtime ? native : s.channels
+  const tool = searchName(kind)
+  const sources = s.channels.filter(searchChannel)
+  const allowed = tool ? sources : realtime ? native : s.channels
   const remaining = allowed.filter((c) => !lanes.some((l) => l.channel === c.id))
-  const incompatible = realtime && lanes.some((l) => !native.some((c) => c.id === l.channel))
+  const incompatible = (!!tool || realtime) && lanes.some((l) => !allowed.some((c) => c.id === l.channel))
+  const compactReady = lanes.some(
+    (l) => l.dialect !== 'chat' && s.channels.some((c) => c.id === l.channel && c.provider === 'openai'),
+  )
   const selectKind = (k: string) => {
     setKind(k)
     setRate(defaultRate(k))
+    const fixed = searchName(k)
+    if (fixed) {
+      rename(fixed)
+      const active =
+        sources.find((c) => lanes.some((l) => l.channel === c.id)) ||
+        sources.find((c) => c.enabled) ||
+        sources[0]
+      change(active ? [newLane(active.id, fixed)] : [])
+      tune({})
+      return
+    }
+    if (tool) {
+      const candidates = k === 'realtime' ? native : s.channels
+      const prior = prefill?.name || ''
+      rename(prior)
+      change(candidates.length ? [newLane(candidates[0].id, prior)] : [])
+      tune({})
+      return
+    }
     if (k === 'realtime') {
       const compatible = lanes.filter((l) => native.some((c) => c.id === l.channel))
       change(compatible.map((l) => ({ ...l, cost: null, dialect: 'native', constraints: {} })))
@@ -397,7 +436,7 @@ export function EditModel() {
             version: m?.version,
             draftAt: draft?.at,
             attempts: m?.attempts || 2,
-            maxOutput: realtime ? undefined : max,
+            maxOutput: realtime || tool ? undefined : max,
             tuning,
             policy: realtime && m?.policy === 'throughput' ? 'adaptive' : m?.policy || 'adaptive',
           },
@@ -406,7 +445,8 @@ export function EditModel() {
         disabled={
           conflict ||
           incompatible ||
-          (realtime && !lanes.length) ||
+          ((realtime || !!tool) && !lanes.length) ||
+          (tuning.allowCompact && ['chat', 'responses'].includes(kind) && !compactReady) ||
           !name.trim() ||
           (enabled && !lanes.some((l) => l.weight > 0))
         }
@@ -420,7 +460,7 @@ export function EditModel() {
           <Input
             label="调用名称"
             required
-            readOnly={!!m || !!draft}
+            readOnly={!!m || !!draft || !!tool}
             v={name}
             change={(v) => {
               rename(v)
@@ -433,11 +473,29 @@ export function EditModel() {
             <Input label="模型类型" v={kinds[m.kind]} readOnly />
           ) : (
             <Field label="模型类型">
-              <Select label="模型类型" options={kinds} value={kind} onChange={selectKind} />
+              <Select
+                label="模型类型"
+                options={
+                  draft ? Object.fromEntries(Object.entries(kinds).filter(([k]) => !searchName(k))) : kinds
+                }
+                value={kind}
+                onChange={selectKind}
+              />
             </Field>
           )}
         </div>
         {conflict && <Hint tone="orange">该名称已存在。如需增加备用线路，请在已有模型中编辑。</Hint>}
+        {tool && (
+          <Hint tone={sources.length ? 'blue' : 'orange'}>
+            {sources.length
+              ? '已按官方接口固定调用名称和上游 ID，可添加备用密钥所在的渠道。'
+              : '请先在「上游渠道」添加 OpenAI 兼容渠道，根地址填 https://api.deepseek.com/v1 并配置密钥。'}
+            {kind === 'toolsSearch'
+              ? ' 单次搜索按一次请求计，结果条数不增加费用。'
+              : ' 每次只提取一个公开 HTTPS 网页。'}
+            空结果不收费。
+          </Hint>
+        )}
         {realtime && (
           <Hint tone={native.length ? 'blue' : 'orange'}>
             {native.length
@@ -469,7 +527,7 @@ export function EditModel() {
         )}
         {['chat', 'responses'].includes(kind) && (
           <details className="live-detail">
-            <summary>计数与多轮续接</summary>
+            <summary>计数、上下文压缩与多轮续接</summary>
             <Row
               name="允许原生 Token 计数"
               desc="向支持该接口的上游提交计数请求。"
@@ -481,6 +539,24 @@ export function EditModel() {
                 />
               }
             />
+            <Row
+              name="原生上下文压缩"
+              desc="开放 /v1/responses/compact。按当前价表预留与结算，不能强制上游限制输出。"
+              side={
+                <Toggle
+                  label="允许上下文压缩"
+                  on={!!tuning.allowCompact}
+                  change={(allowCompact) => tune({ ...tuning, allowCompact })}
+                />
+              }
+            />
+            {tuning.allowCompact && (
+              <Hint tone={compactReady ? 'blue' : 'orange'}>
+                {compactReady
+                  ? '请确认原生 Responses 线路均支持此接口，且价格一致。仅支持同步请求。'
+                  : '请添加支持原生 Responses 的 OpenAI 兼容线路。'}
+              </Hint>
+            )}
             <Input
               label="Responses 续接标识保留时长 · 小时"
               type="number"

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Calculator, Check, Download, RefreshCw } from 'lucide-react'
 import { useSite, useAction } from './brain'
 import { Input } from './common'
@@ -16,6 +16,7 @@ import { previewPricing, Review, type Verified } from './calendar'
 import { planBulk } from './price-bulk'
 import { extras, fees } from './rate-options'
 import { QuoteSource, type Loaded } from './price-sync-source'
+import { MigrationSetup } from './price-sync-migration'
 import {
   compareQuote,
   canEstimate,
@@ -25,11 +26,13 @@ import {
   sources,
   suggestion,
   trial,
+  trialRate,
   warnings,
   type Catalog,
   type Quote,
 } from './price-sync-data'
 
+const Simulator = lazy(() => import('./simulator').then((m) => ({ default: m.Simulator })))
 const pageSize = 12
 type Comparison = ReturnType<typeof compareQuote>
 const key = (row: Comparison) =>
@@ -89,7 +92,8 @@ function QuoteTrial({
   back: () => void
   close: () => void
 }) {
-  const [input, setInput] = useState('1000')
+  const [input, setInput] = useState(quote.fixed ? '1' : '1000')
+  const [full, expand] = useState(false)
   const [output, setOutput] = useState(quote.embedding ? '0' : '500')
   const [margin, change] = useState(initial)
   const [method, selectMethod] = useState(initialMethod)
@@ -97,6 +101,13 @@ function QuoteTrial({
   const after = suggestion(quote, factor)
   const base = trial(quote, input, output)
   const result = after && trial(after, input, output)
+  const detail = quote.fixed === undefined ? null : trialRate(quote, factor)
+  if (full && detail)
+    return (
+      <Suspense fallback={<span role="status">正在加载试算…</span>}>
+        <Simulator initial={detail} back={() => expand(false)} close={close} />
+      </Suspense>
+    )
   return (
     <Overlay
       title="报价试算"
@@ -107,22 +118,34 @@ function QuoteTrial({
       className="quote-dialog"
     >
       <div className="stack">
-        <Pair k="输入 / 输出 · USD / token" v={each(quote)} />
-        <Pair k="输入 / 输出 · USD / 百万 tokens" v={pair(quote.input, quote.output)} />
-        <Pair
-          k="缓存读 / 写 / 1 小时写入 · 每百万"
-          v={[quote.read, quote.write, quote.write1h].map((v) => v || '—').join(' / ')}
-        />
-        <div className="quote-quantities">
-          <Input label="未命中输入 tokens" v={input} inputMode="numeric" change={setInput} />
-          <Input
-            label="输出 tokens"
-            v={output}
-            inputMode="numeric"
-            change={setOutput}
-            disabled={quote.embedding}
-          />
-        </div>
+        {quote.fixed ? (
+          <>
+            <Pair k="原报价 · USD / 次" v={quote.each} />
+            <Input label="请求次数" v={input} inputMode="numeric" change={setInput} />
+          </>
+        ) : (
+          <>
+            <Pair k="输入 / 输出 · USD / token" v={each(quote)} />
+            <Pair k="输入 / 输出 · USD / 百万 tokens" v={pair(quote.input, quote.output)} />
+            <Pair
+              k="缓存读 / 写 / 1 小时写入 · 每百万"
+              v={[quote.read, quote.write, quote.write1h].map((v) => v || '—').join(' / ')}
+            />
+            <div className="quote-quantities">
+              <Input label="未命中输入 tokens" v={input} inputMode="numeric" change={setInput} />
+              <Input
+                label="输出 tokens"
+                v={output}
+                inputMode="numeric"
+                change={setOutput}
+                disabled={quote.embedding}
+              />
+            </div>
+            {quote.write12h && (
+              <Pair k="30 分钟 / 12 小时写入 · 每百万" v={pair(quote.write30m, quote.write12h)} />
+            )}
+          </>
+        )}
         <div className="quote-trial-factor">
           <Margin
             value={margin}
@@ -146,23 +169,39 @@ function QuoteTrial({
           <div className="quote-cost">
             <Pair k="源报价估算" v={'$' + base} />
             <Pair k="按建议售价估算" v={'$' + result} />
-            <small>建议输入 / 输出单价为 {pair(after.input, after.output)} USD / 百万 tokens。</small>
+            <small>
+              {quote.fixed
+                ? '建议单价为 ' + after.each + ' USD / 次。'
+                : '建议输入 / 输出单价为 ' + pair(after.input, after.output) + ' USD / 百万 tokens。'}
+            </small>
           </div>
         )}
         <small>
-          仅本地估算未命中输入和输出，不含缓存、阶梯、工具、时段及其他附加费。不会创建或修改模型。
+          {quote.fixed
+            ? '按单次成功请求估算，不含其他附加费。'
+            : '仅本地估算未命中输入和输出，不含缓存、阶梯、工具、时段及其他附加费。'}
+          不会创建或修改模型。
+          {quote.fixed === false && '完整试算含已识别的缓存价，未标价项遵循站内回退规则。'}
+          {quote.write12h && '单价换算不含 12 小时写入。'}
           {warnings(quote).join(' · ')}
         </small>
         <div className="quote-trial-actions">
-          <ConvertTrigger
-            label="按此报价换算"
-            initial={{
-              ...emptyConversion,
-              method,
-              percent: margin,
-              values: Object.fromEntries(priceKeys.map((k) => [k, quote[k]])),
-            }}
-          />
+          {!quote.fixed && (
+            <ConvertTrigger
+              label="按此报价换算"
+              initial={{
+                ...emptyConversion,
+                method,
+                percent: margin,
+                values: Object.fromEntries(priceKeys.map((k) => [k, quote[k]])),
+              }}
+            />
+          )}
+          {detail && (
+            <B variant="border" size="sm" onClick={() => expand(true)}>
+              带入完整试算
+            </B>
+          )}
           <B size="sm" variant="border" onClick={back}>
             返回比价
           </B>
@@ -182,11 +221,31 @@ function Delta({ before, after }: { before?: string; after?: string }) {
   )
 }
 
-function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => void; close: () => void }) {
+function Compare({
+  loaded,
+  replace,
+  close,
+  changeBasis,
+}: {
+  loaded: Loaded
+  replace: () => void
+  close: () => void
+  changeBasis: () => void
+}) {
   const { s, note } = useSite()
   const { run, busy, error } = useAction()
   const { catalog, origin, at } = loaded
-  const [view, flip] = useState<'site' | 'all'>(s.models.length ? 'site' : 'all')
+  const basis = catalog.basis
+  const [cache, syncCache] = useState(false)
+  const cacheable = useMemo(
+    () =>
+      !!basis &&
+      catalog.items.some(
+        (q) => canEstimate(q) && !q.fixed && (q.read || q.write) && !q.flags.includes('cachePrecision'),
+      ),
+    [catalog, basis],
+  )
+  const [view, flip] = useState<'site' | 'all'>(s.models.length && !basis ? 'site' : 'all')
   const [margin, mark] = useState('0')
   const [method, selectMethod] = useState<Method>('markup')
   const [usable, onlyUsable] = useState(false)
@@ -219,8 +278,8 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
       ?.focus({ preventScroll: true })
   }, [active])
   const rows = useMemo(
-    () => s.models.map((m) => compareQuote(m, prices, bps, aliases.get(m.name))),
-    [s.models, prices, bps, aliases],
+    () => s.models.map((m) => compareQuote(m, prices, bps, aliases.get(m.name), cache)),
+    [s.models, prices, bps, aliases, cache],
   )
   const selected = rows.filter((r) => checked.includes(key(r)))
   const valid = selected.length === checked.length && selected.every((r) => !!r.entry)
@@ -286,7 +345,9 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
           await previewPricing({
             entries: selected.map((r) => r.entry!),
             scheduled: date,
-            reason: `按 ${sources[catalog.source]} 格式报价调整基础价 · ${methods[method]} ${margin.trim()}%`,
+            reason:
+              `按 ${sources[catalog.source]} 报价调整${cache ? '基础及缓存价' : '基础价'} · ${methods[method]} ${margin.trim()}%` +
+              (basis ? ' · 组倍率 ' + basis.ratio + ' / 每美元 ' + basis.quota : ''),
             sample: {
               input: 1000,
               read: 0,
@@ -352,7 +413,9 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
               disabled={!valid}
               onChange={(e) => confirm(e.currentTarget.checked)}
             />
-            已核对报价和映射，仅改基础输入与输出价
+            {basis
+              ? '已核对分组、单位、映射与' + (cache ? '基础及缓存价' : '基础价')
+              : '已核对报价和映射，仅改基础输入与输出价'}
           </label>
         </div>
         <B busy={busy} disabled={!ack || !valid} onClick={preview}>
@@ -363,7 +426,7 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
   return (
     <Overlay
       title={target ? '为 ' + target + ' 指定报价' : '导入报价 / 比价'}
-      subtitle={`${sources[catalog.source]} · ${origin} ${when(at)} · ${prices.size} 条报价`}
+      subtitle={`${sources[catalog.source]}${basis ? ' · /api/' + basis.kind : ''} · ${origin} ${when(at)} · ${prices.size} 条报价`}
       back={target ? () => switchView('site') : undefined}
       width={1060}
       close={close}
@@ -375,13 +438,30 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
         <div className="quote-toolbar">
           <div className="quote-head">
             <span>
-              <span>USD / token × 1,000,000 → </span>
-              <strong>USD / 百万 tokens</strong>
+              {basis ? (
+                <>
+                  <strong>USD / 百万 tokens 或 USD / 次</strong>
+                  <small className="quote-basis">
+                    {basis.name} × {basis.ratio} · 每美元 {basis.quota} 额度
+                  </small>
+                </>
+              ) : (
+                <>
+                  <span>USD / token × 1,000,000 → </span>
+                  <strong>USD / 百万 tokens</strong>
+                </>
+              )}
             </span>
             <div>
-              <B size="sm" variant="border" icon={Download} onClick={() => download(catalog)}>
-                导出报价
-              </B>
+              {basis ? (
+                <B size="sm" variant="border" onClick={changeBasis}>
+                  重选口径
+                </B>
+              ) : (
+                <B size="sm" variant="border" icon={Download} onClick={() => download(catalog)}>
+                  导出报价
+                </B>
+              )}
               <B size="sm" variant="ghost" icon={RefreshCw} onClick={replace}>
                 更换来源
               </B>
@@ -421,6 +501,20 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
                 仅可试算
               </label>
             )}
+            {cacheable && local && (
+              <label className="quote-usable">
+                <input
+                  type="checkbox"
+                  checked={cache}
+                  onChange={(e) => {
+                    syncCache(e.currentTarget.checked)
+                    check([])
+                    confirm(false)
+                  }}
+                />
+                同步缓存价
+              </label>
+            )}
             <Margin
               value={margin}
               method={method}
@@ -448,11 +542,19 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
           </div>
         </div>
         <small>
-          {local
-            ? `可调整 ${rows.filter((r) => r.entry).length} 款 · 未匹配或有冲突 ${rows.filter((r) => !r.quote).length} 款。只调基础价，保留缓存、服务档位、协议和特殊规则。`
-            : target
-              ? '选择准确的上游报价。映射仅用于本次比价，不会修改上游线路。'
-              : '免费及未建模型可在这里独立试算。快照只含公开报价字段，不含本地模型、别名或凭据。'}
+          {basis && !target
+            ? local
+              ? '仅更新同单位的基础价' +
+                (cache
+                  ? '和明确标价的缓存。未提供项保留，GPT 与 Claude 按源站时长系数换算。'
+                  : '，保留全部缓存价。') +
+                ' 不改变高峰、阶梯、协议和其他规则。重选口径会清除本次选择。'
+              : '按次价已单独标注。未定价、表达式、插件及不适用分组请人工核对。'
+            : local
+              ? `可调整 ${rows.filter((r) => r.entry).length} 款 · 未匹配或有冲突 ${rows.filter((r) => !r.quote).length} 款。只调基础价，保留缓存、服务档位、协议和特殊规则。`
+              : target
+                ? '选择准确的上游报价。映射仅用于本次比价，不会修改上游线路。'
+                : '免费及未建模型可在这里独立试算。快照只含公开报价字段，不含本地模型、别名或凭据。'}
           {catalog.skipped > 0 && ` 已略过 ${catalog.skipped} 条说明或非报价记录。`}
         </small>
         {!!notices.summary.length && (
@@ -502,8 +604,8 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
                   />{' '}
                   站内模型
                 </th>
-                <th>映射报价 · 输入 / 输出</th>
-                <th>输入 · 当前 → 建议</th>
+                <th>{basis ? '映射报价 · USD' : '映射报价 · 输入 / 输出'}</th>
+                <th>{basis ? '输入或按次 · 当前 → 建议' : '输入 · 当前 → 建议'}</th>
                 <th>输出 · 当前 → 建议</th>
                 <th>需核对</th>
                 <th>试算</th>
@@ -540,16 +642,33 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
                       >
                         {r.quote?.id || '指定报价'} <span>↗</span>
                       </button>
-                      {r.quote && <small>{pair(r.quote.input, r.quote.output)}</small>}
+                      {r.quote && (
+                        <small>
+                          {r.quote.fixed
+                            ? (r.quote.each || '—') + ' / 次'
+                            : pair(r.quote.input, r.quote.output)}
+                        </small>
+                      )}
                     </td>
                     <td data-name="输入">
-                      <Delta before={rate.input} after={r.next?.input} />
+                      <Delta
+                        before={r.quote?.fixed ? rate.each : rate.input}
+                        after={r.quote?.fixed ? r.next?.each : r.next?.input}
+                      />
                     </td>
                     <td data-name="输出">
-                      <Delta before={rate.output} after={r.next?.output} />
+                      {r.quote?.fixed ? '按次' : <Delta before={rate.output} after={r.next?.output} />}
                     </td>
                     <td data-name="需核对" className="quote-warning">
-                      {notices.details[index].join(' · ') || '—'}
+                      {notices.details[index].join(' · ') || (!r.cacheChanges.length ? '—' : '')}
+                      {!!r.cacheChanges.length && (
+                        <details className="quote-cache">
+                          <summary>缓存差异</summary>
+                          {r.cacheChanges.map((text) => (
+                            <small key={text}>{text}</small>
+                          ))}
+                        </details>
+                      )}
                     </td>
                     <td>{r.quote && trialButton(r.quote, r.model.name)}</td>
                   </tr>
@@ -562,9 +681,9 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
             <thead>
               <tr>
                 <th>报价模型</th>
-                <th>输入 / 输出</th>
+                <th>{basis ? '输入 / 输出或按次' : '输入 / 输出'}</th>
                 <th>缓存读 / 写</th>
-                <th>建议售价 · 输入 / 输出</th>
+                <th>{basis ? '建议售价 · 同单位' : '建议售价 · 输入 / 输出'}</th>
                 <th>操作</th>
               </tr>
             </thead>
@@ -581,18 +700,27 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
                         </small>
                       )}
                     </td>
-                    <td data-name="输入 / 输出" title={each(q) + ' USD / token'}>
-                      {pair(q.input, q.output)}
+                    <td
+                      data-name={q.fixed ? '按次' : '输入 / 输出'}
+                      title={q.fixed ? 'USD / 次' : each(q) + ' USD / token'}
+                    >
+                      {q.fixed ? (q.each || '—') + ' / 次' : pair(q.input, q.output)}
                     </td>
                     <td
                       data-name="缓存读 / 写"
-                      title={!q.read || !q.write ? '缓存报价不完整，缺失项不代表零价' : undefined}
+                      title={
+                        !q.fixed && (!q.read || !q.write) ? '缓存报价不完整，缺失项不代表零价' : undefined
+                      }
                     >
-                      {pair(q.read, q.write)}
+                      {q.fixed ? '—' : pair(q.read, q.write)}
                     </td>
                     <td data-name="建议售价">
                       {after ? (
-                        pair(after.input, after.output)
+                        q.fixed ? (
+                          after.each + ' / 次'
+                        ) : (
+                          pair(after.input, after.output)
+                        )
                       ) : canEstimate(q) && bps ? (
                         <small className="quote-warning">售价超限</small>
                       ) : (
@@ -602,7 +730,7 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
                     <td>
                       <div>
                         {trialButton(q)}
-                        {target && (
+                        {target && (!basis || canEstimate(q)) && (
                           <B icon={Check} size="sm" onClick={() => bind(q.id)}>
                             选用
                           </B>
@@ -617,7 +745,10 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
         )}
         {total > 0 && (
           <div className="quote-pager">
-            <small>「—」表示未提供或不适用。单价为 USD / 百万 tokens。</small>
+            <small>
+              「—」表示未提供或不适用。
+              {basis ? '按次单价为 USD / 次，其他为 USD / 百万 tokens。' : '单价为 USD / 百万 tokens。'}
+            </small>
             {pages > 1 && (
               <div>
                 <B
@@ -666,9 +797,20 @@ function Compare({ loaded, replace, close }: { loaded: Loaded; replace: () => vo
 
 export default function PriceSync({ close }: { close: () => void }) {
   const [loaded, set] = useState<Loaded | null>(null)
-  return loaded ? (
-    <Compare loaded={loaded} replace={() => set(null)} close={close} />
-  ) : (
-    <QuoteSource loaded={set} close={close} />
+  const [chosen, select] = useState<Catalog | null>(null)
+  const reset = () => {
+    set(null)
+    select(null)
+  }
+  if (!loaded) return <QuoteSource loaded={set} close={close} />
+  if (loaded.catalog.migration && !chosen)
+    return <MigrationSetup source={loaded.catalog} back={reset} close={close} done={select} />
+  return (
+    <Compare
+      loaded={chosen ? { ...loaded, catalog: chosen } : loaded}
+      replace={reset}
+      close={close}
+      changeBasis={() => select(null)}
+    />
   )
 }

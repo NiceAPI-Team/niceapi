@@ -284,6 +284,7 @@ pub struct Outcome {
     pub delivered: bool,
     pub uncertain: bool,
     pub force_review: bool,
+    pub empty_tool: bool,
     pub provider: Option<String>,
     pub channel: Option<String>,
     pub upstream: Option<String>,
@@ -346,7 +347,9 @@ pub(crate) fn complete_at(db: &Store, ticket: &Ticket, out: &Outcome, ended: i64
     let used = out.usage.unwrap_or_default();
     let mut issue = out.error;
     let mut cost = None;
-    if let Some(wholesale) = out.wholesale.as_ref()
+    if out.empty_tool {
+        cost = out.wholesale.as_ref().map(|_| 0)
+    } else if let Some(wholesale) = out.wholesale.as_ref()
         && (out.usage.is_some() || wholesale["mode"] != "tokens" && out.status == "ok")
     {
         match crate::media::verify(wholesale, used).and_then(|_| invoice(wholesale, used)) {
@@ -357,7 +360,11 @@ pub(crate) fn complete_at(db: &Store, ticket: &Ticket, out: &Outcome, ended: i64
             }
         }
     }
-    let bill = if billable && !review {
+    let bill = if out.empty_tool && billable && !review {
+        Some(
+            json!({"amount":0,"reserved":ticket.reserved,"uncovered":0,"lines":[],"emptyResult":true}),
+        )
+    } else if billable && !review {
         match receipt(&ticket.rate, used, ticket.reserved) {
             Ok(v) => Some(v),
             Err(e) => {

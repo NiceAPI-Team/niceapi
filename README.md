@@ -2,7 +2,7 @@
 <h1 align="center">NiceAPI</h1>
 <p align="center"><strong>让每一次调用，都更好。</strong><br>给个人、团队和平台运营者的自托管 AI 网关</p>
 <p align="center">
-  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.3"><strong>下载 Rust 测试版</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.4"><strong>下载 Rust 测试版</strong></a> &nbsp;·&nbsp;
   <a href="#快速体验">本机演示</a> &nbsp;·&nbsp;
   <a href="#接入自己的模型">接入模型</a> &nbsp;·&nbsp;
   <a href="docs/api.md">接口手册</a> &nbsp;·&nbsp;
@@ -19,11 +19,11 @@
 
 <p align="center"><a href="brand/rust/work.png">工作台</a> · <a href="brand/rust/rank.png">项目模型榜</a> · <a href="brand/rust/compare.png">模型对比</a> · <a href="brand/rust/studio.png">并排对话</a> · <a href="brand/rust/search.png">快捷搜索</a> · <a href="brand/rust/wallet.png">钱包</a> · <a href="brand/rust/admin.png">运营总览</a> · <a href="brand/rust/routing.png">选线预演</a> · <a href="brand/rust/agreement.png">项目协议价</a> · <a href="brand/rust/convert.png">单价换算</a></p>
 
-> **v0.3.0-alpha.3** 适合单机试用和小范围内测。Rust 程序内置网页与 SQLite，解压即可启动。请使用独立数据目录，先核对上游兼容性和账单。旧版用户从[升级步骤](docs/rust.md#从旧版升级)开始。
+> **v0.3.0-alpha.4** 适合单机试用和小范围内测。Rust 程序内置网页与 SQLite，解压即可启动。请使用独立数据目录，先核对上游兼容性和账单。旧版用户从[升级步骤](docs/rust.md#从旧版升级)开始。
 
 ## 快速体验
 
-在 [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.3) 选择对应架构，按[下载指南](docs/releases.md)核对 `SHA256SUMS`，完整解压。浏览器打开 [127.0.0.1:4198](http://127.0.0.1:4198/)，点击「登录」选择体验身份。
+在 [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.4) 选择对应架构，按[下载指南](docs/releases.md)核对 `SHA256SUMS`，完整解压。浏览器打开 [127.0.0.1:4198](http://127.0.0.1:4198/)，点击「登录」选择体验身份。
 
 | 平台 | 安装包 | 本机演示 | 独立实例 |
 | --- | --- | --- | --- |
@@ -83,12 +83,13 @@ docker compose logs gateway
 
 | 场景 | 入口 |
 | --- | --- |
+| 本次更新 | [通行密钥](docs/passkeys.md) · [旧站报价迁入](docs/price-sync-newapi.md) · [上下文压缩](docs/compaction.md) · [独立搜索与网页提取](docs/search-tools.md) |
 | 版本速览 | [新版工作流](docs/gateway-alpha3.md) · [功能对照与已知差距](docs/coverage.md) |
 | 开发接入 | [HTTP、Responses WebSocket、Messages 与 Gemini](docs/api.md) · [Realtime 语音会话](docs/realtime.md) · [媒体与视频](docs/tasks.md) · [JSONL 批处理](docs/batches.md) |
 | 运营与路由 | [学习常用输出长度](docs/operations.md#智能选路) · [线路观测](docs/operations.md#主动实测) · [站外状态](docs/status-external.md) · [上游余额](docs/vendor-balances.md) · [渠道管理和请求规则](docs/extensions.md) · [运行诊断](docs/diagnostics.md) |
 | 个人与团队 | [个人空间、签到与邀请](docs/workspace.md) · [密钥用量](docs/key-usage.md) · [查询页预览](brand/rust/usage.png) · [提醒](docs/site-reminders.md) · [站点与公告](docs/site.md) · [注册与身份](docs/identity.md) · [报表凭据](docs/identity-automation.md) |
 | 计价与资金 | [集中定价](docs/pricing.md) · [导入公开报价](docs/price-sync.md) · [批量调价](docs/price-bulk.md) · [套餐](docs/subscriptions.md) · [钱包与复核](docs/finance.md) · [用量退款](docs/insights.md) |
-| 迁入与恢复 | [旧版 NiceAPI](docs/rust.md) · [New API](docs/migration.md) · [备份、验证和恢复](docs/backup.md) |
+| 迁入与恢复 | [旧版 NiceAPI](docs/rust.md) · [New API 配置](docs/migration.md) · [报价迁入预览](brand/rust/migration.png) · [备份、验证和恢复](docs/backup.md) |
 
 - 每个本地数据目录运行一个服务进程。多机共享写入、任意第三方代码插件和所有厂商的专属字段均不在本版承诺范围内。插件中心用于管理内置能力。
 - 充值与奖励默认关闭。钱包以 USD 记录内部额度。Stripe 和 Creem 支付流程用本地模拟事件验证，真实支付、拒付、税费及外部账单需另行核对。此测试版尚未经独立安全审计。

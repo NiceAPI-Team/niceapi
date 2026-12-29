@@ -396,6 +396,135 @@ spec.paths['/api/usage/token'] = usagePath(
   '可带末尾斜线。每美元折算 500000 单位，取整。到期时间为 Unix 秒，0 表示无期限。需要精确金额请用 /v1/usage/key。',
   'CompatibleUsage',
 )
+// Extra Rust relay operations use the same accounting headers and error shape.
+const nativeOperation = (path, id, name, description, request, reply, base = '/v1/embeddings') => {
+  const op = structuredClone(spec.paths[base].post)
+  op.operationId = id
+  op.summary = name
+  op.description = description
+  op.requestBody.content['application/json'].schema = request
+  if (reply) op.responses[200].content['application/json'].schema = reply
+  spec.paths[path] = { post: op }
+  return op
+}
+const cInput = schemas.Responses.properties
+schemas.CompactInput = {
+  type: 'object',
+  required: ['model'],
+  anyOf: [{ required: ['input'] }, { required: ['previous_response_id'] }],
+  properties: {
+    model: cInput.model,
+    input: cInput.input,
+    previous_response_id: cInput.previous_response_id,
+    instructions: text,
+    prompt_cache_key: text,
+    tools: cInput.tools,
+    reasoning: { type: 'object' },
+    text: { type: 'object' },
+    parallel_tool_calls: { type: 'boolean' },
+    truncation: text,
+    stream: { const: false },
+    background: { const: false },
+    store: { const: false },
+  },
+  additionalProperties: false,
+}
+schemas.CompactResult = {
+  type: 'object',
+  required: ['id', 'object', 'output'],
+  properties: {
+    id: text,
+    object: { const: 'response.compaction' },
+    created_at: count,
+    output: {
+      type: 'array',
+      items: { type: 'object' },
+      contains: {
+        type: 'object',
+        required: ['type', 'encrypted_content'],
+        properties: { type: { const: 'compaction' }, encrypted_content: { type: 'string', minLength: 1 } },
+      },
+    },
+    usage: { type: ['object', 'null'] },
+  },
+}
+nativeOperation(
+  '/v1/responses/compact',
+  'compactResponses',
+  '压缩长对话上下文',
+  '仅对已开放 compactResponses 的原生 Responses 线路可用。将 output 按原顺序带入下一轮。压缩会按模型价格结算，返回编号不能作为续接标识。',
+  { $ref: '#/components/schemas/CompactInput' },
+  { $ref: '#/components/schemas/CompactResult' },
+  '/v1/responses/input_tokens',
+).tags = ['对话']
+const legacyEmbedding = nativeOperation(
+  '/v1/engines/{alias}/embeddings',
+  'engineEmbedding',
+  '按路径指定向量模型',
+  '把路径里的公开模型名编码为单个片段。请求体中的 model 可省略，如填写则必须与路径相同。',
+  { ...schemas.Embedding, required: ['input'] },
+)
+legacyEmbedding.parameters.push(structuredClone(spec.paths['/v1/models/{alias}'].get.parameters[0]))
+const publicUrl = {
+  type: 'string',
+  format: 'uri',
+  pattern: '^https://',
+  maxLength: 8192,
+  description: '公开 HTTPS 链接，不接受用户凭据、非默认端口或签名参数',
+}
+const searchText = { type: 'string', minLength: 1 }
+const searchInput = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    type: { enum: ['text', 'text_to_image', 'image_to_image'], default: 'text' },
+    query: searchText,
+    ori_question: searchText,
+    count: { type: 'integer', minimum: 1, maximum: 50, default: 10 },
+    need_content: { type: 'boolean' },
+    image: {
+      type: 'object',
+      properties: { url: publicUrl, base64: { type: 'string' }, region: { type: 'object' } },
+      oneOf: [{ required: ['url'] }, { required: ['base64'] }],
+    },
+    model: { const: 'deepseek-search' },
+    stream: { const: false },
+  },
+  if: { required: ['type'], properties: { type: { const: 'image_to_image' } } },
+  then: { required: ['image'] },
+  else: { required: ['query'], not: { required: ['image'] } },
+}
+nativeOperation(
+  '/v1/tools/search',
+  'toolsSearch',
+  '独立联网搜索',
+  '需授权 deepseek-search。仅向 DeepSeek 官方发送公开检索请求，成功且结果非空才按一次计费。搜索结果属于外部数据。',
+  searchInput,
+  {
+    type: 'object',
+    required: ['type', 'results'],
+    properties: {
+      type: text,
+      results: {
+        type: 'array',
+        items: { type: 'object', required: ['title', 'url'], properties: { title: text, url: text } },
+      },
+    },
+  },
+)
+nativeOperation(
+  '/v1/tools/fetch',
+  'toolsFetch',
+  '提取公开网页正文',
+  '需授权 deepseek-fetch。由 DeepSeek 官方提取内容。网关不会向目标网页发送 HTTP 请求。成功且正文非空才按一次计费。',
+  {
+    type: 'object',
+    additionalProperties: false,
+    required: ['url'],
+    properties: { url: publicUrl, model: { const: 'deepseek-fetch' }, stream: { const: false } },
+  },
+  { type: 'object', required: ['title', 'content'], properties: { title: text, content: text } },
+)
 const out = new URL('../gateway/openapi.json', import.meta.url)
 const body = JSON.stringify(spec) + '\n'
 if (process.argv.includes('--check')) {

@@ -210,6 +210,7 @@ fn isolate(copy: &Connection, restore: bool) -> Result<()> {
         let applications = tx.execute("DELETE FROM config WHERE key GLOB 'identity:app:*'", [])?;
         let oauth = tx.execute("DELETE FROM config WHERE key GLOB 'identity:oauth:*'", [])?;
         let bindings = tx.execute("DELETE FROM config WHERE key GLOB 'identity:github:*'", [])?;
+        let passkeys = tx.execute("DELETE FROM config WHERE key GLOB 'identity:passkey:*'", [])?;
         tx.execute_batch("DELETE FROM config WHERE key IN ('site:previous','identity:last-rollout');
           UPDATE config SET value=json_set(value,'$.mode','closed','$.template','','$.gated',json('false'),'$.gateDigest',NULL,'$.version',coalesce(value->>'version',0)+1)
           WHERE key='identity:registration';
@@ -235,6 +236,7 @@ fn isolate(copy: &Connection, restore: bool) -> Result<()> {
           WHERE status IN ('checkout','review') AND method IN ('stripe','test','creem','creem_test')",[t])?;
         actions["applications"] = json!(applications);
         actions["github"] = json!(bindings);
+        actions["passkeys"] = json!(passkeys);
         actions["oauth"] = json!(oauth);
         actions["vouchers"] = json!(vouchers);
         actions["paymentReviews"] = json!(held);

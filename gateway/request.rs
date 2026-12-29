@@ -50,8 +50,20 @@ pub fn route(path: &str) -> Option<(&'static str, Option<&str>)> {
         "/api/play" | "/v1/chat/completions" => "chat",
         "/v1/messages" => "messages",
         "/v1/responses" => "responses",
+        "/v1/responses/compact" => "compactResponses",
+        "/v1/tools/search" => "toolsSearch",
+        "/v1/tools/fetch" => "toolsFetch",
         "/v1/completions" => "completion",
         "/v1/embeddings" => "embedding",
+        p if p.starts_with("/v1/engines/") => {
+            let name = p
+                .strip_prefix("/v1/engines/")?
+                .strip_suffix("/embeddings")?;
+            if name.is_empty() || name.contains('/') {
+                return None;
+            }
+            return Some(("embedding", Some(name)));
+        }
         "/v1/images/generations" => "image",
         "/v1/images/edits" => "imageEdit",
         "/v1/audio/speech" => "speech",
@@ -151,6 +163,13 @@ async fn multipart(body: Bytes, content_type: &str) -> Result<(V, Vec<File>)> {
 }
 impl Input {
     pub async fn parse(path: &str, h: &HeaderMap, bytes: Bytes) -> Result<Self> {
+        if path == "/v1/alpha/search" {
+            return Err(Error::new(
+                501,
+                "codex_search_unsupported",
+                "此接口需要专用 Codex 服务。独立搜索请使用 /v1/tools/search",
+            ));
+        }
         let estimate = path == "/v1/estimate";
         let (ep, url_model) = if estimate {
             ("chat", None)
@@ -162,6 +181,9 @@ impl Input {
         } else {
             (json_body(&bytes)?, vec![])
         };
+        if (estimate || path == "/api/play") && body.get("model").is_some_and(|v| !v.is_string()) {
+            return Err(Error::invalid("外层模型名应为文本"));
+        }
         let mut endpoint = ep.to_owned();
         let mut alias = url_model
             .map(crate::catalog::path_model)
@@ -172,6 +194,12 @@ impl Input {
             body = body["request"].take();
         }
         if path == "/api/play" && body["request"].is_object() {
+            if let Some(ep) = body["endpoint"]
+                .as_str()
+                .filter(|s| crate::search_tools::model(s).is_some() || *s == "compactResponses")
+            {
+                endpoint = ep.to_owned();
+            }
             body = body["request"].take()
         }
         if !body.is_object() {
@@ -180,9 +208,21 @@ impl Input {
         if alias.is_none() {
             alias = body["model"].as_str().map(str::to_owned)
         }
+        if let Some(name) = crate::search_tools::model(&endpoint) {
+            if alias.as_deref().is_some_and(|v| v != name) {
+                return Err(Error::invalid("工具与模型名不匹配"));
+            }
+            alias = Some(name.to_owned());
+        }
         let alias = alias.ok_or_else(|| Error::invalid("请选择模型"))?;
+        if ep == "embedding"
+            && url_model.is_some()
+            && body.get("model").is_some_and(|v| v != alias.as_str())
+        {
+            return Err(Error::invalid("路径和请求体的向量模型名不一致"));
+        }
         model_name(&alias)?;
-        let stream = if url_model.is_some() {
+        let stream = if url_model.is_some() && ep != "embedding" {
             path.ends_with(":streamGenerateContent")
         } else {
             flag(&body, "stream", false)?
@@ -216,12 +256,18 @@ impl Input {
         let ep = self.endpoint.as_str();
         let kind = match ep {
             "messages" | "generate" | "countMessages" | "countGenerate" => "chat",
-            "countResponses" => "responses",
+            "countResponses" | "compactResponses" => "responses",
             "embedContent" | "batchEmbedContents" => "embedding",
             _ => ep,
         };
         if m["kind"] != kind && !(m["kind"] == "chat" && kind == "responses") {
             return Err(Error::new(400, "wrong_endpoint", "模型与请求接口不匹配"));
+        }
+        if crate::search_tools::model(ep).is_some() {
+            return crate::search_tools::prepare(self, m);
+        }
+        if ep == "compactResponses" {
+            crate::compaction::validate(&mut self.body, m)?;
         }
         if ep == "realtime" {
             if !matches!(m["rate"]["mode"].as_str(), Some("request" | "free")) {
@@ -278,7 +324,7 @@ impl Input {
                     .or(b["max_tokens"].as_i64())
                     .unwrap_or(max)
             }
-            "responses" | "countResponses" => {
+            "responses" | "countResponses" | "compactResponses" => {
                 if b["input"].is_null() && b["previous_response_id"].is_null() {
                     return Err(Error::invalid("需要 input 或 previous_response_id"));
                 }
@@ -373,7 +419,10 @@ impl Input {
         Ok((String::new(), 1))
     }
     pub fn bind(&mut self, db: &Store, key: &Access, m: &V, lanes: &mut Vec<Lane>) -> Result<()> {
-        if !matches!(self.endpoint.as_str(), "responses" | "countResponses") {
+        if !matches!(
+            self.endpoint.as_str(),
+            "responses" | "countResponses" | "compactResponses"
+        ) {
             return Ok(());
         }
         let store = flag(&self.body, "store", false)?;
@@ -432,7 +481,7 @@ impl Input {
                 return Err(Error::invalid("会话过长"));
             }
         }
-        if !self.counting {
+        if !self.counting && self.endpoint != "compactResponses" {
             self.body["store"] = json!(store)
         }
         if store {
@@ -459,7 +508,7 @@ impl Input {
         {
             required.push("tools")
         }
-        if media.vision {
+        if media.vision || self.endpoint == "toolsSearch" && b["type"] == "image_to_image" {
             required.push("vision")
         }
         if media.audio
@@ -493,6 +542,7 @@ impl Input {
                 | "countMessages"
                 | "responses"
                 | "countResponses"
+                | "compactResponses"
                 | "completion"
                 | "generate"
                 | "countGenerate"
@@ -575,7 +625,12 @@ impl Input {
                 "generate" | "countGenerate" | "embedContent" | "batchEmbedContents" => {
                     l.provider == "gemini"
                 }
-                "countResponses" => l.provider == "openai" && l.dialect != "chat",
+                "countResponses" | "compactResponses" => {
+                    l.provider == "openai" && l.dialect != "chat"
+                }
+                ep if crate::search_tools::model(ep).is_some() => {
+                    crate::search_tools::eligible(ep, l)
+                }
                 "embedding" => l.provider == "gemini" || l.provider == "openai",
                 _ => l.provider == "openai",
             };

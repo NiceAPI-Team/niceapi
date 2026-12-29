@@ -100,6 +100,7 @@ export type Tuning = {
   sessionMinutes?: number
   sessionSlack?: number
   allowCount?: boolean
+  allowCompact?: boolean
   continuationHours?: number
   vectorSize?: number
   fallback?: string
@@ -517,6 +518,8 @@ export const kinds: Record<string, string> = {
   chat: '对话',
   responses: 'Responses',
   realtime: '实时语音 · WebSocket',
+  toolsSearch: '联网搜索 · DeepSeek',
+  toolsFetch: '网页提取 · DeepSeek',
   embedding: '向量',
   completion: '文本补全',
   image: '图像生成',

@@ -24,6 +24,7 @@ const ENDPOINTS: &[&str] = &[
     "completion",
     "countMessages",
     "countResponses",
+    "compactResponses",
     "countGenerate",
 ];
 const KINDS: &[&str] = &[
@@ -149,7 +150,7 @@ fn normalize(db: &Store, v: &V) -> Result<V> {
             if (matches!(
                 kind,
                 "temperature" | "topP" | "temperatureLimit" | "outputLimit"
-            ) && count_endpoint(e))
+            ) && (count_endpoint(e) || e == "compactResponses"))
                 || (kind == "messageLimit" && e == "completion")
             {
                 return Err(Error::invalid("此规则不适用于所选接口"));
@@ -252,7 +253,9 @@ fn matches(rule: &V, project: &str, input: &Input) -> bool {
         return false;
     }
     match rule["kind"].as_str() {
-        Some("temperature" | "topP" | "temperatureLimit" | "outputLimit") => !input.counting,
+        Some("temperature" | "topP" | "temperatureLimit" | "outputLimit") => {
+            !input.counting && input.endpoint != "compactResponses"
+        }
         Some("messageLimit") => input.endpoint != "completion",
         _ => true,
     }
@@ -266,7 +269,7 @@ fn messages(ep: &str, b: &V) -> usize {
             &b["generateContentRequest"]["contents"]
         }
         "generate" | "countGenerate" => &b["contents"],
-        "responses" | "countResponses" => &b["input"],
+        "responses" | "countResponses" | "compactResponses" => &b["input"],
         _ => &b["messages"],
     };
     v.as_array()

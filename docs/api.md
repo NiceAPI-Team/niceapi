@@ -78,6 +78,9 @@ if (preview.route_available && preview.budget_ok && preview.capacity_ok && previ
 | `POST /v1/audio/transcriptions` | OpenAI 兼容 | [音频转写](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create)，使用 `file` 文件字段 |
 | `POST /v1/audio/translations` | OpenAI 兼容 | [音频翻译](https://developers.openai.com/api/reference/resources/audio/subresources/translations/methods/create)，使用 `file` 文件字段 |
 | `POST /v1/messages/count_tokens` | Anthropic | [Messages 输入计数](https://platform.claude.com/docs/en/api/messages/count_tokens) |
+| `POST /v1/responses/compact` | OpenAI 兼容 | [原生上下文压缩](compaction.md)，默认关闭，同步调用，按当前模型计费 |
+| `POST /v1/tools/search` 和 `POST /v1/tools/fetch` | DeepSeek 官方 | [独立搜索、搜图和网页提取](search-tools.md)，按次或免费，空结果释放预留 |
+| `POST /v1/engines/{alias}/embeddings` | OpenAI 兼容、Gemini | 按路径指定向量模型，模型名编码为一个路径片段。若请求体含 model，必须与路径一致 |
 | `POST /v1/responses/input_tokens` | OpenAI 兼容 | [Responses 输入计数](https://developers.openai.com/api/reference/resources/responses/subresources/input_tokens/methods/count) |
 | `POST /v1beta/models/{alias}:countTokens` | Gemini | [Gemini 输入计数](https://ai.google.dev/api/tokens)，支持 `contents` 或 `generateContentRequest` |
 
@@ -99,7 +102,7 @@ curl http://127.0.0.1:4198/v1/audio/transcriptions \
   -F 'file=@voice.wav'
 ```
 
-`/v1/estimate` 不连接上游。`endpoint` 可填 `chat`、`responses`、`messages`、`generate`、`completion`、`embedding`、`embedContent`、`batchEmbedContents`、`rerank`、`moderation`、`speech`、`image`、`imageEdit`、`transcription`、`translation`、`countMessages`、`countResponses` 或 `countGenerate`。上传类预检仅需 JSON 表单参数，不检查文件和上游实际解码。Gemini 可用顶层 `model` 指定别名。
+`/v1/estimate` 不连接上游。`endpoint` 可填 `chat`、`responses`、`compactResponses`、`toolsSearch`、`toolsFetch`、`messages`、`generate`、`completion`、`embedding`、`embedContent`、`batchEmbedContents`、`rerank`、`moderation`、`speech`、`image`、`imageEdit`、`transcription`、`translation`、`countMessages`、`countResponses` 或 `countGenerate`。上传类预检仅需 JSON 表单参数，不检查文件和上游实际解码。Gemini 可用顶层 `model` 指定别名。
 
 按张或按图片规格计费的模型可在 `maxQuantity` 内请求多张，缺省一张。转写和翻译按时长计费时，`response_format` 可省略或使用 `json`、`verbose_json`、`diarized_json`。预检返回的 `selection` 显示本次计量或规格，音频时长按配置上限预留。详见[实际数量与计费单位](pricing.md#按实际数量计费)。
 

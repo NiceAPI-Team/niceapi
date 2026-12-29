@@ -121,6 +121,9 @@ fn vector_source(r: &Input, l: &Lane) -> Result<(String, V)> {
     ))
 }
 pub fn build(net: &Network, r: &Input, l: &Lane) -> Result<RequestBuilder> {
+    if crate::search_tools::model(&r.endpoint).is_some() {
+        return crate::search_tools::build(net, r, l);
+    }
     let mode = bridge::mode(r, l);
     let client = net.client(&l.base)?;
     let endpoint =
@@ -217,6 +220,12 @@ pub fn build(net: &Network, r: &Input, l: &Lane) -> Result<RequestBuilder> {
             "moderation" => "/moderations",
             "rerank" => "/rerank",
             "countMessages" => "/messages/count_tokens",
+            "compactResponses" => {
+                if let Some(prev) = &r.chain.remote {
+                    b["previous_response_id"] = json!(prev)
+                }
+                "/responses/compact"
+            }
             "countResponses" => {
                 if let Some(prev) = &r.chain.remote {
                     b["previous_response_id"] = json!(prev)
@@ -363,6 +372,9 @@ pub struct Reply {
     pub remote: Option<String>,
 }
 pub async fn decode(response: reqwest::Response, l: &Lane, r: &Input, uid: &str) -> Result<Reply> {
+    if crate::search_tools::model(&r.endpoint).is_some() {
+        return crate::search_tools::decode(response, r).await;
+    }
     let ep = r.endpoint.as_str();
     let audio = ep == "speech";
     let plain = matches!(ep, "transcription" | "translation")
@@ -434,6 +446,7 @@ pub async fn decode(response: reqwest::Response, l: &Lane, r: &Input, uid: &str)
             "chat" => b["choices"][0]["message"].is_object(),
             "completion" => b["choices"][0]["text"].is_string(),
             "responses" => b["output"].is_array(),
+            "compactResponses" => crate::compaction::valid_reply(&b),
             "messages" => b["content"].is_array(),
             "generate" => b["candidates"].is_array() || b["promptFeedback"].is_object(),
             "embedding" => b["data"].as_array().is_some_and(|a| {
@@ -459,7 +472,10 @@ pub async fn decode(response: reqwest::Response, l: &Lane, r: &Input, uid: &str)
     }
     let value = match mode {
         Mode::Native => {
-            alias(&mut b, r, ep == "responses");
+            alias(&mut b, r, matches!(ep, "responses" | "compactResponses"));
+            if ep == "compactResponses" {
+                b["id"] = json!(format!("cmp_nice_{uid}"));
+            }
             b
         }
         Mode::Vector => vector_reply(r, &b, used)?,

@@ -178,6 +178,13 @@ export function RateEditor({
   }
   return (
     <div className="stack">
+      {['toolsSearch', 'toolsFetch'].includes(kind) && value.mode === 'request' && (
+        <Hint>
+          {wholesale
+            ? '每次有效返回的采购单价。请按渠道合同填写。'
+            : '每次有结果的成功请求只收一次费用。空结果和失败请求不收费。'}
+        </Hint>
+      )}
       {kind === 'realtime' && value.mode === 'request' && (
         <Hint>
           {wholesale

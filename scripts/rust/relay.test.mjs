@@ -1258,3 +1258,121 @@ test('adaptive sessions remember successes per caller, never override gating, an
   await a.ok('projects/default', { version: 1, name: 'P', protection: { stateless: true } })
   assert.equal((await estimate()).session_route, null)
 })
+
+test('standalone compaction is opt-in, quoted, billed once, isolated by grant and does not persist context', async (t) => {
+  const sent = 'client private context',
+    opaque = 'ctx_fixture_2e01dffe3'
+  const { a, api, svc, lane, publish, mock } = await setup(t, (call, res) => {
+    if (!call.path.endsWith('/responses/compact')) return false
+    const { body } = call
+    const output =
+      body.input === 'invalid' ? [] : [{ type: 'compaction', id: 'cmp_opaque_id', encrypted_content: opaque }]
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(
+      JSON.stringify({
+        id: 'resp_should_not_leak',
+        object: 'response.compaction',
+        created_at: 1611111111,
+        model: call.model,
+        previous_response_id: body.previous_response_id,
+        output,
+        usage:
+          body.input === 'no-usage'
+            ? undefined
+            : {
+                input_tokens: 120,
+                input_tokens_details: { cached_tokens: 40 },
+                output_tokens: 51,
+                total_tokens: 171,
+              },
+      }),
+    )
+    return true
+  })
+  const upstream = await lane('native')
+  const uri = 'responses/compact',
+    tuning = { allowCompact: true, continuationHours: 2 }
+  const request = { model: 'journal', input: sent }
+  await publish('disabled', [upstream], { tuning: { allowCount: true } })
+  await publish('journal', [upstream], { tuning })
+  await publish('journal-fee', [upstream], { kind: 'responses', tuning, rate: each })
+  const {
+    v: { data },
+  } = await api('models')
+  assert.ok(data.find((m) => m.id === 'journal').endpoints.includes('compactResponses'))
+  assert.ok(!data.find((m) => m.id === 'disabled').endpoints.includes('compactResponses'))
+  await api(uri, { ...request, model: 'disabled' }, {}, 403)
+  for (const extra of [
+    { stream: true },
+    { store: true },
+    { max_output_tokens: 1 },
+    { input: [] },
+    { input: [{ type: 'item_reference', id: 'tried' }] },
+    { instructions: 7 },
+    { tools: [{ type: 'file_search' }] },
+  ]) {
+    await api(uri, { ...request, ...extra }, {}, 400)
+  }
+  const q = (await api('estimate', { endpoint: 'compactResponses', request })).v
+  assert.ok(q.route_available && Number(q.reserve) > 0)
+  await api(uri, request, { 'x-niceapi-max-usd': '0.000001' }, 402)
+  assert.equal(mock.count, 0)
+  const headers = { 'idempotency-key': 'compress-1', 'x-niceapi-max-usd': q.reserve }
+  const { v, id } = await api(uri, { ...request, stream: false, store: false }, headers)
+  assert.match(v.id, /^cmp_nice_/)
+  assert.equal(v.output[0].encrypted_content, opaque)
+  assert.equal(v.model, 'journal')
+  assert.deepEqual(mock.calls.at(-1).body, { model: 'private-native', input: sent })
+  assert.equal(mock.calls.at(-1).path, '/native/v1/responses/compact')
+  await api(uri, request, headers, 409)
+  assert.equal(mock.count, 1)
+  const receipt = (await api('requests/' + id)).v
+  assert.equal(receipt.billing.charged, '0.000292')
+  assert.equal(receipt.billing.held, '0')
+  const log = JSON.stringify(await a.ok('logs/' + id))
+  for (const needle of [sent, opaque, 'resp_should_not_leak']) assert.ok(!log.includes(needle))
+  await api('responses', { model: 'journal', input: v.output })
+  assert.equal(mock.calls.at(-1).body.input[0].encrypted_content, opaque)
+  const base = (await api('responses', { model: 'journal', input: sent, store: true })).v
+  const follow = { ...request, previous_response_id: base.id }
+  const other = client(svc, await a.ok('keys', { name: 'second', project: 'default' }))
+  await other(uri, follow, {}, 404)
+  const compacted = (await api(uri, follow)).v
+  assert.equal(mock.calls.at(-1).body.previous_response_id, 'resp_fixture')
+  assert.equal(compacted.previous_response_id, base.id)
+  await api(uri, { ...request, previous_response_id: compacted.id }, {}, 404)
+  const flat = await api(uri, { ...request, model: 'journal-fee' })
+  assert.equal((await api('requests/' + flat.id)).v.billing.charged, '0.01')
+  const bad = await api(uri, { ...request, input: 'invalid' }, {}, 502)
+  assert.equal((await api('requests/' + bad.id)).v.billing.charged, '0')
+  const missing = await api(uri, { ...request, input: 'no-usage' })
+  assert.equal(missing.h.get('x-niceapi-status'), 'review')
+})
+test('engine embedding alias respects encoded names, pricing, authorization and path conflicts', async (t) => {
+  const { a, api, svc, lane, publish, mock } = await setup(t)
+  const name = 'vector/english+math',
+    path = 'engines/' + encodeURIComponent(name) + '/embeddings'
+  await publish(name, [await lane('vector')], { kind: 'embedding', tuning: { vectorSize: 4 } })
+  const input = ['a', 'b']
+  await api(path, { model: 'different', input }, {}, 400)
+  await api(path, { input, stream: true }, {}, 400)
+  assert.equal(mock.count, 0)
+  const standard = await api('embeddings', { model: name, input })
+  const old = await api(path, { input })
+  assert.deepEqual(old.v.data, standard.v.data)
+  assert.equal(
+    (await api('requests/' + standard.id)).v.billing.charged,
+    (await api('requests/' + old.id)).v.billing.charged,
+  )
+  assert.equal(mock.calls.at(-1).path, '/vector/v1/embeddings')
+  assert.equal(mock.calls.at(-1).body.model, 'private-vector')
+  assert.equal(mock.calls.at(-1).body.dimensions, 4)
+  await publish('unrelated', [await lane('other')])
+  const client2 = client(
+    svc,
+    await a.ok('keys', { name: 'limited', project: 'default', models: ['unrelated'] }),
+  )
+  const denied = await client2(path, { input }, {}, 404)
+  assert.equal(denied.v.error.code, 'model_not_found')
+  assert.equal(mock.count, 2)
+})

@@ -33,9 +33,13 @@ pub use oauth::callback as oauth_callback;
 #[path = "identity_github.rs"]
 mod github;
 pub use github::callback as github_callback;
+#[path = "identity_passkeys.rs"]
+mod passkeys;
+pub(crate) use passkeys::invalidate as invalidate_passkeys;
 const TTL: i64 = 43_200_000;
 pub struct Auth {
     github: github::Flows,
+    passkeys: passkeys::Service,
     oauth: oauth::Service,
     attempts: Mutex<HashMap<IpAddr, (i64, u32)>>,
     workers: Arc<Semaphore>,
@@ -44,6 +48,7 @@ impl Auth {
     pub fn new() -> Self {
         Self {
             github: github::new_flows(),
+            passkeys: passkeys::Service::default(),
             oauth: oauth::Service::new(),
             attempts: Mutex::new(HashMap::new()),
             workers: Arc::new(Semaphore::new(2)),
@@ -406,6 +411,7 @@ pub async fn account(app: &App, h: &HeaderMap, path: &str, d: V, addr: IpAddr) -
             mfa::verify(db,&s.id,&d)?;
             crate::identity::cancel_reset(db,&s.id)?;
             automation::invalidate(db,&s.id,"password")?;
+            passkeys::invalidate(db,&s.id,"password")?;
             db.execute("UPDATE users SET password=? WHERE id=?",params![new_password,s.id])?;
             db.execute("DELETE FROM sessions WHERE user=?",[&s.id])?;
             db.audit(&s.name,"user.password",&s.id,json!({}))?;
@@ -424,6 +430,7 @@ pub async fn account(app: &App, h: &HeaderMap, path: &str, d: V, addr: IpAddr) -
             crate::identity::cancel_reset(db,&id)?;
             if admin_password || db.exists("SELECT 1 FROM users WHERE id=? AND (role<>? OR project IS NOT ? OR enabled<>?)",params![id,role,project,enabled])?{
                 automation::invalidate(db,&id,"account")?;
+                passkeys::invalidate(db,&id,"account")?;
             }
             if db.execute("UPDATE users SET role=?,project=?,enabled=?,password=COALESCE(?,password) WHERE id=?",params![role,project,enabled,new_password,id])?!=1{return Err(Error::missing())}
             db.execute("DELETE FROM sessions WHERE user=?",[&id])?;
@@ -497,6 +504,9 @@ pub async fn identity(
     if let Some(action) = path.strip_prefix("automation/") {
         return automation::manage(app, remote, h, action, d, read).await;
     }
+    if let Some(action) = path.strip_prefix("passkeys/") {
+        return passkeys::handle(app, remote, h, action, d, read).await;
+    }
     if let Some(action) = path.strip_prefix("oauth/") {
         return oauth::handle(app, remote, h, action, d, read).await;
     }
@@ -507,6 +517,7 @@ pub async fn identity(
     if read {
         // No additional provider request on a standard login page.
         let github = path == "options" && github::enabled(app);
+        let passkeys = path == "options" && passkeys::enabled(app);
         let sources = if path == "options" {
             oauth::options(app)
         } else {
@@ -517,6 +528,9 @@ pub async fn identity(
                 .call(move |db| {
                     if path == "options" {
                         let mut options = ops::public(db)?;
+                        if passkeys {
+                            options["passkeys"] = V::Bool(true);
+                        }
                         if github {
                             options["github"] = V::Bool(true);
                         }

@@ -11,6 +11,9 @@ export type CatalogEntry = {
 const paths: Record<string, string> = {
   chat: '/v1/chat/completions',
   responses: '/v1/responses',
+  compactResponses: '/v1/responses/compact',
+  toolsSearch: '/v1/tools/search',
+  toolsFetch: '/v1/tools/fetch',
   realtime: '/v1/realtime?model={model}',
   messages: '/v1/messages',
   generate: '/v1beta/models/{model}:generateContent',
@@ -42,6 +45,7 @@ export function endpoints(m: CatalogEntry) {
       : { [m.kind]: kinds[m.kind] || m.kind }
   if (m.kind === 'embedding')
     Object.assign(list, { embedContent: 'Gemini · 单条向量', batchEmbedContents: 'Gemini · 批量向量' })
+  if (m.endpoints?.includes('compactResponses')) list.compactResponses = 'Responses 上下文压缩'
   if (m.native_count) {
     if (m.kind === 'chat')
       Object.assign(list, { countMessages: 'Messages 输入计数', countGenerate: 'Gemini 输入计数' })
@@ -69,6 +73,19 @@ export function example(m: CatalogEntry, kind: string) {
       return { model, messages }
     case 'responses':
       return { model, input, max_output_tokens: size }
+    case 'compactResponses':
+      return {
+        model,
+        input: [
+          { role: 'user', content: '请规划一个离线文本处理工具，默认保留原件。' },
+          { role: 'assistant', content: '先读取本机文件，再把处理结果写入独立副本。' },
+          { role: 'user', content: '结果还需要可以撤销。' },
+        ],
+      }
+    case 'toolsSearch':
+      return { query: 'Rust async 官方文档', count: 3 }
+    case 'toolsFetch':
+      return { url: 'https://www.rust-lang.org/' }
     case 'countResponses':
       return { model, input }
     case 'generate':

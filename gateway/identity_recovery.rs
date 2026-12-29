@@ -83,6 +83,7 @@ pub(super) fn recover(db: &Store, d: &V, password: &str) -> Result<()> {
     mfa::verify(db, &uid, d)?;
     cancel(db, &uid)?;
     auth::invalidate_management(db, &uid, "recovery")?;
+    auth::invalidate_passkeys(db, &uid, "recovery")?;
     db.execute(
         "UPDATE users SET password=? WHERE id=?",
         params![password, uid],

@@ -165,6 +165,7 @@ test('offline upgrade keeps durable access, restore closes temporary grants, pre
   const db = dbAt(dir),
     ts = Date.now()
   const conf = db.prepare('INSERT INTO config VALUES (?,?)')
+  conf.run('identity:passkey:' + id, JSON.stringify({ user: id, challenge: 'synthetic' }))
   conf.run('identity:github:' + id, JSON.stringify({ id: '1001', link: 'test' }))
   conf.run('site:previous', JSON.stringify({ published: true, version: 1 }))
   conf.run('identity:last-rollout', JSON.stringify({ id: 'local', until: ts + 300000 }))
@@ -184,6 +185,7 @@ test('offline upgrade keeps durable access, restore closes temporary grants, pre
     const value = (k) =>
       JSON.parse(db.prepare('SELECT value FROM config WHERE key=?').get(k)?.value || 'null')
     assert.equal(!!value('identity:github:' + id), !restored)
+    assert.equal(!!value('identity:passkey:' + id), !restored)
     assert.equal(!!value('site:previous'), !restored)
     assert.equal(!!value('identity:last-rollout'), !restored)
     assert.equal(value('identity:registration').gated, !restored)

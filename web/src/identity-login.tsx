@@ -1,4 +1,4 @@
-import { useState, lazy, Suspense } from 'react'
+import { useState, useRef, useEffect, lazy, Suspense } from 'react'
 import {
   Check,
   ArrowLeft,
@@ -25,6 +25,7 @@ type Gate = {
   gated: boolean
   paused?: boolean
   github?: boolean
+  passkeys?: boolean
   oauth?: OAuthSource[]
   note: string
   modelCount: number
@@ -41,6 +42,7 @@ type Receipt = {
 }
 const headings = {
   login: '欢迎回来',
+  passkey: '完成两步验证',
   apply: '申请加入',
   register: '创建个人账号',
   status: '查询注册申请',
@@ -81,11 +83,47 @@ export default function IdentityLogin({ next, close }: { next: string; close: ()
   const { busy, run, error, fail } = useAction()
   const [page, set] = useState<Page>('login')
   const [factor, prompt] = useState(false)
+  const [passkeyFlow, setPasskeyFlow] = useState('')
+  const passkeyTask = useRef<AbortController | null>(null)
+  const [confirmingDevice, showConfirmation] = useState(false)
+  useEffect(() => () => passkeyTask.current?.abort(), [])
+  const passkeyReady =
+    gate?.passkeys &&
+    window.isSecureContext &&
+    typeof window.PublicKeyCredential === 'function' &&
+    typeof navigator.credentials?.get === 'function'
+  function passkeyLogin() {
+    const controller = new AbortController()
+    passkeyTask.current = controller
+    showConfirmation(true)
+    prompt(false)
+    return run(
+      async () => {
+        const { beginLogin } = await import('./identity-passkeys')
+        const proof = await beginLogin(controller.signal)
+        if (controller.signal.aborted) return
+        if (proof.twoFactor) {
+          setPasskeyFlow(proof.flow)
+          set('passkey')
+          return
+        }
+        await login('identity/passkeys/login/complete', { flow: proof.flow }, next)
+      },
+      '',
+      false,
+    ).finally(() => {
+      if (passkeyTask.current === controller) {
+        passkeyTask.current = null
+        showConfirmation(false)
+      }
+    })
+  }
   const [key, enter] = useState('')
   const [record, detail] = useState<Receipt>()
   const [confirm, confirmCancel] = useState(false)
   const [name, remember] = useState('')
   function open(v: Page) {
+    setPasskeyFlow('')
     prompt(false)
     fail('')
     confirmCancel(false)
@@ -153,8 +191,9 @@ export default function IdentityLogin({ next, close }: { next: string; close: ()
         <>
           <p>登录后，打开你的工作空间。</p>
           <Form
-            busy={busy}
+            busy={busy && !confirmingDevice}
             submit="登录"
+            disabled={confirmingDevice}
             onSubmit={(f) => perform(() => login('login', Object.fromEntries(f), next))}
           >
             <Input
@@ -178,6 +217,19 @@ export default function IdentityLogin({ next, close }: { next: string; close: ()
             </div>
             {error && <Hint tone="red">{error}</Hint>}
           </Form>
+          {passkeyReady && (
+            <B
+              icon={KeyRound}
+              wide
+              variant="border"
+              className="id-gh-login"
+              busy={confirmingDevice}
+              disabled={busy}
+              onClick={passkeyLogin}
+            >
+              使用通行密钥登录
+            </B>
+          )}
           {gate?.github && <GithubLogin disabled={busy} />}
           {!!gate?.oauth?.length && (
             <Suspense fallback={null}>
@@ -207,6 +259,45 @@ export default function IdentityLogin({ next, close }: { next: string; close: ()
               重新加载注册方式
             </button>
           )}
+        </>
+      )}
+      {page === 'passkey' && (
+        <>
+          <p>已确认通行密钥。请在两分钟内输入动态码或一次性恢复码。</p>
+          <Form
+            busy={busy}
+            submit="验证并登录"
+            onSubmit={(f) =>
+              run(
+                async () => {
+                  try {
+                    await login(
+                      'identity/passkeys/login/complete',
+                      { flow: passkeyFlow, code: f.get('code') },
+                      next,
+                    )
+                  } catch (e) {
+                    open('login')
+                    throw Error(
+                      (e instanceof ApiError ? e.message : '未能完成登录。') +
+                        ' 请重新使用通行密钥或密码登录。',
+                    )
+                  }
+                },
+                '',
+                false,
+              )
+            }
+          >
+            <Input
+              label="动态码或恢复码"
+              name="code"
+              required
+              autoFocus
+              autoComplete="one-time-code"
+              maxLength={64}
+            />
+          </Form>
         </>
       )}
       {(request || grant) && gate && (

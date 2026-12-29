@@ -1,6 +1,44 @@
 .quote-dialog .modal-scroll {
   min-width: 0;
 }
+.quote-migration .quote-local {
+  gap: 12px;
+}
+.quote-formulas {
+  display: grid;
+  gap: 5px;
+  padding: 13px 15px;
+  background: var(--wash);
+  color: var(--copy);
+  border-radius: 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.quote-formulas strong {
+  color: var(--ink);
+  margin-bottom: 2px;
+}
+.quote-confirm {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.quote-basis {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-top: 2px;
+}
+.quote-cache summary {
+  color: var(--blue-ink);
+  cursor: pointer;
+  font-weight: 550;
+}
+.quote-cache small {
+  overflow-wrap: anywhere;
+}
 .quote-panel,
 .quote-online,
 .quote-cost {
@@ -187,6 +225,10 @@
 }
 .quote-head {
   padding: 7px 12px;
+}
+.quote-head > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .quote-head > div {
   gap: 6px;

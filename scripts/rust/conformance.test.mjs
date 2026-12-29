@@ -7,7 +7,23 @@ import { modelKinds } from '../../src/protocol.js'
 import { upstream, alias, remote, providerKey, connect } from './realtime-fixture.mjs'
 
 test('every published OpenAPI operation runs against the actual Rust binary', async (t) => {
-  const fake = await fixture({ delay: 30 })
+  const fake = await fixture({
+    delay: 30,
+    override: (call, res) => {
+      if (!call.path.endsWith('/responses/compact')) return false
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          id: 'cmp_1',
+          object: 'response.compaction',
+          created_at: 1700000000,
+          output: [{ type: 'compaction', encrypted_content: 'synthetic-only' }],
+          usage: { input_tokens: 50, output_tokens: 8, total_tokens: 58 },
+        }),
+      )
+      return true
+    },
+  })
   t.after(fake.close)
   const voice = await upstream(t)
   const { root, url } = await fresh(t, { NICEAPI_ALLOW_ORIGINS: [fake.url, voice.url].join(',') })
@@ -35,7 +51,12 @@ test('every published OpenAPI operation runs against the actual Rust binary', as
     rate: price,
     maxOutput: 1000,
     lanes: kind === 'chat' ? lanes : [lanes[0]],
-    tuning: { allowCount: true, continuationHours: 2, allowPreference: true },
+    tuning: {
+      allowCompact: ['chat', 'responses'].includes(kind),
+      allowCount: true,
+      continuationHours: 2,
+      allowPreference: true,
+    },
   }))
   const mic = await root.ok('channels', {
     name: 'voice',

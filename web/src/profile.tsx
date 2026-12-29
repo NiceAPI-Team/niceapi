@@ -36,6 +36,7 @@ import { GithubSettings } from './identity-github'
 const Automation = lazy(() => import('./identity-automation'))
 const OAuthSettings = lazy(() => import('./identity-oauth').then((m) => ({ default: m.OAuthSettings })))
 const ReminderSettings = lazy(() => import('./site-reminders'))
+const PasskeySettings = lazy(() => import('./identity-passkeys'))
 
 type Device = { id: string; device: string; started: number; expires: number; current: boolean }
 type Security = {
@@ -56,6 +57,10 @@ const sessions: Record<string, string> = {
   'identity.reset.issue': '管理员签发找回码',
   'identity.recovered': '重置密码',
   'identity.sessions.revoke': '管理员已退出当前账号的设备',
+  'identity.passkey.add': '添加通行密钥',
+  'identity.passkey.rename': '重命名通行密钥',
+  'identity.passkey.revoke': '撤销通行密钥',
+  'identity.passkey.invalidated': '账号保护已撤销通行密钥',
   'identity.github.bind': '已绑定 GitHub',
   'identity.github.unbind': '已解除 GitHub 绑定',
   'identity.oauth.bind': '已绑定团队登录',
@@ -250,7 +255,7 @@ function SecurityPanel() {
                 登录密码
               </div>
             }
-            desc="修改密码后，其他设备会退出，已有管理凭证也会失效。"
+            desc="修改密码后，其他设备会退出，已有通行密钥和管理凭证会失效。"
             side={
               <B size="sm" variant="border" disabled={s.demo} onClick={() => pick('password')}>
                 更改密码
@@ -280,6 +285,11 @@ function SecurityPanel() {
               </B>
             }
           />
+          {!s.demo && (
+            <Suspense fallback={null}>
+              <PasskeySettings mfa={data.twoFactor} />
+            </Suspense>
+          )}
           {!s.demo && <GithubSettings mfa={data.twoFactor} />}
           {!s.demo && (
             <Suspense fallback={null}>

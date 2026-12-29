@@ -484,3 +484,88 @@ test('desktop · self-service key statistics and an isolated external status obs
   assert.equal(await l('.quota-form input').inputValue(), '')
   assert.equal(await l('.quota-result').count(), 0)
 })
+
+test('desktop · import a group price without changing sale prices or making a provider call', async (t) => {
+  const app = await launch(t, scratch(t), {}, ['--demo'])
+  const { p, l, b, go, shot, wh, check } = await openBrowser(t, app, '', 2)
+  const external = []
+  p.on('request', (r) => {
+    const u = new URL(r.url())
+    if (u.origin !== app.url || /pricing\/(submit|catalog)|\/api\/play|\/v1\/tools/.test(u.pathname))
+      external.push(u.pathname)
+  })
+  await go('admin/prices', '[data-layout=price]')
+  await b('导入报价 / 比价').click()
+  await l('.quote-source textarea').fill(
+    JSON.stringify({
+      success: true,
+      group_ratio: { normal: 1, club: 0.8 },
+      data: [
+        {
+          model_name: 'claude-demo',
+          quota_type: 0,
+          model_ratio: 1,
+          completion_ratio: 3,
+          cache_ratio: 0.1,
+          create_cache_ratio: 1.25,
+          enable_groups: ['normal', 'club'],
+        },
+        { model_name: 'fixed-demo', quota_type: 1, model_price: 0.025, enable_groups: ['all'] },
+        {
+          model_name: 'custom',
+          quota_type: 0,
+          model_ratio: 1,
+          completion_ratio: 2,
+          billing_mode: 'tiered_expr',
+          enable_groups: ['club'],
+        },
+      ],
+    }),
+  )
+  await b('解析并比价').click()
+  await p.getByText('迁入报价', { exact: true }).first().waitFor()
+  assert.equal(await b('换算并比价').isDisabled(), true)
+  const choose = async (label, name) => {
+    const picker = p
+      .locator('.picker-root')
+      .filter({ has: p.locator('[aria-label="' + label + '"]') })
+      .last()
+    await picker.locator('button').first().click()
+    await p.getByRole('option', { name }).last().click()
+  }
+  await choose('计价分组', /club/)
+  await p.getByText('已核对源站每美元额度、适用分组及倍率，继续比价').last().click()
+  await b('换算并比价').click()
+  await l('.quote-directory tbody tr').first().waitFor()
+  const table = await l('.quote-directory').last().innerText()
+  assert.match(table, /1\.6 \/ 4\.8/)
+  assert.match(table, /0\.16 \/ 2/)
+  assert.match(table, /0\.02 \/ 次/)
+  assert.match(table, /表达式/)
+  assert.equal(await l('.quote-directory tbody').getByRole('button', { name: '试算' }).count(), 2)
+  await shot('migration')
+  await wh(390, 840)
+  await check()
+  await wh(1440, 900)
+  await p.keyboard.press('Escape')
+  await go('admin/models')
+  await b('接入模型').click()
+  const box = l('[role=dialog]').last()
+  await choose('模型类型', '联网搜索 · DeepSeek')
+  assert.equal(await box.locator('input').first().inputValue(), 'deepseek-search')
+  assert.match(await box.innerText(), /api\.deepseek\.com/)
+  await choose('模型类型', '网页提取 · DeepSeek')
+  assert.equal(await box.locator('input').first().inputValue(), 'deepseek-fetch')
+  await choose('模型类型', 'Responses')
+  await box
+    .locator('summary')
+    .filter({ hasText: /上下文压缩/ })
+    .click()
+  const compact = box.getByLabel('允许上下文压缩', { exact: true }).first()
+  await compact.focus()
+  await p.keyboard.press('Space')
+  assert.equal(await compact.isChecked(), true)
+  assert.match(await box.innerText(), /原生 Responses/)
+  await check()
+  assert.deepEqual(external, [])
+})

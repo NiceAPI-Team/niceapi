@@ -1,6 +1,6 @@
 # 能力对照与使用边界
 
-NiceAPI v0.3.0-alpha.3 以单机自托管、个人接入与团队运营为目标。对照 [New API 的管理入口](https://github.com/QuantumNous/new-api/blob/06d1b71dee9c73b632ad6082d982b5d2cea1b4ab/router/api-router.go)、[中转入口](https://github.com/QuantumNous/new-api/blob/06d1b71dee9c73b632ad6082d982b5d2cea1b4ab/router/relay-router.go)、[请求调度](https://github.com/QuantumNous/new-api/blob/06d1b71dee9c73b632ad6082d982b5d2cea1b4ab/controller/relay.go)和[令牌模型](https://github.com/QuantumNous/new-api/blob/06d1b71dee9c73b632ad6082d982b5d2cea1b4ab/model/token.go)，按用户需要完成的任务检查功能。问题单记录了具体使用诉求，状态和复现情况会随版本改变。早期样本和方法见[调研记录](research.md)。
+NiceAPI v0.3.0-alpha.4 以单机自托管、个人接入与团队运营为目标。对照 [New API 的管理入口](https://github.com/QuantumNous/new-api/blob/06d1b71dee9c73b632ad6082d982b5d2cea1b4ab/router/api-router.go)、[中转入口](https://github.com/QuantumNous/new-api/blob/06d1b71dee9c73b632ad6082d982b5d2cea1b4ab/router/relay-router.go)、[请求调度](https://github.com/QuantumNous/new-api/blob/06d1b71dee9c73b632ad6082d982b5d2cea1b4ab/controller/relay.go)和[令牌模型](https://github.com/QuantumNous/new-api/blob/06d1b71dee9c73b632ad6082d982b5d2cea1b4ab/model/token.go)，按用户需要完成的任务检查功能。问题单记录了具体使用诉求，状态和复现情况会随版本改变。早期样本和方法见[调研记录](research.md)。
 
 ## 选用前先看
 
@@ -19,6 +19,13 @@ NiceAPI v0.3.0-alpha.3 以单机自托管、个人接入与团队运营为目标
 | 充值与运营 | [钱包、双人复核和对账](finance.md)、[订阅](subscriptions.md)、兑换码、签到、邀请、Stripe 与 Creem | 商户准入、真实支付、税费及外部退款需要运营者核实。站内测试无真实资金流转 |
 | 接入规则与迁入 | [内置请求规则](extensions.md)支持试跑、查看影响与回滚。先用[脱敏表格](diagnostics.md)或[离线迁入](migration.md)生成停用草稿 | 不执行外部上传的任意代码。不能直接迁入其他系统用户密码、余额、密钥或历史账本 |
 | 备份与回退 | 单实例 SQLite，使用[快照验证、离线复制与恢复](backup.md) | 不支持多节点同时写同一数据库。灾备恢复后核对快照之后的撤销、支付和消费记录 |
+
+## 新增的迁入与接入流程
+
+- [按分组迁入公开价格](price-sync-newapi.md)支持离线比价与草稿，旧站表达式不执行。
+- [通行密钥](passkeys.md)支持添加、登录和撤销，需固定 HTTPS 域名。测试覆盖虚拟认证器、账号变更和失效挑战。
+- [原生上下文压缩](compaction.md)需要上游支持。旧应用还可用 `POST /v1/engines/{alias}/embeddings`。
+- [独立搜索与网页提取](search-tools.md)可按次收费。`/v1/alpha/search` 涉及专用客户端协议，返回 501，不会转发至其他服务。
 
 ## 从反馈到测试
 

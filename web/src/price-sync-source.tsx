@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CloudDownload, FileJson, Upload } from 'lucide-react'
 import { useSite } from './brain'
 import { B, Field, Hint, Overlay } from './ui'
-import { byteLimit, parseCatalog, sources, type Source, type Catalog } from './price-sync-data'
+import { byteLimit, parseCatalog, sources, type Catalog } from './price-sync-data'
 
 export type Loaded = { catalog: Catalog; origin: string; at: number }
 const addresses = {
@@ -18,7 +18,7 @@ export function QuoteSource({ close, loaded }: { close: () => void; loaded: (val
   const [busy, work] = useState('')
   const [error, fail] = useState('')
   useEffect(() => () => active.current?.abort(), [])
-  const read = async (source?: Source, local?: File) => {
+  const read = async (source?: keyof typeof addresses, local?: File) => {
     if (active.current) return
     const ctl = new AbortController()
     active.current = ctl
@@ -86,7 +86,7 @@ export function QuoteSource({ close, loaded }: { close: () => void; loaded: (val
           <FileJson size={25} />
           <div>
             <strong>本地 JSON</strong>
-            <small>OpenRouter /models、LiteLLM 价格目录或 NiceAPI 报价快照 · 最大 8 MiB</small>
+            <small>OpenRouter、LiteLLM、New API 或 NiceAPI 报价快照 · 最大 8 MiB</small>
           </div>
           <input
             ref={file}
@@ -104,6 +104,13 @@ export function QuoteSource({ close, loaded }: { close: () => void; loaded: (val
             选择文件
           </B>
         </div>
+        <details className="live-detail">
+          <summary>从 New API 迁入报价</summary>
+          <small>
+            从有权访问的源站保存 <code>/api/pricing</code> 的完整 JSON，或选用已开放的{' '}
+            <code>/api/ratio_config</code> 响应。文件只在本机读取。请勿粘贴管理接口数据、地址或密钥。
+          </small>
+        </details>
         <Field label="粘贴脱敏报价" hint="源文件仅在浏览器内解析。不要粘贴配置、请求日志或访问凭据。">
           <textarea
             ref={input}

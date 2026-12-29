@@ -90,7 +90,7 @@ pub fn info(db: &Store, s: &Session) -> Result<V> {
         d["id"] = json!(device_id(hash));
         d["current"] = json!(hash == s.hash);
     }
-    let recent=db.all("SELECT at,action,detail->>'device' AS device FROM audit WHERE subject=? AND action IN ('session.login','user.password','session.revoke','session.revokeOthers','security.recovery','identity.recovered','identity.github.bind','identity.github.unbind','identity.oauth.bind','identity.oauth.unbind','automation.issue','automation.rotate','automation.revoke','automation.invalidated','identity.reset.issue','identity.sessions.revoke','security.confirm','security.disable','security.codes') ORDER BY at DESC LIMIT 10",[&s.id])?;
+    let recent=db.all("SELECT at,action,detail->>'device' AS device FROM audit WHERE subject=? AND action IN ('session.login','user.password','session.revoke','session.revokeOthers','security.recovery','identity.recovered','identity.github.bind','identity.github.unbind','identity.oauth.bind','identity.oauth.unbind','identity.passkey.add','identity.passkey.rename','identity.passkey.revoke','identity.passkey.invalidated','automation.issue','automation.rotate','automation.revoke','automation.invalidated','identity.reset.issue','identity.sessions.revoke','security.confirm','security.disable','security.codes') ORDER BY at DESC LIMIT 10",[&s.id])?;
     Ok(
         json!({"recent":recent,"devices":devices,"twoFactor":db.exists("SELECT 1 FROM authenticators WHERE user=?",[&s.id])?,"remaining":db.scalar("SELECT count(*) FROM recovery_codes WHERE user=?",[&s.id])?}),
     )

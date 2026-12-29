@@ -170,6 +170,9 @@ async fn attempt(
     first: u64,
 ) -> Result<Success> {
     let req = adapter::build(&app.net, &plan.request, l)?;
+    if crate::search_tools::model(&plan.request.endpoint).is_some() {
+        crate::search_tools::preflight(&plan.request).await?
+    }
     let mut deadline = Deadline((first > 0).then(|| start + Duration::from_millis(first)));
     info.sent = true;
     let mut resp = tokio::select! {
@@ -182,6 +185,13 @@ async fn attempt(
     info.code = Some(code);
     info.trace = crate::quality::trace(resp.headers(), &l.key);
     if !resp.status().is_success() {
+        if code == 404 && plan.request.endpoint == "toolsFetch" {
+            return Err(Error::new(
+                404,
+                "page_unavailable",
+                "网页无可提取的公开内容",
+            ));
+        }
         if code == 429 || code == 503 {
             info.retry_ms = resp
                 .headers()
@@ -273,6 +283,9 @@ async fn attempt(
     }
 }
 fn can_switch(p: &Plan, e: &Error, info: &Attempt) -> bool {
+    if e.code == "page_unavailable" {
+        return false;
+    }
     if !info.sent {
         return e.code == "unsupported_conversion" || e.code == "unsafe_url";
     }
@@ -372,7 +385,7 @@ async fn forward(
             if err.is_none_or(|e| {
                 !matches!(
                     e.code,
-                    "cancelled" | "upstream_rejected" | "content_filtered"
+                    "cancelled" | "upstream_rejected" | "content_filtered" | "page_unavailable"
                 )
             }) {
                 lease.report(Sample {
@@ -397,6 +410,11 @@ async fn forward(
         out.upstream = Some(lane.remote.clone());
         out.wholesale = lane.cost.clone();
         out.usage = info.usage;
+        out.empty_tool = success
+            && crate::search_tools::model(&p.request.endpoint).is_some()
+            && info
+                .usage
+                .is_some_and(|u| u.detail.web_search == 0 && u.detail.web_fetch == 0);
         out.returned = info.model;
         out.delivered = visible || success;
         out.ttft = info
@@ -410,6 +428,8 @@ async fn forward(
             out.force_review = true
         }
         out.uncertain = info.sent
+            && !(crate::search_tools::model(&p.request.endpoint).is_some()
+                && error == Some("timeout"))
             && !success
             && info.usage.is_none()
             && matches!(

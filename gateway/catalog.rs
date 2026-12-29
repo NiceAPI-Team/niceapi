@@ -144,14 +144,18 @@ pub fn public_model(m: &V, live: &HashMap<String, String>, allowed: &V) -> V {
             _ => {}
         }
         if matches!(kind, "chat" | "responses")
-            && count
             && lanes.iter().any(|l| {
                 live.get(l["channel"].as_str().unwrap_or_default())
                     .is_some_and(|p| p == "openai")
                     && l["dialect"] != "chat"
             })
         {
-            endpoints.push("countResponses")
+            if count {
+                endpoints.push("countResponses")
+            }
+            if m["tuning"]["allowCompact"] == true {
+                endpoints.push("compactResponses")
+            }
         }
     }
     let context = lanes
@@ -258,6 +262,10 @@ pub fn save_channel(
         return Err(Error::invalid("请先移除关联线路，再更改上游协议或接入方式"));
     }
     let no_key = flag(data, "noKey", false)?;
+    if cid.is_some() && (no_key || !crate::search_tools::official(&url) || !profile.is_empty() || !quota_project.is_empty())
+        && db.exists("SELECT 1 FROM models m,json_each(m.lanes) j WHERE m.archived=0 AND m.kind IN ('toolsSearch','toolsFetch') AND json_extract(j.value,'$.channel')=?", [&channel])? {
+        return Err(Error::invalid("请先移除独立工具线路，再关闭认证或更换官方地址"));
+    }
     if cid.is_some() && (no_key || limits["tpm"].as_i64().unwrap_or_default()>0)
         && db.exists("SELECT 1 FROM models m,json_each(m.lanes) j WHERE m.archived=0 AND m.kind='realtime' AND json_extract(j.value,'$.channel')=?", [&channel])? {
         return Err(Error::invalid("实时会话需要带密钥、未设置 TPM 的专用渠道"));
@@ -363,6 +371,7 @@ pub fn tuning(v: &V) -> Result<V> {
         choice(v.as_str().unwrap_or_default(), &["stop", "retry"])?;
     }
     flag(&out, "allowCount", false)?;
+    flag(&out, "allowCompact", false)?;
     flag(&out, "learnOutput", false)?;
     if out.to_string().len() > 4096 {
         return Err(Error::invalid("模型配置过长"));
@@ -414,6 +423,8 @@ fn normalize(db: &Store, raw: &V, old: &V) -> Result<V> {
             "translation",
             "video",
             "realtime",
+            "toolsSearch",
+            "toolsFetch",
         ],
     )?;
     let policy = choice(raw["policy"].as_str().unwrap_or("adaptive"), &POLICIES)?;
@@ -422,6 +433,7 @@ fn normalize(db: &Store, raw: &V, old: &V) -> Result<V> {
     }
     let enabled = flag(raw, "enabled", true)?;
     let rate = price(&raw["rate"])?;
+    crate::search_tools::validate_model(kind, name, &rate)?;
     crate::media::validate(&rate, kind)?;
     if kind == "realtime"
         && (!rate["batch"].is_null()
@@ -508,6 +520,7 @@ fn normalize(db: &Store, raw: &V, old: &V) -> Result<V> {
             return Err(Error::invalid("该模型不支持按 Token 采购"));
         }
         crate::media::validate(&cost, kind)?;
+        crate::search_tools::validate_lane(db, kind, ch, upstream, &cost)?;
         if cost["mode"] == "metered" && rate["unit"] != cost["unit"]
             || !cost["unit"].is_null()
                 && cost["maxQuantity"].as_i64().unwrap_or(1)
@@ -555,7 +568,7 @@ fn normalize(db: &Store, raw: &V, old: &V) -> Result<V> {
     )
 }
 pub(crate) fn replay(db: &Store, name: &str, rate: &V, limit: i64) -> Result<V> {
-    let mut requests=db.all("SELECT started,charged,cost,usage AS 'usage:json',rate AS 'rate:json' FROM requests WHERE model=? AND started>=? AND status IN ('ok','partial') ORDER BY started DESC LIMIT ?",params![name,now()-7*86400000_i64,limit+1])?;
+    let mut requests=db.all("SELECT started,charged,cost,coalesce(json_extract(receipt,'$.emptyResult'),0) AS 'emptyTool:bool',usage AS 'usage:json',rate AS 'rate:json' FROM requests WHERE model=? AND started>=? AND status IN ('ok','partial') ORDER BY started DESC LIMIT ?",params![name,now()-7*86400000_i64,limit+1])?;
     let more = requests.len() as i64 > limit;
     requests.truncate(limit as usize);
     let mut before = 0_i128;
@@ -565,6 +578,12 @@ pub(crate) fn replay(db: &Store, name: &str, rate: &V, limit: i64) -> Result<V> 
     let mut known_cost = 0_i128;
     let mut with_costs = 0;
     for r in &requests {
+        if r["emptyTool"] == true {
+            if r["cost"].is_i64() {
+                with_costs += 1;
+            }
+            continue;
+        }
         let p = selection(
             rate,
             r["rate"]["spec"].as_str().unwrap_or(""),
