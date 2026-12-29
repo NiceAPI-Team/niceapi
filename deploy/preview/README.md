@@ -1,10 +1,10 @@
 # NiceAPI 云端体验部署
 
-这个目录给 [NiceAPI v0.2.0-alpha.2](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.2.0-alpha.2) 配置两条仅监听本机回环地址的推理线路。界面、登录、路由、账单和 SQLite 存储全部由原版 Rust 网关提供。Node.js 负责初始化、请求校验和进程管理。llama.cpp 在云主机内执行通用模型推理。部署目录独立于常规打包流程。
+这个目录给 [NiceAPI v0.3.0-alpha.1](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.1) 配置两条仅监听本机回环地址的推理线路。界面、登录、路由、账单和 SQLite 存储全部由原版 Rust 网关提供。Node.js 负责初始化、请求校验和进程管理。llama.cpp 在云主机内执行通用模型推理。部署目录独立于常规打包流程。
 
 ## 在站内试用
 
-登录后在「模型广场」复制根地址、模型名、完整调用地址或示例。在「钱包与套餐」分别查看余额和项目可用额度。站点的两个模型均免费，管理员可从「定价中心 → 价格试算」选择[厂商模板](https://github.com/NiceAPI-Team/niceapi/blob/v0.2.0-alpha.2/docs/pricing.md)，直接按总输入、命中及输出试算，点击高低峰查看费用明细。试算时可修改单价与附加规则，关闭后即放弃，不会更改共享体验站的售价。
+登录后在工作台复制根地址、模型名或完整调用地址，先做免费的接入检查。在「模型广场」按协议复制配置，支持 Chat Completions、转换后的 Messages 和 Responses 文本子集。两条线路都不支持工具或图像输入。在「钱包与套餐」分别查看余额和项目可用额度。站点的两个模型均免费，管理员可从「定价中心 → 价格试算」选择[厂商模板](https://github.com/NiceAPI-Team/niceapi/blob/v0.3.0-alpha.1/docs/pricing.md)，直接按总输入、命中及输出试算，点击高低峰查看费用明细。试算时可修改单价与附加规则，关闭后即放弃，不会更改共享体验站的售价。
 
 ## 体验范围
 

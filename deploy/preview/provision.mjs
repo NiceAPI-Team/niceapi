@@ -35,8 +35,9 @@ export async function provision(url,upstream,setup,secrets,cloud,includeGeneral,
   await admin('models/publish',{models:[{
     name:id,kind:'chat',rate:{mode:'free'},maxOutput:limits.output,
     tuning:{allowPreference:true,explore:0},policy:'adaptive',
-    lanes:[{channel:lane.id,upstream:id,cost:{mode:'free'}}]
+    lanes:[{channel:lane.id,upstream:id,dialect:'chat',cost:{mode:'free'},constraints:{messagesViaChat:true,output:limits.output,exclude:['vision','audio','tools','structured']}}]
   }]})
+  await admin('models/card',{name:id,version:0,logo:'mark',vendor:'NiceAPI',description:'NiceAPI 中文使用问答与简单算术。适合熟悉接入流程，每轮最多输入 4096 个字符。',tags:['使用问答','简单算术','纯文本']})
   const models=[id]
   if(includeGeneral) {
     const llm=await admin('channels',{name:'Liquid AI · 内部推理',url:upstream+'/general/v1',provider:'openai',
@@ -44,9 +45,10 @@ export async function provision(url,upstream,setup,secrets,cloud,includeGeneral,
     await admin('models/publish',{models:[{
       name:general,kind:'chat',rate:{mode:'free'},maxOutput:limit,attempts:1,policy:'adaptive',
       tuning:{allowPreference:true,context:2048,firstContentMs:120000,explore:0},
-      lanes:[{channel:llm.id,upstream:general,cost:{mode:'free'},
-        constraints:{context:2048,output:limit,exclude:['vision','audio','tools','structured']}}]
+      lanes:[{channel:llm.id,upstream:general,dialect:'chat',cost:{mode:'free'},
+        constraints:{messagesViaChat:true,context:2048,output:limit,exclude:['vision','audio','tools','structured']}}]
     }]})
+    await admin('models/card',{name:general,version:0,vendor:'Liquid AI',description:'轻量通用对话，适合短问答、改写和提炼。上下文 2048 tokens，单次最多生成 256 tokens。',tags:['短对话','改写','纯文本'],featured:true})
     models.unshift(general)
   }
   await admin('projects/default',{name:'个人体验空间',version:1,prepaid:true,budget:'5',rpm:30,parallel:2,
@@ -61,7 +63,10 @@ export async function provision(url,upstream,setup,secrets,cloud,includeGeneral,
   const specs=checkpoint?checkpoint.keys.map(k=>keySpec(k,models,checkpoint.v)):[{name:'模型体验',project,models,rpm:20,parallel:2}]
   for(const spec of specs) ids.push((await admin('keys',spec)).id)
   await admin('homepage',{version:0,published:true,models,name:'NiceAPI',intro:'让每一次调用，都更好',
-    notice:includeGeneral?'两款模型均免费。进入模型广场可复制调用地址和模型名。体验站休眠后可能恢复到升级快照，请勿输入敏感信息。':cloud?'云端测试 · NiceMini 擅长中文使用问答和简单算术。调用免费，休眠后体验记录可能重置。':'NiceMini · 中文使用问答与简单算术，免费体验。'})
+    description:'在一个工作台接入模型、对比表现、核对用量。让个人开发和团队协作更简单。',
+    links:{help:'https://github.com/NiceAPI-Team/niceapi/blob/main/docs/api.md',support:'https://github.com/NiceAPI-Team/niceapi/releases'},
+    notices:[{scope:'all',title:includeGeneral?'新版体验站 · 两款模型免费试用':'NiceAPI 体验站',action:'help',
+      text:(includeGeneral?'工作台可一键复制接口地址和模型名，在模型体验中试试双栏对比。':'使用 NiceMini 试试中文问答和简单算术。')+' 本站仅用于测试，免费主机休眠后可能回到升级快照。请勿输入敏感内容。'}]})
   await admin('logout',{})
   return ids
 }
@@ -73,6 +78,9 @@ export async function verify(url,secrets,checkpoint,testLLM) {
   const state=await member('state')
   assert.ok(!state.channels&&!state.users&&state.projects.length===1)
   assert.ok(state.models.some(m=>m.name===id)&&state.keys[0]?.id)
+  assert.ok(state.models.every(m=>m.card?.description&&m.rate.mode==='free'&&['chat','messages','responses'].every(k=>m.endpoints.includes(k))))
+  assert.ok(state.bulletins.items.some(n=>n.text.includes('快照')))
+  assert.ok(state.reminders)
   await member('users',undefined,403)
   if(checkpoint) {
     assert.ok(state.desk.today.requests<=checkpoint.events.length)

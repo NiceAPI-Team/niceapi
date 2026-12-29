@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 
 if (process.platform!=='linux'||process.arch!=='x64') throw Error('Expected Linux x64 for this deployment')
-const version='v0.2.0-alpha.2'
+const version='v0.3.0-alpha.1'
 const name='NiceAPI-'+version+'-linux-x64.tar.gz'
 const url='https://github.com/NiceAPI-Team/niceapi/releases/download/'+version+'/'+name
 const digest=b=>createHash('sha256').update(b).digest('hex')
@@ -22,16 +22,16 @@ async function fetchPackage() {
  }
 }
 const src=await fetchPackage()
-if (digest(src)!=='e58b3b221b9154cfa70272d672072bb0c54c61179f76791050d1238d949607b1')
+if (digest(src)!=='5b70038f34be9091c0291863521c0ca5f99ca55c96743a1b7f0b8896f3bf2525')
  throw Error('Unexpected archive. Refusing to deploy.')
 writeFileSync(name,src)
 execFileSync('tar',['-xzf',name,'--strip-components=1','NiceAPI/niceapi','NiceAPI/NOTICES.txt','NiceAPI/BUILD.json'])
 unlinkSync(name)
-if(digest(readFileSync('niceapi'))!=='e4dc81a15584e247e84514c338c17afeafeb27303a1c012050a157ffebad16c5')
+if(digest(readFileSync('niceapi'))!=='95539d33759747e49571b5c6a815e95dd9a79acda71717c8bbce83d8ae6a0adc')
  throw Error('Unexpected gateway executable')
 const meta=JSON.parse(readFileSync('BUILD.json','utf8'))
 if(meta.product!=='NiceAPI'||'v'+meta.version!==version||meta.target!=='linux-x64'||
-   meta.commit!=='d25abdae0be1c05e8591c6df97774779f68df042'||meta.web!=='422dc59bf68099')
+   meta.commit!=='e1d5522a925f5c8b5642e05304bdbfcd9b04fa46'||meta.web!=='a97d12e3e06c14')
  throw Error('Unexpected release metadata')
 chmodSync('niceapi',0o755)
 console.log(execFileSync('./niceapi',['--version'],{encoding:'utf8'}).trim())
