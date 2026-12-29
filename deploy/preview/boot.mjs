@@ -1,4 +1,5 @@
 import {decode,restore} from './restore.mjs'
+import {unseal} from './snapshot.mjs'
 import {startGeneral,stopGeneral} from './llm/engine.mjs'
 import {execFileSync} from 'node:child_process'
 import { spawn } from 'node:child_process'
@@ -26,9 +27,9 @@ const secret={
   member:check ? random() : process.env.PREVIEW_MEMBER_PASSWORD,
   user:check ? 'preview_user' : process.env.PREVIEW_MEMBER_NAME || 'visitor'
 }
+const checkpoint=decode(unseal(process.env.PREVIEW_IMPORT_V1,process.env.PREVIEW_ADMIN_PASSWORD))
 for(const k of ['PREVIEW_ADMIN_PASSWORD','PREVIEW_MEMBER_PASSWORD','PREVIEW_MEMBER_NAME']) delete process.env[k]
 const llm=cloud||(check&&existsSync('engine/llama-server'))
-const checkpoint=decode(process.env.PREVIEW_IMPORT_V1)
 delete process.env.PREVIEW_IMPORT_V1
 const mark=join(dir,'.configured-v1'),db=join(dir,'niceapi.sqlite')
 if (existsSync(mark)!==existsSync(db)) throw Error('Incomplete setup. Restore the original data before starting.')
