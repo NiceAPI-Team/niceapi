@@ -504,9 +504,11 @@ test('desktop · import a group price without changing sale prices or making a p
   await b('接入模型').click()
   const box = l('[role=dialog]').last()
   await choose('模型类型', '联网搜索 · DeepSeek')
+  await box.locator('.live-fields input[readonly][value="deepseek-search"]').first().waitFor()
   assert.equal(await box.locator('input').first().inputValue(), 'deepseek-search')
   assert.match(await box.innerText(), /api\.deepseek\.com/)
   await choose('模型类型', '网页提取 · DeepSeek')
+  await box.locator('.live-fields input[readonly][value="deepseek-fetch"]').first().waitFor()
   assert.equal(await box.locator('input').first().inputValue(), 'deepseek-fetch')
   await choose('模型类型', 'Responses')
   await box
