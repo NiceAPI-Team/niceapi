@@ -1,6 +1,6 @@
 # 下载与验证测试版
 
-当前测试版为 **v0.3.0-alpha.4**，面向单机试用和团队内测。使用新目录或可恢复的测试库。不要直接覆盖已有站点。
+当前测试版为 **v0.4.0-alpha.1**，面向单机试用和团队内测。使用新目录或可恢复的测试库。不要直接覆盖已有站点。
 
 ## 选择发行文件
 
@@ -11,6 +11,7 @@
 | Windows x64 | Intel、AMD 电脑 | `NiceAPI-v*-windows-x64.zip` |
 | Windows ARM64 | Windows on ARM 设备 | `NiceAPI-v*-windows-arm64.zip` |
 | Linux x64 | x86_64 服务器 | `NiceAPI-v*-linux-x64.tar.gz` |
+| Linux x64 + SQL | 连接 PostgreSQL 或 MySQL 的多节点测试 | `NiceAPI-v*-linux-x64-sql.tar.gz` |
 | Linux ARM64 | aarch64 服务器 | `NiceAPI-v*-linux-arm64.tar.gz` |
 | macOS ARM64 | Apple 芯片 | `NiceAPI-v*-macos-arm64.tar.gz` |
 | macOS x64 | Intel Mac | `NiceAPI-v*-macos-x64.tar.gz` |
@@ -26,7 +27,7 @@
 **Linux 和 macOS** 将所选压缩包解压到可写目录，以下示例使用 Linux x64。不要以 root 账号运行。
 
 ```sh
-tar -xzf NiceAPI-v0.3.0-alpha.4-linux-x64.tar.gz
+tar -xzf NiceAPI-v0.4.0-alpha.1-linux-x64.tar.gz
 cd NiceAPI
 ./niceapi --version
 ./niceapi demo
@@ -42,7 +43,7 @@ cd NiceAPI
 
 ## 版本和构建
 
-发布标签形如 `v0.3.0-alpha.4`。早期测试、功能验证、候选和稳定版分别使用 `-alpha.N`、`-beta.N`、`-rc.N` 和无后缀版本号。测试版在 Releases 中标为 Pre-release，未发布过的改动留在 main。已发布的同名版本不覆盖。
+发布标签形如 `v0.4.0-alpha.1`。早期测试、功能验证、候选和稳定版分别使用 `-alpha.N`、`-beta.N`、`-rc.N` 和无后缀版本号。测试版在 Releases 中标为 Pre-release，未发布过的改动留在 main。已发布的同名版本不覆盖。
 
 Rust 版的版本号来自 `Cargo.toml`，前端版本与之同步。GitHub 的 Verify NiceAPI 手动流程开启 `portable` 后按目标架构分别构建验证。也可以在干净的本机检出目录执行下列命令。要求稳定版 Rust、Node.js 24.14+ 的 24.x、C/C++ 构建工具、Git 与 Python 3.10+。
 
@@ -52,4 +53,4 @@ npm run check:rust -- --release
 python3 -X utf8 scripts/rust/package.py
 ```
 
-仅构建一个平台时可使用 `--target linux-x64` 核对本机架构，脚本同时检查编译目标与可执行文件的 CPU 架构，并检查 Windows 是否依赖外置 Visual C++ 运行库。输出位于 `artifacts/rust-dist/`。打包脚本将应用解压到临时目录，逐个核对文件内容和版本并运行嵌入式控制台、文档与演示服务检查。收齐六份归档后执行 `python3 -X utf8 scripts/rust/package.py --checksums --out 目录` 创建完整的 `SHA256SUMS`。
+仅构建一个平台时可使用 `--target linux-x64` 核对本机架构，脚本同时检查编译目标与可执行文件的 CPU 架构，并检查 Windows 是否依赖外置 Visual C++ 运行库。输出位于 `artifacts/rust-dist/`。打包脚本将应用解压到临时目录，逐个核对文件内容和版本并运行嵌入式控制台、文档与演示服务检查。收齐六份标准归档及一份 Linux x64 SQL 归档后执行 `python3 -X utf8 scripts/rust/package.py --checksums --out 目录` 创建完整的 `SHA256SUMS`。

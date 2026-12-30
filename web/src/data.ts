@@ -184,6 +184,7 @@ export type Protection = {
   networks: string[]
   stateless: boolean
   batches: boolean
+  documents?: boolean
   secrets: string
   contact: string
 }

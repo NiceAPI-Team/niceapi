@@ -54,6 +54,7 @@ const labViews = screens(() => import('./lab'))
 const Lab = labViews('Lab')
 const batchesViews = screens(() => import('./batches'))
 const Batches = batchesViews('Batches')
+const DocumentSearch = screens(() => import('./library'))('DocumentSearch')
 const quotaViews = screens(() => import('./quota'))
 const Quota = quotaViews('Quota')
 const summaryViews = screens(() => import('./summary'))
@@ -146,6 +147,7 @@ function Pane() {
     case 'lab':
       return <Lab key={s.project + target} />
     case 'batch':
+      if (target === 'library') return <DocumentSearch key={s.project} />
       return <Batches key={s.project} />
     case 'play':
       return <Play key={s.project + view + target} />

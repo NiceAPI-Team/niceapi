@@ -80,31 +80,31 @@ fn releases(db: &Store, s: &Session, offset: i64) -> Result<Vec<V>> {
 
 // Project, invoice and key alerts can include user-provided identifiers in
 // the title. Only service incidents are eligible for delegated handling.
-const SERVICE_CODES:&str="('monitor_failed','monitor_paused','inventory_failure','inventory_change','cooling','busy','offline','slow')";
+const SERVICE_CODES: &str = "('monitor_failed','monitor_paused','inventory_failure','inventory_change','cooling','busy','offline','slow')";
 
-fn alerts(db:&Store,s:&Session,duty:&Duty,offset:i64)->Result<Vec<V>>{
+fn alerts(db: &Store, s: &Session, duty: &Duty, offset: i64) -> Result<Vec<V>> {
     let mut rows=db.all(&format!("SELECT id,code,title,level,opened,version,CASE WHEN muted IS NOT NULL THEN 'muted'
           WHEN owner IS NULL THEN 'open' WHEN owner=? THEN 'mine' ELSE 'claimed' END AS state
           FROM incidents WHERE resolved IS NULL AND code IN {SERVICE_CODES} ORDER BY opened DESC,id DESC LIMIT ? OFFSET ?"),params![s.name,PAGE+1,offset])?;
-    let models=duty.role.allows("models.read");
-    let channels=duty.role.allows("channels.read");
-    for r in &mut rows{
-        let code=r["code"].as_str().unwrap_or_default();
-        let full=match code {
-            "offline"=>models,
-            "cooling"|"busy"|"inventory_failure"|"inventory_change"=>channels,
-            _=>models&&channels,
+    let models = duty.role.allows("models.read");
+    let channels = duty.role.allows("channels.read");
+    for r in &mut rows {
+        let code = r["code"].as_str().unwrap_or_default();
+        let full = match code {
+            "offline" => models,
+            "cooling" | "busy" | "inventory_failure" | "inventory_change" => channels,
+            _ => models && channels,
         };
         if !full {
-            r["title"]=json!(match code {
-                "offline"=>"模型暂无可用线路",
-                "cooling"=>"渠道处于冷却期",
-                "busy"=>"渠道并发已满",
-                "inventory_failure"=>"渠道目录同步失败",
-                "inventory_change"=>"渠道模型目录有变化",
-                "monitor_failed"=>"主动探测失败",
-                "monitor_paused"=>"主动探测已暂停",
-                _=>"线路未达到调度目标"
+            r["title"] = json!(match code {
+                "offline" => "模型暂无可用线路",
+                "cooling" => "渠道处于冷却期",
+                "busy" => "渠道并发已满",
+                "inventory_failure" => "渠道目录同步失败",
+                "inventory_change" => "渠道模型目录有变化",
+                "monitor_failed" => "主动探测失败",
+                "monitor_paused" => "主动探测已暂停",
+                _ => "线路未达到调度目标",
             });
         }
     }

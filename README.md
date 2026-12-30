@@ -2,7 +2,7 @@
 <h1 align="center">NiceAPI</h1>
 <p align="center"><strong>让每一次调用，都更好。</strong><br>给个人、团队和平台运营者的自托管 AI 网关</p>
 <p align="center">
-  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.4"><strong>下载 Rust 测试版</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.4.0-alpha.1"><strong>下载 Rust 测试版</strong></a> &nbsp;·&nbsp;
   <a href="#快速体验">本机演示</a> &nbsp;·&nbsp;
   <a href="#接入自己的模型">接入模型</a> &nbsp;·&nbsp;
   <a href="docs/api.md">接口手册</a> &nbsp;·&nbsp;
@@ -19,11 +19,21 @@
 
 <p align="center"><a href="brand/rust/work.png">工作台</a> · <a href="brand/rust/rank.png">项目模型榜</a> · <a href="brand/rust/compare.png">模型对比</a> · <a href="brand/rust/studio.png">并排对话</a> · <a href="brand/rust/search.png">快捷搜索</a> · <a href="brand/rust/wallet.png">钱包</a> · <a href="brand/rust/admin.png">运营总览</a> · <a href="brand/rust/routing.png">选线预演</a> · <a href="brand/rust/agreement.png">项目协议价</a> · <a href="brand/rust/convert.png">单价换算</a></p>
 
-> **v0.3.0-alpha.4** 适合单机试用和小范围内测。Rust 程序内置网页与 SQLite，解压即可启动。请使用独立数据目录，先核对上游兼容性和账单。旧版用户从[升级步骤](docs/rust.md#从旧版升级)开始。
+> **v0.4.0-alpha.1** 为公开测试版。默认 Rust 包内置网页与 SQLite，解压即可启动。另提供 Linux x64 的 [PostgreSQL / MySQL 版](docs/cluster.md)。请使用独立数据目录，先核对上游兼容性和账单。旧版用户从[升级步骤](docs/rust.md#从旧版升级)开始。
+
+## 这版可以先试什么
+
+| 想完成的事 | 从这里开始 |
+| --- | --- |
+| 让同事帮忙值班 | 从[角色与权限](docs/identity.md#按职责授权后台工作)分配有期限的职责，成员在[独立工作台](brand/rust/duties.png)操作 |
+| 按实际用量定价 | 用[条件计费](docs/conditional-pricing.md)组合上下文、缓存和推理量，分别试算整笔换价与超出部分加收 |
+| 迁入一批现有成员 | [离线转换](docs/migration.md#成员和余额)后核对[逐人余额](brand/rust/member-import.png)，保留复核和防重流程 |
+| 在资料中找原文 | 用[文档检索](docs/library.md)在本站查找中英文段落，可复制原文、文件 ID 和接入示例 |
+| 为项目统一限制 | 在[规则包库](brand/rust/packages.png)选择场景，先看影响，再[预演发布](docs/extensions.md#规则包库) |
 
 ## 快速体验
 
-在 [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.4) 选择对应架构，按[下载指南](docs/releases.md)核对 `SHA256SUMS`，完整解压。浏览器打开 [127.0.0.1:4198](http://127.0.0.1:4198/)，点击「登录」选择体验身份。
+在 [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.4.0-alpha.1) 选择对应架构，按[下载指南](docs/releases.md)核对 `SHA256SUMS`，完整解压。浏览器打开 [127.0.0.1:4198](http://127.0.0.1:4198/)，点击「登录」选择体验身份。
 
 | 平台 | 安装包 | 本机演示 | 独立实例 |
 | --- | --- | --- | --- |
@@ -83,16 +93,17 @@ docker compose logs gateway
 
 | 场景 | 入口 |
 | --- | --- |
-| 本次更新 | [通行密钥](docs/passkeys.md) · [旧站报价迁入](docs/price-sync-newapi.md) · [上下文压缩](docs/compaction.md) · [独立搜索与网页提取](docs/search-tools.md) |
-| 版本速览 | [新版工作流](docs/gateway-alpha3.md) · [功能对照与已知差距](docs/coverage.md) |
+| 更多接入 | [Vertex AI、Bedrock、Dify、Coze](docs/extensions.md#上游渠道) · [可灵与 MJ 任务](docs/tasks.md) · [易支付 V2](docs/finance.md#易支付-v2) |
+| 使用指南 | [通行密钥](docs/passkeys.md) · [旧站报价迁入](docs/price-sync-newapi.md) · [上下文压缩](docs/compaction.md) · [独立搜索与网页提取](docs/search-tools.md) |
+| 版本速览 | [0.3 工作流](docs/gateway-alpha3.md) · [功能对照与已知差距](docs/coverage.md) |
 | 开发接入 | [HTTP、Responses WebSocket、Messages 与 Gemini](docs/api.md) · [Realtime 语音会话](docs/realtime.md) · [媒体与视频](docs/tasks.md) · [JSONL 批处理](docs/batches.md) |
 | 运营与路由 | [学习常用输出长度](docs/operations.md#智能选路) · [线路观测](docs/operations.md#主动实测) · [站外状态](docs/status-external.md) · [上游余额](docs/vendor-balances.md) · [渠道管理和请求规则](docs/extensions.md) · [运行诊断](docs/diagnostics.md) |
 | 个人与团队 | [个人空间、签到与邀请](docs/workspace.md) · [密钥用量](docs/key-usage.md) · [查询页预览](brand/rust/usage.png) · [提醒](docs/site-reminders.md) · [站点与公告](docs/site.md) · [注册与身份](docs/identity.md) · [报表凭据](docs/identity-automation.md) |
 | 计价与资金 | [集中定价](docs/pricing.md) · [导入公开报价](docs/price-sync.md) · [批量调价](docs/price-bulk.md) · [套餐](docs/subscriptions.md) · [钱包与复核](docs/finance.md) · [用量退款](docs/insights.md) |
 | 迁入与恢复 | [旧版 NiceAPI](docs/rust.md) · [New API 配置](docs/migration.md) · [报价迁入预览](brand/rust/migration.png) · [备份、验证和恢复](docs/backup.md) |
 
-- 每个本地数据目录运行一个服务进程。多机共享写入、任意第三方代码插件和所有厂商的专属字段均不在本版承诺范围内。插件中心用于管理内置能力。
-- 充值与奖励默认关闭。钱包以 USD 记录内部额度。Stripe 和 Creem 支付流程用本地模拟事件验证，真实支付、拒付、税费及外部账单需另行核对。此测试版尚未经独立安全审计。
+- 每个 SQLite 数据目录只运行一个进程。多节点模式需要外部数据库，先按[部署手册](docs/cluster.md)验证容量和接管。插件中心只加载受限的声明式规则。专属接口按各章节列出的范围支持。
+- 充值与奖励默认关闭。钱包以 USD 记录内部额度。Stripe、Creem 和易支付 V2 流程用本地模拟事件验证，真实支付、拒付、税费及外部账单需另行核对。此测试版尚未经独立安全审计。
 - [本机对照测试](docs/rust.md#性能对照)列出了两个版本的吞吐、尾延迟、内存、失败数和结算差异。它只测网关与本地模拟上游，不能预测真实厂商速度。
 
 ## 开发与验证

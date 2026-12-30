@@ -388,6 +388,7 @@ export const rulesDefault: Protection = {
   networks: [],
   stateless: false,
   batches: false,
+  documents: false,
   contact: 'off',
   secrets: 'off',
 }
@@ -404,7 +405,14 @@ export function ProtectionEditor({ p, change }: { p: Protection; change: (v: Pro
           <Toggle
             label="仅无状态请求"
             on={p.stateless}
-            change={(v) => change({ ...p, stateless: v, batches: v ? false : p.batches })}
+            change={(v) =>
+              change({
+                ...p,
+                stateless: v,
+                batches: v ? false : p.batches,
+                documents: v ? false : p.documents,
+              })
+            }
           />
         }
       />
@@ -413,6 +421,19 @@ export function ProtectionEditor({ p, change }: { p: Protection; change: (v: Pro
           name="允许批处理"
           desc="允许项目密钥上传加密的 JSONL 文件，在后台逐项执行。输入与结果默认保留 24 小时。"
           side={<Toggle label="允许批处理" on={p.batches} change={(batches) => change({ ...p, batches })} />}
+        />
+      )}
+      {!p.stateless && (
+        <Row
+          name="允许文档检索"
+          desc="允许密钥在本站保存加密文本并按段检索，最长保留 24 小时。资料按密钥隔离，不会自动发给模型。"
+          side={
+            <Toggle
+              label="允许文档检索"
+              on={!!p.documents}
+              change={(documents) => change({ ...p, documents })}
+            />
+          }
         />
       )}
       <Field label="疑似密钥">

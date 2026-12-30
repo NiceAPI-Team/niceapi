@@ -633,6 +633,160 @@ fetchImage.responses[200].content['application/json'].schema = {
   },
 }
 spec.paths['/mj/task/{id}/fetch'] = { get: fetchImage }
+const files = spec.paths['/v1/files']
+const purposes = ['user_data', 'assistants']
+files.post.summary = '上传批处理输入或检索文档'
+files.post.description +=
+  '项目单独启用文档检索后，也接受 user_data 和 assistants 用途的 UTF-8 TXT、MD、CSV、TSV 文件。每份最多 128 KiB，独立按密钥保存 1 至 24 小时。'
+files.post.requestBody.content['multipart/form-data'].schema.properties.purpose.enum.push(...purposes)
+files.get.parameters.find((p) => p.name === 'purpose').schema.enum.push(...purposes)
+schemas.BatchFile.properties.purpose.enum.push(...purposes)
+schemas.BatchFile.properties.redacted = { type: 'boolean' }
+spec.paths['/v1/files/{id}'].get.summary = '查看文件信息'
+spec.paths['/v1/files/{id}/content'].get.responses[200].content['text/plain'] = { schema: text }
+const vr = '/v1/vector_stores',
+  vi = vr + '/{vector_store_id}',
+  vf = vi + '/files',
+  vfi = vf + '/{file_id}'
+const obj = (properties, required = []) => ({ type: 'object', properties, required })
+const vector = obj(
+  {
+    id: text,
+    name: text,
+    created_at: count,
+    expires_at: count,
+    object: { const: 'vector_store' },
+    file_counts: obj({ completed: count, total: count }),
+    usage_bytes: count,
+    retrieval: { const: 'local_sparse' },
+  },
+  ['id', 'name', 'created_at', 'expires_at', 'file_counts', 'usage_bytes'],
+)
+const attached = obj(
+  {
+    id: text,
+    vector_store_id: text,
+    filename: text,
+    status: { const: 'completed' },
+    attributes: { type: 'object' },
+    usage_bytes: count,
+  },
+  ['id', 'vector_store_id', 'filename', 'status', 'usage_bytes'],
+)
+const listed = (items) =>
+  obj(
+    {
+      object: { const: 'list' },
+      first_id: maybeText,
+      last_id: maybeText,
+      data: { type: 'array', items },
+      has_more: { type: 'boolean' },
+    },
+    ['object', 'data', 'has_more'],
+  )
+const deleted = obj({ id: text, deleted: { const: true } }, ['id', 'deleted'])
+const fields = {
+  name: { ...text, minLength: 1, maxLength: 80 },
+  metadata: { type: 'object', maxProperties: 16, additionalProperties: text },
+}
+const autoChunk = obj({ type: { const: 'auto' } }, ['type'])
+const queryFields = {
+  query: { oneOf: [text, { type: 'array', items: text, minItems: 1, maxItems: 4 }] },
+  max_num_results: { type: 'integer', minimum: 1, maximum: 50 },
+  filters: { type: 'object' },
+  ranking_options: obj({
+    score_threshold: { type: 'number', minimum: 0, maximum: 1 },
+    ranker: { const: 'auto' },
+  }),
+  rewrite_query: { const: false },
+}
+const searchResult = obj(
+  {
+    file_id: text,
+    filename: text,
+    score: { type: 'number', minimum: 0, maximum: 1 },
+    attributes: { type: 'object' },
+    content: { type: 'array', items: obj({ type: { const: 'text' }, text }, ['type', 'text']) },
+  },
+  ['file_id', 'filename', 'score', 'content'],
+)
+function libraryOp(path, method, operationId, summary, result, input) {
+  const parameters = Array.from(path.matchAll(/\\{(\\w+)\\}/g), (m) => ({
+    in: 'path',
+    name: m[1],
+    required: true,
+    schema: text,
+  }))
+  if (method === 'get' && (path === vr || path === vf))
+    parameters.push(...files.get.parameters.filter((p) => p.name !== 'purpose'), {
+      in: 'query',
+      name: 'before',
+      schema: text,
+    })
+  const responses = structuredClone(files.get.responses)
+  responses[200].content = { 'application/json': { schema: result } }
+  const op = {
+    operationId,
+    summary,
+    tags: ['文档检索'],
+    description:
+      '仅使用当前密钥在本站管理加密文本。需开启项目文档检索。资料库固定保留 24 小时，独立文件到期后不再参与检索。采用本地稀疏向量排序，不调用上游。',
+    parameters,
+    responses,
+  }
+  if (input)
+    op.requestBody = {
+      required: true,
+      content: { 'application/json': { schema: { ...input, additionalProperties: false } } },
+    }
+  spec.paths[path] ??= {}
+  spec.paths[path][method] = op
+}
+libraryOp(vr, 'get', 'listVectorStores', '列出资料库', listed(vector))
+libraryOp(
+  vr,
+  'post',
+  'createVectorStore',
+  '创建资料库',
+  vector,
+  obj({
+    ...fields,
+    file_ids: { type: 'array', items: text, maxItems: 12, uniqueItems: true },
+    chunking_strategy: autoChunk,
+  }),
+)
+libraryOp(vi, 'get', 'getVectorStore', '读取资料库', vector)
+libraryOp(vi, 'post', 'updateVectorStore', '更新名称或元数据', vector, obj(fields))
+libraryOp(vi, 'delete', 'deleteVectorStore', '解散资料库，保留原始文件', deleted)
+libraryOp(vf, 'get', 'listVectorFiles', '列出关联文档', listed(attached))
+libraryOp(
+  vf,
+  'post',
+  'attachVectorFile',
+  '关联一个已上传的文档',
+  attached,
+  obj({ file_id: text, attributes: { type: 'object', maxProperties: 16 }, chunking_strategy: autoChunk }, [
+    'file_id',
+  ]),
+)
+libraryOp(vfi, 'get', 'getVectorFile', '读取关联文档信息', attached)
+libraryOp(vfi, 'delete', 'detachVectorFile', '移出资料库，保留原始文件', deleted)
+libraryOp(
+  vi + '/search',
+  'post',
+  'searchVectorStore',
+  '本地文本分段检索',
+  obj(
+    {
+      object: { const: 'vector_store.search_results.page' },
+      search_query: { type: 'array', items: text },
+      data: { type: 'array', items: searchResult },
+      has_more: { type: 'boolean' },
+    },
+    ['object', 'data', 'search_query'],
+  ),
+  obj(queryFields, ['query']),
+)
 const out = new URL('../gateway/openapi.json', import.meta.url)
 const body = JSON.stringify(spec) + '\n'
 if (process.argv.includes('--check')) {

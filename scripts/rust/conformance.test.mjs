@@ -30,7 +30,11 @@ test('every published OpenAPI operation runs against the actual Rust binary', as
   const voice = await upstream(t)
   const { root, url } = await fresh(t, { NICEAPI_ALLOW_ORIGINS: [fake.url, voice.url].join(',') })
   const k1 = await root.ok('keys', { name: 'SDK', project: 'default' })
-  await root.ok('projects/default', { version: 1, name: 'test', protection: { batches: true } })
+  await root.ok('projects/default', {
+    version: 1,
+    name: 'test',
+    protection: { batches: true, documents: true },
+  })
   const lanes = []
   for (const [name, provider] of [
     ['open', 'openai'],

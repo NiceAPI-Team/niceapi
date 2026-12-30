@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
   ListChecks,
+  FileSearch,
   Code2,
   GitCompareArrows,
   SlidersHorizontal,
@@ -590,6 +591,16 @@ export function Play() {
             {!readOnly && (
               <B icon={ListChecks} variant="border" disabled={locked} onClick={() => workspace('batch')}>
                 批处理
+              </B>
+            )}
+            {!readOnly && current?.rules.protection?.documents && (
+              <B
+                icon={FileSearch}
+                variant="border"
+                disabled={locked}
+                onClick={() => workspace('batch/library')}
+              >
+                文档检索
               </B>
             )}
             <B

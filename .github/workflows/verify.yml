@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       portable:
-        description: 'Build and verify the six native Rust packages'
+        description: 'Build and verify six standard packages and the Linux x64 SQL package'
         required: false
         default: false
         type: boolean

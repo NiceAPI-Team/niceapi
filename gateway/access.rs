@@ -70,11 +70,14 @@ fn policy(db: &Store, p: &V) -> Result<V> {
     let mode = |k: &str| choice(p[k].as_str().unwrap_or("off"), &["off", "block", "mask"]);
     let stateless = flag(p, "stateless", false)?;
     let batches = flag(p, "batches", false)?;
-    if stateless && batches {
-        return Err(Error::invalid("无状态项目不能保存批量任务的输入和结果"));
+    let documents = flag(p, "documents", false)?;
+    if stateless && (batches || documents) {
+        return Err(Error::invalid(
+            "无状态项目不能保存文档或批量任务的输入和结果",
+        ));
     }
     Ok(
-        json!({"networks":networks,"channels":channels,"stateless":stateless,"batches":batches,"secrets":mode("secrets")?,"contact":mode("contact")?}),
+        json!({"networks":networks,"channels":channels,"stateless":stateless,"batches":batches,"documents":documents,"secrets":mode("secrets")?,"contact":mode("contact")?}),
     )
 }
 pub fn projects(db: &Store, s: &Session) -> Result<Vec<V>> {

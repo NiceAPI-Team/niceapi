@@ -82,6 +82,7 @@ export function Command() {
     add(Cable, '应用接入与配置示例', () => workspace('start'), 'SDK VS Code 请求 接口 API 复制')
     add(Terminal, '接口调试', () => workspace('lab'), '响应 原生 文件 调试台 测试')
     add(Boxes, '批处理', () => workspace('batch'), '批量任务 batch jsonl')
+    add(BookOpen, '文档检索', () => workspace('batch/library'), '资料库 知识库 文件 搜索 vector stores files')
   }
   if (inAdmin) add(UserRound, '个人设置', () => workspace('profile'), tags.profile)
   add(

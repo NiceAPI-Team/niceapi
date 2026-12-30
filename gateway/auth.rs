@@ -617,7 +617,11 @@ pub async fn identity(
     let csrf = header(h, "x-csrf-token").unwrap_or_default().to_owned();
     let proof = if ops::requires_password(&path) {
         if demo {
-            return Err(Error::new(403, "demo_restricted", "演示环境不签发找回码或导入成员"));
+            return Err(Error::new(
+                403,
+                "demo_restricted",
+                "演示环境不签发找回码或导入成员",
+            ));
         }
         app.auth.attempt(remote)?;
         Some(reauth(app, &hash, &csrf, &d, true).await?)

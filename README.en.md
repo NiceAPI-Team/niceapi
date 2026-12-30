@@ -2,7 +2,7 @@
 <h1 align="center">NiceAPI</h1>
 <p align="center"><strong>Make every call better.</strong><br>A self-hosted AI gateway for developers, teams and operators</p>
 <p align="center">
-  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.4"><strong>Download Rust Alpha</strong></a> ·
+  <a href="https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.4.0-alpha.1"><strong>Download Rust Alpha</strong></a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="gateway/openapi.json">OpenAPI</a> ·
   <a href="README.md">简体中文</a>
@@ -17,7 +17,7 @@ Keep one model name in your app. NiceAPI chooses among eligible providers using 
 
 <p align="center"><a href="brand/rust/work.png">Workspace</a> · <a href="brand/rust/rank.png">Model ranking</a> · <a href="brand/rust/compare.png">Compare</a> · <a href="brand/rust/studio.png">Playground</a> · <a href="brand/rust/search.png">Search</a> · <a href="brand/rust/admin.png">Operations</a> · <a href="brand/rust/routing.png">Route preview</a> · <a href="brand/rust/agreement.png">Project pricing</a> · <a href="brand/rust/convert.png">Unit calculator</a> · <a href="brand/rust/wallet.png">Wallet</a></p>
 
-> **v0.3.0-alpha.4** is an early, single-host test release. The native binary embeds the console and SQLite. Use an isolated directory and test accounts. The console and detailed guides are in Simplified Chinese.
+> **v0.4.0-alpha.1** is a public alpha. The native binary embeds the console and SQLite. Use an isolated directory and test accounts. The console and detailed guides are in Simplified Chinese.
 
 Compare time to first content and estimated completion time for your own project. Change the planned output length, compare prices for the same workload and open a side-by-side chat. Use Ctrl+K or ⌘K to copy a model ID. Operators can follow a request from project to provider and inspect each attempt.
 
@@ -27,9 +27,16 @@ Use the [pricing guide](docs/pricing.md) to configure peak hours, cache lifetime
 
 For chats with a session ID, [adaptive routing](docs/operations.md#同一会话优先沿用线路) can reuse a healthy provider within a score tolerance. The [unit calculator](docs/price-convert.md) handles USD and CNY with an explicit exchange rate. Check [key usage](docs/key-usage.md) without an account ([preview](brand/rust/usage.png)) or compare local service health with [Uptime Kuma](docs/status-external.md).
 
+### New in 0.4
+
+- Assign [time-limited duties](docs/identity.md) and review staff actions in a separate [member workspace](brand/rust/duties.png). Enterprise OIDC, Telegram, WeChat and Linux DO are opt-in.
+- [Import members and opening balances](docs/migration.md) with a conflict preview. Use [conditional pricing](docs/conditional-pricing.md) to charge for a usage band or switch a rate when several criteria match. [EPay V2](docs/finance.md) supports signed CNY checkout and USD wallet credit.
+- Configure [Vertex AI, Bedrock, Dify and Coze](docs/extensions.md) or submit [media tasks](docs/tasks.md). Stage declarative rule packs per project and compare changes before publishing.
+- Search [private, short-lived text collections](docs/library.md) using local sparse vectors. [See the console](brand/rust/library.png).
+
 ## Quick start
 
-Choose an archive from [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.4), verify the matching entry in `SHA256SUMS` and extract the entire archive. The test builds are unsigned.
+Choose an archive from [Releases](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.4.0-alpha.1), verify the matching entry in `SHA256SUMS` and extract the entire archive. The test builds are unsigned.
 
 | System | Architecture | In-memory demo | Persistent instance |
 | --- | --- | --- | --- |
@@ -64,7 +71,7 @@ curl -fsS http://127.0.0.1:4198/v1/models -H "Authorization: Bearer $NICEAPI_KEY
 
 For previous Rust releases or [v0.1.0-alpha.2](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.1.0-alpha.2) installations, back up the old database and its master key separately. Stop the old service, then run `./niceapi --clone /path/to/old/.data .niceapi` from a new installation. Run `./niceapi --check` with the same data and key settings. On Windows use `.\niceapi.exe`. Sign in again and review pending accounting, monitoring, pricing schedules and checkout before switching traffic. Keep the original installation intact. See the [upgrade guide](docs/rust.md). The separate [New API importer](docs/migration.md) only stages disabled providers and model drafts.
 
-For a fresh Docker deployment, run `docker compose up -d --build` and read the setup token with `docker compose logs gateway`. The default port is bound to host loopback and data is persisted on a dedicated volume. Set `NICEAPI_ORIGIN` and terminate TLS at a reverse proxy before exposing the service. Each database requires a single writer process on local storage. Environment variables are read from the process.
+For a fresh Docker deployment, run `docker compose up -d --build` and read the setup token with `docker compose logs gateway`. The default port is bound to host loopback and data is persisted on a dedicated volume. Set `NICEAPI_ORIGIN` and terminate TLS at a reverse proxy before exposing the service. Use one process per local SQLite directory. Multi-node deployments require the [optional SQL build](docs/cluster.md) and a dedicated PostgreSQL or MySQL database. Environment variables are read from the process.
 
 ## Build and verification
 

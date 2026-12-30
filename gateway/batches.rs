@@ -47,12 +47,13 @@ fn expires(v: &V) -> Result<i64> {
     Ok(number(v, "seconds", 86400, 3600, 86400)? * 1000)
 }
 struct Upload {
+    purpose: String,
     name: String,
     source: String,
     ttl: i64,
 }
 fn invalid() -> Error {
-    Error::invalid("请上传 purpose=batch 的 UTF-8 JSONL 文件")
+    Error::invalid("请上传 batch 用途的 JSONL 或 user_data、assistants 用途的 UTF-8 文本")
 }
 async fn unpack(bytes: Bytes, mime: &str) -> Result<Upload> {
     let boundary = multer::parse_boundary(mime).map_err(|_| invalid())?;
@@ -62,6 +63,7 @@ async fn unpack(bytes: Bytes, mime: &str) -> Result<Upload> {
     );
     let mut seen = HashSet::new();
     let mut name = String::new();
+    let mut purpose = String::new();
     let mut source = String::new();
     let mut ttl = V::Null;
     while let Some(field) = form.next_field().await.map_err(|_| invalid())? {
@@ -74,9 +76,7 @@ async fn unpack(bytes: Bytes, mime: &str) -> Result<Upload> {
                 .file_name()
                 .and_then(|v| v.rsplit(['\\', '/']).next())
                 .filter(|v| {
-                    v.to_ascii_lowercase().ends_with(".jsonl")
-                        && v.chars().count() <= 180
-                        && !v.chars().any(char::is_control)
+                    !v.is_empty() && v.chars().count() <= 180 && !v.chars().any(char::is_control)
                 })
                 .ok_or_else(invalid)?
                 .to_owned();
@@ -87,12 +87,11 @@ async fn unpack(bytes: Bytes, mime: &str) -> Result<Upload> {
             source = std::str::from_utf8(&data)
                 .map_err(|_| invalid())?
                 .trim_start_matches('\u{feff}')
-                .trim_end()
                 .to_owned();
         } else {
             let v = field.text().await.map_err(|_| invalid())?;
             match k.as_str() {
-                "purpose" if v == "batch" => {}
+                "purpose" if v == "batch" || crate::library::document(&v) => purpose = v,
                 "expires_after[anchor]" => ttl["anchor"] = json!(v),
                 "expires_after[seconds]" => {
                     ttl["seconds"] = json!(v.parse::<i64>().map_err(|_| invalid())?)
@@ -101,12 +100,20 @@ async fn unpack(bytes: Bytes, mime: &str) -> Result<Upload> {
             }
         }
     }
-    if source.is_empty() || !seen.contains("purpose") || source.lines().count() > 100 {
+    if purpose == "batch" {
+        source.truncate(source.trim_end().len())
+    }
+    if purpose.is_empty()
+        || source.trim().is_empty()
+        || (purpose == "batch"
+            && (!name.to_ascii_lowercase().ends_with(".jsonl") || source.lines().count() > 100))
+    {
         return Err(Error::invalid(
-            "需要 purpose=batch 与 1 至 100 条 JSONL 记录",
+            "需要明确文件用途和内容，批处理仅接受 1 至 100 条 JSONL 记录",
         ));
     }
     Ok(Upload {
+        purpose,
         name,
         source,
         ttl: expires(&ttl)?,
@@ -483,7 +490,37 @@ pub async fn handle(
             if method == Method::DELETE && files && !key.is_empty() && action.is_empty() {
                 return Ok(Json(store::delete(db, &k, key)?).into_response());
             }
-            store::allow(&k)?;
+            if files
+                && let Some(upload) = data.as_ref()
+                && crate::library::document(&upload.purpose)
+            {
+                crate::library::allow(&k)?;
+                return Ok(Json(crate::library::upload(
+                    db,
+                    &k,
+                    &upload.purpose,
+                    &upload.name,
+                    &upload.source,
+                    upload.ttl,
+                )?)
+                .into_response());
+            }
+            if files && method == Method::GET && !key.is_empty() {
+                let f = store::file(db, &k, key)?;
+                if crate::library::document(string(&f, "role")?) {
+                    crate::library::allow(&k)?;
+                    return crate::library::get_file(db, &k, &f, &action);
+                }
+            }
+            if files
+                && method == Method::GET
+                && key.is_empty()
+                && k.rules["protection"]["documents"] == true
+            {
+                crate::library::allow(&k)?;
+            } else {
+                store::allow(&k)?;
+            }
             let v = match (method, files, key, action.as_str()) {
                 (Method::GET, _, "", "") => store::list(db, &k, &q, files)?,
                 (Method::GET, true, fid, "") => store::file_info(db, &store::file(db, &k, fid)?)?,

@@ -2,7 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { request } from 'node:http'
 import { generateKeyPairSync, sign, verify } from 'node:crypto'
-import { fresh, launch, password } from './lab.mjs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { execFileSync } from 'node:child_process'
+import { fresh, launch, password, env, scratch, binary } from './lab.mjs'
 
 const canonical = (obj) =>
   Buffer.from(
@@ -147,4 +150,31 @@ for (const mode of ['test', 'live'])
     const other = await req('epay/start', { ...quote, intent: password() })
     assert.equal((await notification({ out_trade_no: other.id })).status, 409)
     assert.equal((await req('wallet')).wallet.balance, mode === 'test' ? 0 : 1000000001)
+    await site.close()
+    const dirs = scratch(t)
+    const backup = join(dirs, 'check'),
+      restored = join(dirs, 'restore')
+    const run = (dir, ...args) =>
+      execFileSync(binary, args, { env: env(dir), stdio: 'pipe', windowsHide: true })
+    run(first.dir, '--check')
+    run(first.dir, '--backup', backup)
+    run(first.dir, '--verify', backup)
+    run(first.dir, '--restore', backup, restored, join(first.dir, 'master.key'))
+    run(restored, '--check')
+    const db = new DatabaseSync(join(restored, 'niceapi.sqlite'))
+    try {
+      assert.equal(db.prepare('SELECT status FROM deposits WHERE id=?').get(other.id).status, 'review')
+      assert.equal(db.prepare("SELECT count(*) n FROM config WHERE key GLOB 'backup:payment:*'").get().n, 1)
+      assert.equal(
+        db.prepare("SELECT value->>'enabled' enabled FROM config WHERE key='commerce:epay:default'").get()
+          .enabled,
+        0,
+      )
+      db.prepare("UPDATE config SET value=json_set(value,'$.credit',0) WHERE key=?").run(
+        'epay:order:' + other.id,
+      )
+    } finally {
+      db.close()
+    }
+    assert.throws(() => run(restored, '--check'))
   })

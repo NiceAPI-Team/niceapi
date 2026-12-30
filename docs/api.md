@@ -90,6 +90,11 @@ if (preview.route_available && preview.budget_ok && preview.capacity_ok && previ
 
 批量推理使用 [Files 和 Batches 子集](batches.md)，提供上传、整批预览、建批、查询、取消、结果下载和清理等接口。需要项目明确授权。
 
+### 文档与媒体任务
+
+- [文件与资料库](library.md)使用 `/v1/files`、`/v1/vector_stores`。以 `purpose` 区分临时文档与[批量任务](batches.md)。每个项目分别授权，密钥之间不共享文件。
+- [绘图与视频](tasks.md)说明 MJ 任务提交与进度查询、可灵规格价和方舟任务。确认返回的站内任务 ID，再用同一密钥查询进度。
+
 ### 多模态与预检
 
 图片编辑、语音转写、翻译使用 `multipart/form-data`，暂不接受流式上传响应。每种接口需使用相应类型的独立模型。上传只在内存解析。网关只转发白名单字段，重建文件名、类型和表单边界。不会清理文件内部的 EXIF、标签等元数据，请在上传前自行检查。每个表单默认不超过 8 MiB，单进程同时在处理的原始请求体总额最多 128 MiB，实际内存还包括解析、转发和响应缓冲。图片接受 PNG、JPEG 或 WebP，最多 16 个输入文件和一份可选蒙版。音频按文件扩展名接受 FLAC、MP3、MP4、MPEG、MPGA、M4A、OGG、WAV、WebM，具体编码由供应商校验。字幕和纯文本统一用 `text/plain` 返回。
@@ -167,7 +172,7 @@ await post('/responses/forget', {id:first.id})
 
 ### 密钥切换与数据保护
 
-过渡期的旧密钥会收到 `X-NiceAPI-Key-Retire-At` UTC 截止时间。`GET /v1/usage` 的 `rotated` 为 true 时应更新应用配置。新旧密钥共享相同的权限、账单、并发与幂等标识。 批处理文件与队列不接受过渡期旧密钥。
+过渡期的旧密钥会收到 `X-NiceAPI-Key-Retire-At` UTC 截止时间。`GET /v1/usage` 的 `rotated` 为 true 时应更新应用配置。新旧密钥共享相同的权限、账单、并发与幂等标识。批处理、文件和文档检索不接受过渡期旧密钥。
 
 `GET /v1/usage` 保留原主周期字段。`windows` 按周期列出密钥预算与项目规定的单密钥预算中更严格的一项。`subscription.windows` 列出当前订单的消费上限，包含余额补差。每项返回 `scope`、`period`、`since_ms`、`reset_ms`、`limit`、`spent`、`held` 和 `remaining`。重置时间为 Unix 毫秒，累计不重置时为 `null`。站点时区的周一零点切换自然周。
 

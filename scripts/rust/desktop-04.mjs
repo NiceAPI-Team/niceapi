@@ -93,3 +93,47 @@ test('desktop · check source conversion, authorize opening balances, and return
   await b('返回成员列表').click()
   await p.getByText('studio.lin', { exact: true }).first().waitFor()
 })
+
+test('desktop · upload, retrieve, copy integration details and remove a local document', async (t) => {
+  const app = await fresh(t)
+  await app.root.ok('projects/default', {
+    name: 'Support',
+    version: 1,
+    protection: { documents: true, contact: 'mask' },
+  })
+  const k = await app.root.ok('keys', { project: 'default', name: '文档检索' })
+  const { p, b, l, shot, wh } = await openBrowser(t, app, 'batch/library')
+  p.setDefaultTimeout(8500)
+  await l('input[name=access]').fill(k.token)
+  await b('进入文档检索').click()
+  await b('新建资料库', 0).click()
+  await l('input[name=name]').last().fill('产品支持手册')
+  await b('创建').click()
+  const files = l('input[aria-label=检索文件]')
+  const add = async (name, content) => {
+    await files.setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(content) })
+    await b('移出 ' + name).waitFor()
+  }
+  await add('接入指南.md', '接口地址与访问密钥分开填写。遇到模型不可用，可以先核对密钥所属项目。')
+  await add(
+    '费用说明.txt',
+    '每次调用结束后可以在用量明细中核对结算结果。输入、缓存读取与输出按各自的单价折算，收据保留本次命中的计费规则。',
+  )
+  await add('团队手册.md', '项目管理员可以配置模型范围和预算。每位成员可在控制台查询自己的用量与收据。')
+  await l('input[aria-label=输入检索词]').fill('用量明细与计费规则')
+  await b('检索').click()
+  await l('.doc-hits article').first().waitFor()
+  assert.ok((await l('.doc-hits article').first().innerText()).includes('费用说明'))
+  await shot('library')
+  await b('调用示例').click()
+  const example = await l('.doc-snippet').innerText()
+  assert.ok(example.includes('/vector_stores/') && !example.includes(k.token))
+  await p.keyboard.press('Escape')
+  await wh(390, 844)
+  await l('.doc-snippet').waitFor({ state: 'hidden' })
+  await shot('library-mobile')
+  await wh(1536, 960)
+  await b('删除 费用说明.txt').click()
+  await b('确认删除').click()
+  await b('移出 费用说明.txt').waitFor({ state: 'hidden' })
+})

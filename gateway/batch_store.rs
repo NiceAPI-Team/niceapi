@@ -1,4 +1,4 @@
-//! Encrypted, per-key JSONL storage. A line is only made downloadable
+//! Encrypted, per-key text and JSONL storage. A line is only made downloadable
 //! after its request's settlement and the batch's final transition.
 use crate::{
     access::Access,
@@ -44,14 +44,10 @@ pub fn allow(k: &Access) -> Result<()> {
 pub fn storage(db: &Store, k: &Access) -> Result<()> {
     let (count,used,owned,size):(i64,i64,i64,i64)=db.query_row("SELECT count(*),coalesce(sum(bytes),0),coalesce(sum(owner=?1),0),coalesce(sum((owner=?1)*bytes),0) FROM batch_files",[&k.id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
     if count >= 2048 || used >= 256 * 1024 * 1024 {
-        return Err(Error::new(503, "batch_storage_full", "批处理存储已满"));
+        return Err(Error::new(503, "batch_storage_full", "文件存储已满"));
     }
     if owned >= 60 || size >= 64 * 1024 * 1024 {
-        return Err(Error::new(
-            429,
-            "batch_file_limit",
-            "请清理不再使用的批处理文件",
-        ));
+        return Err(Error::new(429, "batch_file_limit", "请清理不再使用的文件"));
     }
     Ok(())
 }
@@ -59,12 +55,14 @@ pub fn new_file(db: &Store, k: &Access, role: &str, name: &str, ttl: i64) -> Res
     let fid = id("file");
     let t = now();
     let sealed = db.vault.seal(name, &format!("name:{fid}"))?;
-    db.execute("INSERT INTO batch_files(id,owner,project,role,name,created,expires,visible) VALUES(?,?,?,?,?,?,?,?)",params![fid,k.id,k.project,role,sealed,t,t+ttl,role=="input"])?;
+    db.execute("INSERT INTO batch_files(id,owner,project,role,name,created,expires,visible) VALUES(?,?,?,?,?,?,?,?)",params![fid,k.id,k.project,role,sealed,t,t+ttl,role=="input"||crate::library::document(role)])?;
     Ok(fid)
 }
 pub fn append(db: &Store, fid: &str, seq: i64, row: &V) -> Result<()> {
-    let data = format!("{row}\n");
-    let sealed = db.vault.seal(&data, &format!("{fid}:{seq}"))?;
+    append_text(db, fid, seq, &format!("{row}\n"))
+}
+pub(crate) fn append_text(db: &Store, fid: &str, seq: i64, data: &str) -> Result<()> {
+    let sealed = db.vault.seal(data, &format!("{fid}:{seq}"))?;
     db.execute(
         "INSERT INTO batch_chunks VALUES(?,?,?)",
         params![fid, seq, sealed],
@@ -75,7 +73,7 @@ pub fn append(db: &Store, fid: &str, seq: i64, row: &V) -> Result<()> {
     )?;
     Ok(())
 }
-fn chunk(db: &Store, fid: &str, seq: i64) -> Result<String> {
+pub(crate) fn chunk(db: &Store, fid: &str, seq: i64) -> Result<String> {
     let value: String = db.query_row(
         "SELECT content FROM batch_chunks WHERE file=? AND seq=?",
         params![fid, seq],
@@ -99,8 +97,14 @@ pub fn batch(db: &Store, k: &Access, bid: &str) -> Result<V> {
 pub fn file_info(db: &Store, v: &V) -> Result<V> {
     let fid = string(v, "id")?;
     let name = db.vault.open(string(v, "name")?, &format!("name:{fid}"))?;
+    let purpose = match string(v, "role")? {
+        "input" => "batch",
+        "user_data" => "user_data",
+        "assistants" => "assistants",
+        _ => "batch_output",
+    };
     Ok(
-        json!({"object":"file","id":fid,"bytes":v["bytes"],"created_at":n(v,"created")/1000,"expires_at":n(v,"expires")/1000,"filename":name,"purpose":if v["role"]=="input"{"batch"}else{"batch_output"},"status":"processed"}),
+        json!({"object":"file","id":fid,"bytes":v["bytes"],"created_at":n(v,"created")/1000,"expires_at":n(v,"expires")/1000,"filename":name,"purpose":purpose,"status":"processed"}),
     )
 }
 pub fn delete(db: &Store, k: &Access, fid: &str) -> Result<V> {
@@ -121,7 +125,11 @@ pub fn delete(db: &Store, k: &Access, fid: &str) -> Result<V> {
     db.execute("DELETE FROM batch_files WHERE id=?", [fid])?;
     db.audit(
         &format!("key:{}", k.id),
-        "batch.file.deleted",
+        if crate::library::document(string(&f, "role")?) {
+            "document.deleted"
+        } else {
+            "batch.file.deleted"
+        },
         fid,
         json!({"role":f["role"]}),
     )?;
@@ -179,10 +187,30 @@ pub fn list(db: &Store, k: &Access, q: &Query, files: bool) -> Result<V> {
         &["desc", "asc"],
     )? == "desc";
     let (order, cmp) = if desc { ("DESC", "<") } else { ("ASC", ">") };
+    let p = &k.rules["protection"];
+    let docs = p["documents"] == true;
+    let batch = p["batches"] == true;
     let scope = if files {
         match q.get("purpose").map(String::as_str) {
-            Some("batch") => "batch_files WHERE visible=1 AND expires>?3 AND role='input'",
-            Some("batch_output") => "batch_files WHERE visible=1 AND expires>?3 AND role!='input'",
+            Some("batch") if batch => "batch_files WHERE visible=1 AND expires>?3 AND role='input'",
+            Some("batch_output") if batch => {
+                "batch_files WHERE visible=1 AND expires>?3 AND role IN ('output','error')"
+            }
+            Some("user_data") if docs => {
+                "batch_files WHERE visible=1 AND expires>?3 AND role='user_data'"
+            }
+            Some("assistants") if docs => {
+                "batch_files WHERE visible=1 AND expires>?3 AND role='assistants'"
+            }
+            Some("batch" | "batch_output" | "user_data" | "assistants") => {
+                return Err(Error::forbidden());
+            }
+            None if !docs => {
+                "batch_files WHERE visible=1 AND expires>?3 AND role IN ('input','output','error')"
+            }
+            None if !batch => {
+                "batch_files WHERE visible=1 AND expires>?3 AND role IN ('user_data','assistants')"
+            }
             Some(_) => return Err(Error::invalid("文件用途无效")),
             None => "batch_files WHERE visible=1 AND expires>?3",
         }
@@ -243,6 +271,7 @@ pub fn download(db: &Store, app: App, f: &V, skip: Option<Vec<i64>>) -> Result<R
 }
 use futures_util::StreamExt;
 pub fn purge(db: &Store, t: i64) -> Result<()> {
+    crate::library::purge(db, t)?;
     db.execute("DELETE FROM batch_files WHERE expires<=? AND visible=1 AND NOT EXISTS (SELECT 1 FROM batches b WHERE b.ended IS NULL AND b.source=batch_files.id)",[t])?;
     db.execute("DELETE FROM batches WHERE purge<=?", [t])?;
     Ok(())

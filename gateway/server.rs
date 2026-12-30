@@ -248,7 +248,8 @@ async fn handle(app: App, peer: IpAddr, req: Request<Body>) -> Result<Response> 
     let path = parts.uri.path();
     let read = matches!(parts.method, Method::GET | Method::HEAD);
     let batch = crate::batches::matches(path);
-    let deleting = parts.method == Method::DELETE && path.starts_with("/v1/files/");
+    let library = path == "/v1/vector_stores" || path.starts_with("/v1/vector_stores/");
+    let deleting = parts.method == Method::DELETE && (path.starts_with("/v1/files/") || library);
     if !read && !deleting && parts.method != Method::POST {
         return Err(Error::new(
             405,
@@ -357,7 +358,9 @@ async fn handle(app: App, peer: IpAddr, req: Request<Body>) -> Result<Response> 
     {
         return Err(Error::missing());
     }
-    let max = if webhook {
+    let max = if library {
+        32 * 1024
+    } else if webhook {
         512 * 1024
     } else if batch {
         app.cfg
@@ -408,6 +411,9 @@ async fn handle(app: App, peer: IpAddr, req: Request<Body>) -> Result<Response> 
     if webhook {
         return crate::checkout::notify(&app, header(h, "stripe-signature").unwrap_or(""), bytes)
             .await;
+    }
+    if library {
+        return crate::library::handle(&app, remote, h, path, q, bytes, parts.method).await;
     }
     if batch {
         return crate::batches::handle(&app, remote, h, path, q, bytes, parts.method).await;

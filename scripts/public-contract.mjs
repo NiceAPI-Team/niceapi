@@ -208,6 +208,23 @@ export async function publicContract(t, s, chat, hidden, refundFirst) {
     assert.equal(parent.status, 'SUCCESS')
     await run('mjChange', { taskId: out.result, action: 'UPSCALE', index: 1 })
   }
+  if (operations.has('createVectorStore')) {
+    const doc = await run('uploadBatchFile', { purpose: 'user_data', file: 'notes.md' })
+    await run('batchContent', null, {}, doc)
+    const folder = await run('createVectorStore', { name: 'Handbook' })
+    const ids = { vector_store_id: folder.id, file_id: doc.id }
+    await run('updateVectorStore', { name: 'Guide' }, {}, ids)
+    await run('listVectorStores')
+    await run('getVectorStore', null, {}, ids)
+    await run('attachVectorFile', { file_id: doc.id }, {}, ids)
+    await run('getVectorFile', null, {}, ids)
+    await run('listVectorFiles', null, {}, ids)
+    const matches = await run('searchVectorStore', { query: 'messages' }, {}, ids)
+    assert.equal(matches.data[0].file_id, doc.id)
+    await run('detachVectorFile', null, {}, ids)
+    await run('deleteVectorStore', null, {}, ids)
+    await run('deleteBatchFile', null, {}, doc)
+  }
   const file = await run('uploadBatchFile', { purpose: 'batch', file: 'fixture.jsonl' })
   await run('listBatchFiles')
   await run('batchFile', null, {}, file)

@@ -202,6 +202,15 @@ export function Plugins() {
       config,
     ],
     [
+      '文档检索',
+      '为每把密钥提供独立的临时资料库，在本站检索中英文段落。',
+      '项目安全',
+      LibraryBig,
+      active(!!protection.documents),
+      '配置',
+      config,
+    ],
+    [
       '无状态模式',
       '阻止服务端保存和多轮续接请求，适用于对会话留存敏感的应用。',
       '项目安全',

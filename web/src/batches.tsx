@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { FileUp, Download, Trash2, RefreshCw, Play, Layers, ShieldCheck } from 'lucide-react'
+import { FileSearch, FileUp, Download, Trash2, RefreshCw, Play, Layers, ShieldCheck } from 'lucide-react'
 import { AuthorizedTool, type AccessClient } from './tool-access'
 import { useSite, useAction } from './brain'
 import { B, Box, CopyButton, Empty, Field, Hint, IconBtn, Label, Overlay, Pair, Row, Seg, Select } from './ui'
@@ -106,7 +106,7 @@ function BatchDesk({ client, leave }: { client: Client; leave: () => void }) {
     ])
     if (stamp === sequence.current) {
       setJobs(j.data)
-      setFiles(f.data)
+      setFiles(f.data.filter((f) => f.purpose === 'batch' || f.purpose === 'batch_output'))
       warn('')
     }
   }
@@ -568,9 +568,15 @@ function BatchDesk({ client, leave }: { client: Client; leave: () => void }) {
 }
 
 export function Batches() {
+  const { workspace } = useSite()
   return (
     <AuthorizedTool
       title="批处理"
+      extraAction={
+        <B icon={FileSearch} variant="border" onClick={() => workspace('batch/library')}>
+          文档检索
+        </B>
+      }
       sub="批量运行独立请求，按行取回结果和收据。"
       hint="批次与文件按密钥隔离。其他成员登录同一项目，也不能直接读取文件。"
       connect={connect}

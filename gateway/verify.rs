@@ -82,7 +82,7 @@ fn recovery(db: &Connection) -> Result<V> {
     ensure!(!db.prepare("SELECT 1 FROM requests WHERE reserved<0 OR hold<0 OR hold>reserved OR charged<0 LIMIT 1")?.exists([])?,"请求预留与实际扣款不一致");
     ensure!(!db.prepare("SELECT 1 FROM config c LEFT JOIN deposits d ON d.id=substr(c.key,16)
       WHERE c.key GLOB 'backup:payment:*' AND (d.id IS NULL OR c.value->>'method' IS NOT d.method OR c.value->>'project' IS NOT d.project
-        OR c.value->>'amount' IS NOT d.amount OR d.status IN ('checkout','pending') OR d.method NOT IN ('stripe','test','creem','creem_test')) LIMIT 1")?.exists([])?,"恢复支付核对标记不一致");
+        OR c.value->>'amount' IS NOT d.amount OR d.status IN ('checkout','pending') OR d.method NOT IN ('stripe','test','creem','creem_test','epay','epay_test')) LIMIT 1")?.exists([])?,"恢复支付核对标记不一致");
     ensure!(!db.prepare("SELECT 1 FROM config WHERE key GLOB 'identity:github:*' GROUP BY value->>'id' HAVING count(*)>1 OR (value->>'id') IS NULL LIMIT 1")?.exists([])?,"GitHub 身份存在无效或重复绑定");
     // Before configurable providers, v16 manifests did not have an OAuth
     // entry. Keep the zero-link representation identical for those snapshots.
@@ -105,10 +105,27 @@ fn recovery(db: &Connection) -> Result<V> {
             "团队登录身份存在重复绑定"
         );
     }
+    ensure!(!db.prepare(
+        "SELECT 1 FROM deposits d LEFT JOIN config c ON c.key='epay:order:'||d.id
+         WHERE d.method IN ('epay','epay_test') AND (
+          c.key IS NULL OR d.amount IS NOT ((c.value->>'credit')+(c.value->>'bonus'))
+          OR coalesce(c.value->>'credit',0)<=0 OR coalesce(c.value->>'bonus',-1)<0
+          OR coalesce(c.value->>'price',0) NOT BETWEEN 1 AND 100000000
+          OR coalesce(length(c.value->>'account'),0)!=64
+          OR coalesce(c.value->>'payType','') NOT IN ('alipay','wxpay','qqpay')
+          OR d.status NOT IN ('checkout','settled','test','review','declined')
+          OR (d.remote IS NOT NULL AND instr(d.remote,'epay:'||(c.value->>'account')||':')!=1)
+          OR (d.status IN ('settled','test') AND (d.remote IS NULL OR (d.status='test')!=(d.method='epay_test')))
+         ) LIMIT 1"
+    )?.exists([])?,"易支付订单金额、商户或模式与下单快照不一致");
+    ensure!(!db.prepare(
+        "SELECT 1 FROM config c WHERE c.key GLOB 'epay:order:*' AND NOT EXISTS(
+        SELECT 1 FROM deposits d WHERE d.id=substr(c.key,length('epay:order:')+1) AND d.method IN ('epay','epay_test')) LIMIT 1"
+    )?.exists([])?,"易支付快照缺少对应订单");
     let mut result = json!({
        "tokenHolds":holds,
        "adjustments":adjustments,
-       "payments":count("SELECT count(*) FROM deposits WHERE status IN ('checkout','review') AND method IN ('stripe','test','creem','creem_test')")?,
+       "payments":count("SELECT count(*) FROM deposits WHERE status IN ('checkout','review') AND method IN ('stripe','test','creem','creem_test','epay','epay_test')")?,
        "manualOrders":count("SELECT count(*) FROM deposits WHERE method='manual' AND status='pending'")?,
        "applications":count("SELECT count(*) FROM config WHERE key GLOB 'identity:app:*'")?,
        "automation":count("SELECT count(*) FROM config WHERE key GLOB 'automation:token:*'")?,

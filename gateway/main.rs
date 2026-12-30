@@ -34,6 +34,7 @@ mod inventory;
 mod jobs;
 mod key_usage;
 mod ledger;
+mod library;
 mod market;
 mod measure;
 mod media;

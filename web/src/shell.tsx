@@ -170,6 +170,7 @@ export function Shell({ children }: { children: ReactNode }) {
     go,
     path,
     view,
+    target,
     pop,
     navOpen,
     setNav,
@@ -195,7 +196,7 @@ export function Shell({ children }: { children: ReactNode }) {
         profile: '个人设置',
         start: '接入应用',
         play: '模型测试',
-        batch: '批处理',
+        batch: target === 'library' ? '文档检索' : '批处理',
         lab: '接口调试',
         models: '模型广场',
       } as Record<string, string>
