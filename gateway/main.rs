@@ -14,6 +14,8 @@ mod bridge;
 mod capacity;
 mod catalog;
 mod checkout;
+#[cfg(feature = "sql-store")]
+mod cluster;
 mod commerce;
 mod compaction;
 mod config;
@@ -82,6 +84,20 @@ async fn main() -> anyhow::Result<()> {
         args.clear()
     }
     let master = var("NICEAPI_MASTER_KEY");
+    let external = var("NICEAPI_DATABASE_URL").is_some();
+    if !external && (var("NICEAPI_NODE_ROLE").is_some() || var("NICEAPI_DATABASE_SCOPE").is_some())
+    {
+        anyhow::bail!("指定数据库空间或节点角色时必须设置 NICEAPI_DATABASE_URL");
+    }
+    #[cfg(not(feature = "sql-store"))]
+    if external || args.first().is_some_and(|p| p == "--sql-import") {
+        anyhow::bail!("当前为单机版，请使用 --features sql-store 构建的版本。不会回退到本地数据库");
+    }
+    #[cfg(feature = "sql-store")]
+    if args.first().is_some_and(|p| p == "--sql-import") {
+        anyhow::ensure!(args.len() == 2, "用法：niceapi --sql-import <停机数据目录>");
+        return cluster::import(master.as_deref(), Path::new(&args[1])).await;
+    }
     match args.first().map(String::as_str) {
         Some("--version" | "-V") => {
             println!("NiceAPI {} · Rust", env!("CARGO_PKG_VERSION"));
@@ -97,7 +113,12 @@ async fn main() -> anyhow::Result<()> {
   niceapi --verify <backup>          Check manifest, SQLite and ledgers
   niceapi --restore <backup> <new-dir> [master.key]
   niceapi --migrate <snapshot> [--group=default] [--out=review.niceapi.json]
+  niceapi --migrate-members <snapshot> --source=site --quota-per-usd=N [--after=ID] [--out=members.niceapi.json]
   niceapi --version",env!("CARGO_PKG_VERSION"));
+            #[cfg(feature = "sql-store")]
+            println!(
+                "  niceapi --sql-import <source>      Import a stopped v16 installation into an empty SQL namespace"
+            );
             return Ok(());
         }
         Some("--health") if args.len() == 1 => {
@@ -133,6 +154,19 @@ async fn main() -> anyhow::Result<()> {
             if (args[0] == "--backup" && args.len() == 2)
                 || (args[0] == "--check" && args.len() == 1) =>
         {
+            #[cfg(feature = "sql-store")]
+            if external {
+                let dest = args.get(1).map(Path::new);
+                let stats = cluster::inspect(master.as_deref(), dest).await?;
+                println!(
+                    "外部数据库完整性与账务检查通过 · {} 笔请求，{} 笔在途",
+                    stats["requests"], stats["pending"]
+                );
+                if dest.is_some() {
+                    println!("已完成备份，请单独保管主密钥。");
+                }
+                return Ok(());
+            }
             let root = var("NICEAPI_DATA").unwrap_or_else(|| ".niceapi".into());
             let source = Path::new(&root);
             let stats = if args[0] == "--backup" {
@@ -167,6 +201,7 @@ async fn main() -> anyhow::Result<()> {
             return Ok(());
         }
         Some("--migrate") => return migrate::command(&args[1..]),
+        Some("--migrate-members") => return identity::members::command(&args[1..]),
         Some("--clone") if args.len() == 3 => {
             backup::clone_offline(Path::new(&args[1]), Path::new(&args[2]), master.as_deref())?;
             println!("数据库已离线复制，完整性及外键校验通过，旧会话已在副本失效。");
@@ -182,6 +217,13 @@ async fn main() -> anyhow::Result<()> {
         cfg.allow = demo::serve(&store).await?;
         store
     } else {
+        #[cfg(feature = "sql-store")]
+        if external {
+            cluster::Cluster::open(master.as_deref(), &cfg.zone).await?
+        } else {
+            Store::open(&cfg.dir, master.as_deref(), &cfg.zone)?
+        }
+        #[cfg(not(feature = "sql-store"))]
         Store::open(&cfg.dir, master.as_deref(), &cfg.zone)?
     };
     let listener = tokio::net::TcpListener::bind((cfg.host, cfg.port)).await?;

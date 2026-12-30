@@ -197,6 +197,17 @@ export async function publicContract(t, s, chat, hidden, refundFirst) {
     await run('listVideo' + suffix)
     await run('getVideo' + suffix, null, {}, job)
   }
+  if (operations.has('mjImagine')) {
+    const out = await run('mjImagine', { model: 'midjourney', prompt: 'Illustration' })
+    let parent
+    for (let i = 0; i < 32; i++) {
+      parent = await run('mjFetch', null, {}, { id: out.result })
+      if (parent.status === 'SUCCESS') break
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+    assert.equal(parent.status, 'SUCCESS')
+    await run('mjChange', { taskId: out.result, action: 'UPSCALE', index: 1 })
+  }
   const file = await run('uploadBatchFile', { purpose: 'batch', file: 'fixture.jsonl' })
   await run('listBatchFiles')
   await run('batchFile', null, {}, file)

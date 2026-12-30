@@ -6,7 +6,7 @@ use crate::{
     monitor::Job,
     routing::Sample,
     server::App,
-    stream::{Decoder, Frames},
+    stream::Decoder,
 };
 use rusqlite::params;
 use serde_json::{Value as V, json};
@@ -22,7 +22,8 @@ struct Reading {
 async fn read(app: &App, job: &Job, r: &mut Reading, t: Instant) -> Result<()> {
     let lane = &job.probe.lane;
     let req = &job.probe.request;
-    let mut reply = adapter::build(&app.net, req, lane)?
+    let mut reply = adapter::outbound(&app.net, req, lane)
+        .await?
         .send()
         .await
         .map_err(adapter::transport)?;
@@ -36,6 +37,9 @@ async fn read(app: &App, job: &Job, r: &mut Reading, t: Instant) -> Result<()> {
             .and_then(|v| v.parse::<i64>().ok())
             .unwrap_or(10);
         r.retry = retry.clamp(1, 300) * 1000;
+    }
+    if http == 401 {
+        adapter::endpoint::vertex::expire(lane);
     }
     if !reply.status().is_success() {
         return Err(adapter::status(http));
@@ -59,15 +63,7 @@ async fn read(app: &App, job: &Job, r: &mut Reading, t: Instant) -> Result<()> {
         }
         return Ok(());
     }
-    if !reply
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("text/event-stream"))
-    {
-        return Err(adapter::invalid());
-    }
-    let mut frames = Frames::default();
+    let mut frames = adapter::external::Wire::new(&reply, lane, &job.id)?;
     let mut decoder = Decoder::new(req, lane, &job.id);
     let mut bytes = 0;
     loop {

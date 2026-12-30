@@ -29,6 +29,7 @@ const labels = {
 }
 type Flag = keyof typeof labels
 export type Quote = Price & {
+  formula?: Rate
   id: string
   flags: Flag[]
   embedding: boolean
@@ -220,6 +221,7 @@ function validId(id: unknown): id is string {
 // arbitrary metadata, billing expressions or executable provider rules.
 type Ratio = { n: bigint; d: bigint }
 type MigratingRow = {
+  formula?: Leaf[]
   id: string
   flags: Flag[]
   fixed: boolean
@@ -282,6 +284,89 @@ function ratio(raw: unknown): Ratio | undefined {
   const digits = BigInt(match[1] + tail)
   return shift < 0 ? { n: digits, d: 10n ** BigInt(-shift) } : { n: digits * 10n ** BigInt(shift), d: 1n }
 }
+// Read a small, non-executable v1 price language. Keep only typed thresholds
+// and decimal coefficients. Never send source expressions or labels to the API.
+type Leaf = { test?: import('./condition-data').Predicate; amounts: Record<string, Ratio> }
+function tierLeaves(raw: unknown): Leaf[] | undefined {
+  if (typeof raw !== 'string' || raw.length > 4096 || privateValue.test(raw)) return
+  let source = raw.trim().replace(/^v1:\s*/, '')
+  const leaves: Leaf[] = []
+  let signature = '',
+    last = 0,
+    axis = '',
+    increasing = false
+  while (source && leaves.length <= 8) {
+    const prefix = /^(len|c)\s*(<=|>=|<|>)\s*([1-9]\d{0,7})\s*\?\s*/.exec(source)
+    let test: Leaf['test']
+    if (prefix) {
+      const [, metric, op, value] = prefix
+      const up = op[0] === '<'
+      const edge = Number(value) + (op === '<' || op === '>=' ? -1 : 0)
+      if (axis && (axis !== metric || up !== increasing || (up ? edge <= last : edge >= last))) return
+      axis = metric
+      last = edge
+      increasing = up
+      test = { metric: metric === 'len' ? 'total' : 'output', op: up ? 'lte' : 'gt', value: edge }
+      source = source.slice(prefix[0].length)
+    }
+    const tier = /^tier\s*\(\s*"[a-zA-Z0-9 \u4e00-\u9fff_./-]{1,48}"\s*,\s*([^()]{1,640})\)/.exec(source)
+    if (!tier) return
+    const amounts: Record<string, Ratio> = {}
+    for (const term of tier[1].split('+')) {
+      const m = /^(p|c|cr|cc|cc1h|cc12h)\s*\*\s*((?:0|[1-9]\d{0,6})(?:\.\d{1,12})?)$/.exec(term.trim())
+      if (!m || Object.hasOwn(amounts, m[1])) return
+      const price = ratio(m[2])
+      if (!price) return
+      amounts[m[1]] = price
+    }
+    if (!amounts.p || !amounts.c || (!amounts.cc && (amounts.cc1h || amounts.cc12h))) return
+    const fields = Object.keys(amounts).sort().join(',')
+    if (signature && signature !== fields) return
+    signature = fields
+    leaves.push({ test, amounts })
+    source = source.slice(tier[0].length).trim()
+    if (!test) return source || leaves.length < 2 ? undefined : leaves
+    if (!source.startsWith(':')) return
+    source = source.slice(1).trim()
+  }
+}
+function formulaRate(leaves: Leaf[], group: Ratio): Rate | undefined {
+  if (group.n <= 0n) return
+  const conditions: NonNullable<Rate['conditions']> = []
+  for (const { test, amounts: a } of leaves) {
+    function amount(v: Ratio, factor = 1n, basis = 1n) {
+      const n = v.n * group.n * factor * 1_000_000n,
+        d = v.d * group.d * basis
+      return n % d === 0n && n / d <= max ? decimal(n / d) : undefined
+    }
+    const write = a.cc || a.p
+    const rates = {
+      input: amount(a.p),
+      output: amount(a.c),
+      read: amount(a.cr || a.p),
+      write: amount(write),
+      write1h: a.cc1h ? amount(a.cc1h) : amount(write, 8n, 5n),
+      write12h: a.cc12h ? amount(a.cc12h) : amount(write, 2n),
+    }
+    if (Object.values(rates).includes(undefined) || (rates.input === '0' && rates.output === '0')) return
+    if (!test) {
+      const { write12h, ...base } = rates
+      return { mode: 'tokens', ...base, extra: { write12h }, conditions }
+    }
+    conditions.push({ name: '迁入分支 ' + (conditions.length + 1), when: [test], rates })
+  }
+}
+export function migrateExpression(raw: string, group: string) {
+  const multiplier = ratio(group.trim())
+  if (!multiplier?.n) throw new Error('请填写源站实际组倍率。按原价迁入时填 1。')
+  const leaves = tierLeaves(raw)
+  if (!leaves)
+    throw new Error('仅支持按 len 或 c 单向分档的 v1 文本公式，各档需含相同计价项。其他规则请手动核对。')
+  const rate = formulaRate(leaves, multiplier)
+  if (!rate) throw new Error('组倍率换算后有零价、超限或超出六位小数的金额，请手动复核。')
+  return rate
+}
+
 function nonempty(value: unknown) {
   if (value == null || value === '') return false
   if (Array.isArray(value)) return !!value.length
@@ -401,7 +486,27 @@ function migrationInput(raw: ObjectMap): Catalog | null {
         flags.add('cachePrecision')
       if (!read || !write) flags.add('cache')
     }
-    rows.push({ id, flags: [...flags], fixed, groups: access, purpose, embedding, base, output, read, write })
+    const formula =
+      flags.size === 1 &&
+      flags.has('expression') &&
+      !fixed &&
+      row.billing_mode === 'tiered_expr' &&
+      (!purpose || purpose === 'text')
+        ? tierLeaves(row.billing_expr)
+        : undefined
+    rows.push({
+      id,
+      ...(formula ? { formula } : {}),
+      flags: [...flags],
+      fixed,
+      groups: access,
+      purpose,
+      embedding,
+      base,
+      output,
+      read,
+      write,
+    })
   }
   if (list) {
     for (const item of list) {
@@ -461,6 +566,10 @@ export function migrateCatalog(catalog: Catalog, basis: Basis): Catalog {
     )
       flags.push('groupMismatch')
     const q: Quote = { id: r.id, embedding: r.embedding, flags, fixed: r.fixed, purpose: r.purpose }
+    if (r.formula && flags.length === 1 && flags[0] === 'expression') {
+      const rate = formulaRate(r.formula, multiplier)
+      if (rate) q.formula = rate
+    }
     if (!r.base || flags.some((flag) => !['cache', 'cachePrecision', 'fixedFirst'].includes(flag))) return q
     const n = r.base.n * multiplier.n * (r.fixed ? 1n : 1_000_000n * quota.d)
     const d = r.base.d * multiplier.d * (r.fixed ? 1n : quota.n)
@@ -578,7 +687,7 @@ export function snapshot(catalog: Catalog) {
 export function warnings(q: Quote) {
   return [
     ...(q.aliasOf ? ['别名 → ' + q.aliasOf] : []),
-    ...q.flags.map((f) => labels[f]),
+    ...q.flags.map((f) => (q.formula && f === 'expression' ? '已识别条件价 · 仅试算' : labels[f])),
     ...(q.fixed === undefined && (!q.input || !q.output) ? ['缺少输入或输出价'] : []),
     ...(q.each === '0' || (q.input === '0' && q.output === '0') ? ['零价，仅试算'] : []),
   ]
@@ -659,10 +768,12 @@ export function compareQuote(
     }
   if (cacheChanges.length) notes.push('更新 ' + cacheChanges.length + ' 项缓存价')
   else if (cacheDiff) notes.push('保留站内缓存价')
+  if (rate.conditions) notes.push('保留条件计费，可能覆盖基础价')
   if (rate.schedule || rate.tier || rate.extra || rate.fees || rate.serviceBps || rate.batch)
     notes.push(rate.schedule ? '仅调低峰基础价' : '保留原特殊规则')
   let blocked = ''
   if (!quote) blocked = via
+  else if (quote.formula) blocked = '条件价仅试算'
   else if (rate.mode === 'free') blocked = '免费，仅试算'
   else if (rate.mode !== (quote.fixed ? 'request' : 'tokens')) blocked = '计费单位不同'
   else if (!model.version || !model.priceId || (quote.fixed ? !rate.each : !rate.input || !rate.output))

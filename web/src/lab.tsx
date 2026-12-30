@@ -88,6 +88,7 @@ async function readAnswer(resp: Response, started: number, ep: string): Promise<
     if (blob.size > 32000) text += '\n\n… 内容较长，请下载完整响应。'
     else if (json) {
       const data = JSON.parse(text)
+      if (ep === 'mj' && typeof data?.result === 'string') task = data.result
       if (ep === 'video' && typeof data?.id === 'string') task = data.id
       text = print(data)
     }
@@ -184,7 +185,9 @@ function Desk({ access, leave }: { access: LabClient; leave: () => void }) {
           if (mode === 'task' || mode === 'receipt') {
             const url =
               mode === 'task'
-                ? '/v1/video/tasks/' + encodeURIComponent(answer?.task || '')
+                ? ep === 'mj'
+                  ? '/mj/task/' + encodeURIComponent(answer?.task || '') + '/fetch'
+                  : '/v1/video/tasks/' + encodeURIComponent(answer?.task || '')
                 : '/v1/requests/by-idempotency-key'
             const resp = await client.send(url, { signal, idem: mode === 'receipt' ? identifier : undefined })
             status(print(await resp.json()).slice(0, 24000))

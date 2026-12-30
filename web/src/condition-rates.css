@@ -1,0 +1,287 @@
+.rule-import[open] {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.rule-import summary {
+  cursor: pointer;
+  color: var(--blue-ink);
+  font-weight: 580;
+}
+.rule-import small {
+  display: block;
+}
+.rule-import small[role='alert'] {
+  color: var(--bad);
+}
+.rule-workspace .rule-import textarea.entry {
+  font: 12px/1.65 monospace;
+  min-height: 82px;
+  max-width: 100%;
+  resize: vertical;
+}
+.rule-workspace,
+.rule-trial,
+.rule-summary {
+  --rule-gap: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--rule-gap);
+  min-width: 0;
+  color: var(--copy);
+  font-size: 13px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.rule-trigger,
+.rule-actions,
+.rule-tabs,
+.rule-controls,
+.rule-title,
+.rule-name,
+.rule-boundaries,
+.rule-tabs button,
+.rule-title button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.rule-actions,
+.rule-tabs,
+.rule-boundaries,
+.rule-title,
+.rule-trigger {
+  flex-wrap: wrap;
+}
+.rule-trigger {
+  color: var(--ink);
+  font-size: 14px;
+  text-align: left;
+  padding-block: 6px;
+}
+.rule-trigger svg,
+.rule-title b,
+.rule-tabs button[aria-pressed='true'] {
+  color: var(--blue);
+}
+.rule-trigger svg:last-child,
+.rule-title button,
+.rule-title > span:only-child {
+  margin-left: auto;
+}
+.rule-trigger[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+.rule-workspace small,
+.rule-summary small,
+.rule-trial small {
+  font-weight: 400;
+  color: var(--quiet);
+  line-height: 1.55;
+  font-size: 12px;
+}
+.rule-body,
+.rule-card,
+.rule-segment,
+.rule-formula,
+.rule-summary[open] > div {
+  display: grid;
+  gap: var(--rule-gap);
+  min-width: 0;
+}
+.rule-body,
+.rule-trial {
+  background: var(--page);
+  border-radius: 14px;
+  padding: 14px;
+  border: 1px solid var(--stroke);
+}
+.rule-tabs {
+  gap: 6px;
+}
+.rule-tabs button,
+.rule-boundaries button {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 6px 9px;
+  background: var(--paper);
+  color: var(--copy);
+  font-size: 12px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.rule-tabs button[aria-pressed='true'],
+.rule-boundaries button:not(:disabled):hover {
+  background: var(--blue-low);
+  border-color: var(--blue-br);
+  color: var(--blue-ink);
+}
+.rule-tabs button span {
+  background: var(--wash);
+  color: var(--quiet);
+  border-radius: 5px;
+  width: 20px;
+  flex-shrink: 0;
+  line-height: 20px;
+}
+.rule-tabs button[aria-pressed='true'] span {
+  color: #fff;
+  background: #3549ed;
+}
+.rule-controls,
+.rule-name b {
+  color: var(--ink);
+  flex-shrink: 0;
+}
+.rule-controls strong {
+  margin-right: auto;
+}
+.rule-name .entry,
+.rule-actions > .pick-trigger,
+.rule-title span {
+  flex: 1;
+  min-width: 0;
+}
+.rule-title b {
+  display: inline-grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  border-radius: 8px;
+  background: var(--blue-low);
+}
+.rule-test,
+.rule-cell,
+.rule-interval {
+  display: grid;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.rule-test {
+  grid-template-columns: minmax(0, 1.55fr) minmax(70px, 0.68fr) minmax(0, 1fr) 32px;
+}
+.rule-cell {
+  grid-template-columns: max-content minmax(0, 1.48fr) minmax(0, 1fr) 32px;
+}
+.rule-test > *,
+.rule-cell > *,
+.rule-interval > *,
+.rule-workspace .entry,
+.rule-workspace .pick-trigger {
+  min-width: 0;
+}
+.rule-workspace .entry,
+.rule-workspace .pick-trigger {
+  width: 100%;
+  height: 36px;
+  font-size: 13px;
+}
+.rule-segment {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 10px;
+}
+.rule-interval {
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.rule-formula,
+.rule-summary[open] > div {
+  background: var(--blue-low);
+  color: var(--copy);
+  border-left: 3px solid var(--blue);
+  border-radius: 3px 9px 9px 3px;
+  padding: 10px 12px;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.rule-formula b,
+.rule-summary[open] > div b {
+  font-weight: 620;
+  color: var(--blue-ink);
+}
+.rule-summary[open] > div,
+.rule-summary[open] > small {
+  margin-top: 8px;
+}
+.rule-summary > small,
+.rule-evidence {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.rule-trial .rule-title b {
+  display: block;
+  color: var(--blue-ink);
+  width: fit-content;
+  max-width: 100%;
+  height: auto;
+  padding: 5px 9px;
+  overflow-wrap: anywhere;
+}
+.rule-trial .rule-title span {
+  text-align: right;
+  font-size: 12px;
+  color: var(--warm);
+  flex-basis: 135px;
+}
+.rule-summary summary,
+.rule-trial summary {
+  color: var(--ink);
+  cursor: pointer;
+  font-weight: 580;
+  font-size: 13px;
+}
+.rule-boundaries {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.rule-boundaries span {
+  margin-right: auto;
+}
+.rule-trial .rule-actions > .pick-trigger {
+  min-width: 150px;
+}
+.rule-boundaries button:disabled {
+  opacity: 0.5;
+}
+@container (max-width:390px) {
+  .rule-trigger small {
+    order: 4;
+    flex: 1 0 100%;
+  }
+  .rule-body {
+    padding: 10px;
+  }
+  .rule-test {
+    grid-template-columns: minmax(0, 1fr) 62px minmax(0, 1fr) 30px;
+  }
+  .rule-interval {
+    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+  .rule-interval span:last-child {
+    display: none;
+  }
+  .rule-interval .entry,
+  .rule-cell .entry,
+  .rule-test .entry,
+  .rule-workspace .pick-trigger {
+    padding-inline: 6px;
+  }
+  .rule-trial .rule-title span {
+    text-align: left;
+  }
+  .rule-interval .entry,
+  .rule-test .entry {
+    appearance: textfield;
+  }
+  .rule-interval .entry::-webkit-inner-spin-button,
+  .rule-test .entry::-webkit-inner-spin-button {
+    display: none;
+  }
+}

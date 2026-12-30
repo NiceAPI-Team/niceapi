@@ -242,6 +242,13 @@ fn prepare(db: &Store, d: &V) -> Result<(V, String, bool)> {
             if cost["mode"] == "free" {
                 continue;
             }
+            // Static cell comparisons cannot prove profitability across
+            // conditional overrides and cumulative quantities. Require an
+            // explicit review and use real usage replay for this lane.
+            if cost["conditions"].is_array() || to["conditions"].is_array() {
+                unknown += 1;
+                continue;
+            }
             if cost["mode"] != to["mode"]
                 || crate::tariff::limits(cost) != crate::tariff::limits(&to)
                 || cost["unit"] != to["unit"]
@@ -307,7 +314,7 @@ fn prepare(db: &Store, d: &V) -> Result<(V, String, bool)> {
         }
         let mut losses = losses.into_iter().collect::<Vec<_>>();
         losses.sort();
-        review |= !losses.is_empty() || unknown > 0;
+        review |= !losses.is_empty() || unknown > 0 || from["conditions"] != to["conditions"];
         items.push(json!({"name":name,"version":m["version"],"priceId":m["priceId"],"from":from,"to":to,"calendarChanged":calendar_changed,"batchChanged":from["batch"]!=to["batch"],"limitChanged":from["fees"]["toolLimit"]!=to["fees"]["toolLimit"],"changes":changes,"losses":losses,"unknown":unknown}));
     }
     let release = json!({"reason":reason,"scheduled":scheduled,"undo":undo,"items":items});
@@ -326,15 +333,23 @@ fn example(rate: &V, usage: crate::money::Usage, batch: bool) -> Result<V> {
     let standard = calculate(&base)?;
     let mut result = json!({"base":standard.amount,"threshold":standard.threshold,"batch":batch,"lines":standard.lines});
     if rate["schedule"].is_object() {
-        let mut peak = rate["schedule"]["peak"].clone();
-        for k in ["fees", "batch", "serviceBps"] {
-            if !rate[k].is_null() {
-                peak[k] = rate[k].clone()
-            }
-        }
+        let peak = crate::bands::peak_rate(rate);
         let high = calculate(&peak)?;
         result["peak"] = json!(high.amount);
         result["peakLines"] = json!(high.lines);
+    }
+    if rate["conditions"].is_array() {
+        let reserve = |v: &V| -> Result<i64> {
+            crate::money::ceiling(
+                &crate::tariff::select(v, 0, batch)?,
+                usage.total_in(),
+                usage.output,
+            )
+        };
+        result["reserve"] = json!(reserve(&base).ok());
+        if rate["schedule"].is_object() {
+            result["peakReserve"] = json!(reserve(&crate::bands::peak_rate(rate)).ok());
+        }
     }
     Ok(result)
 }

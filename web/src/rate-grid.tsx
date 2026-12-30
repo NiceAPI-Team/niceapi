@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Clock3, Plus, Sunrise, Moon, X, ExternalLink } from 'lucide-react'
 import {
   serviceTiers,
@@ -15,6 +15,8 @@ import { Toggle, B, Field, IconBtn, Select } from './ui'
 import { ConvertTrigger } from './price-convert-trigger'
 import { Timeline, days } from './rate-windows'
 import type { Schedule, Rate } from './data'
+
+const ConditionEditor = lazy(() => import('./condition-editor'))
 
 // Public-holiday breaks are explicit dates so future calendar changes cannot
 // silently alter a published rate. Weekends remain off even on make-up days.
@@ -498,7 +500,13 @@ export function PriceMatrix({
     if (!previous) save(rate)
     pick(id)
     const draft = rateTemplate(id)
-    set({ ...draft, fees: rate.fees, batch: rate.batch, serviceBps: rate.serviceBps })
+    set({
+      ...draft,
+      fees: rate.fees,
+      batch: rate.batch,
+      serviceBps: rate.serviceBps,
+      conditions: rate.conditions,
+    })
     bump((n) => n + 1)
   }
   const update = (base: Rate, high?: Rate) =>
@@ -583,7 +591,13 @@ export function PriceMatrix({
           on={!!rule}
           change={(on) => {
             const { schedule: _, ...base } = rate
-            const { fees: fee, batch: batchRule, serviceBps: serviceRule, ...high } = base
+            const {
+              fees: fee,
+              batch: batchRule,
+              serviceBps: serviceRule,
+              conditions: conditionsRule,
+              ...high
+            } = base
             set(on ? { ...base, schedule: schedule(high) } : base)
           }}
         />
@@ -647,6 +661,9 @@ export function PriceMatrix({
               增加阶梯
             </B>
           )}
+          <Suspense fallback={null}>
+            <ConditionEditor rate={rate} set={set} label={label} trialAllowed={canConvert} />
+          </Suspense>
           {templates && <ServiceRules key={revision} rate={rate} set={set} />}
           <Fees rate={rate} set={set} />
         </>

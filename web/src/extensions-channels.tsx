@@ -37,6 +37,7 @@ import {
 } from './ui'
 
 import { providers, TemplateList, TemplateInfo, findTemplate } from './extensions-providers'
+import { manualModels, profileHint } from './extensions-cloud'
 import { type Action, BatchEditor, Discover } from './extensions-batch'
 
 type CatalogInfo = {
@@ -98,6 +99,7 @@ function ChannelDetail({
   const { s, pop, workspace } = useSite(),
     h = s.health[c.id]
   const tpl = findTemplate(c.provider, c.url, c.limits.profile)
+  const manual = manualModels(c.limits.profile)
   return (
     <Overlay
       title={c.name}
@@ -110,13 +112,15 @@ function ChannelDetail({
         <>
           <B
             variant="border"
-            icon={CloudDownload}
+            icon={manual ? Plus : CloudDownload}
             onClick={() => {
               close()
-              pop('inventory', c.id)
+              if (manual)
+                pop('editModel', undefined, JSON.stringify({ channel: c.id, profile: c.limits.profile }))
+              else pop('inventory', c.id)
             }}
           >
-            拉取目录
+            {manual ? '接入模型' : '拉取目录'}
           </B>
           <B
             onClick={() => {
@@ -227,7 +231,11 @@ function ChannelDetail({
               })}
             </Table>
           ) : (
-            <Empty icon={Boxes} title="尚未关联模型" detail="可先拉取上游目录，再绑定公开模型。" />
+            <Empty
+              icon={Boxes}
+              title="尚未关联模型"
+              detail={manual ? profileHint(c.limits.profile) : '可先拉取上游目录，再绑定公开模型。'}
+            />
           )}
         </Box>
       </div>
@@ -287,12 +295,20 @@ export function Channels() {
       (!group || (group === 'none' ? !labels[c.id] : '@' + labels[c.id] === group)) &&
       states.find((k) => k.id === status)?.match(c) &&
       (!search ||
-        [c.name, c.url, labels[c.id], ...(byChannel.get(c.id) || []).map((m) => m.id)]
+        [
+          c.name,
+          c.url,
+          c.limits.profile,
+          findTemplate(c.provider, c.url, c.limits.profile)?.name,
+          labels[c.id],
+          ...(byChannel.get(c.id) || []).map((m) => m.id),
+        ]
           .join(' ')
           .toLowerCase()
           .includes(search)),
   )
   const checked = list.filter((c) => selected.includes(c.id))
+  const discoverable = checked.filter((c) => !manualModels(c.limits.profile))
   const all = list.length > 0 && checked.length === list.length
   const change = (f: (value: string) => void, v: string) => {
     f(v)
@@ -377,8 +393,14 @@ export function Channels() {
             <B variant="ghost" size="sm" icon={Gauge} onClick={() => open('limits')}>
               调整限额
             </B>
-            <B variant="ghost" size="sm" icon={CloudDownload} onClick={() => open('discover')}>
-              检查目录
+            <B
+              variant="ghost"
+              size="sm"
+              icon={CloudDownload}
+              disabled={!discoverable.length}
+              onClick={() => open('discover')}
+            >
+              检查目录{discoverable.length < checked.length ? ' · ' + discoverable.length : ''}
             </B>
             <B
               variant="ghost"
@@ -508,20 +530,30 @@ export function Channels() {
                       <td>{c.timeout} s</td>
                       <td>
                         <div className="row gap-2 justify-end">
-                          {c.limits.profile !== 'ollama' && (
-                            <IconBtn
-                              icon={Plus}
-                              label={'添加同服务商账号 ' + c.name}
-                              onClick={() => pop('pool', c.id)}
-                            />
-                          )}
+                          {c.limits.profile !== 'ollama' &&
+                            c.limits.profile !== 'vertex-sa' &&
+                            c.limits.profile !== 'dify' && (
+                              <IconBtn
+                                icon={Plus}
+                                label={'添加同服务商账号 ' + c.name}
+                                onClick={() => pop('pool', c.id)}
+                              />
+                            )}
                           <B
                             variant="ghost"
                             size="sm"
-                            icon={CloudDownload}
-                            onClick={() => pop('inventory', c.id)}
+                            icon={manualModels(c.limits.profile) ? Plus : CloudDownload}
+                            onClick={() =>
+                              manualModels(c.limits.profile)
+                                ? pop(
+                                    'editModel',
+                                    undefined,
+                                    JSON.stringify({ channel: c.id, profile: c.limits.profile }),
+                                  )
+                                : pop('inventory', c.id)
+                            }
                           >
-                            拉取目录
+                            {manualModels(c.limits.profile) ? '接入模型' : '拉取目录'}
                           </B>
                           <B size="sm" variant="border" onClick={() => pop('channel', c.id)}>
                             配置
@@ -591,7 +623,7 @@ export function Channels() {
       {modal === 'templates' ? (
         <TemplateList close={close} />
       ) : modal === 'discover' ? (
-        <Discover refresh={refresh} rows={checked} close={close} />
+        <Discover refresh={refresh} rows={discoverable} close={close} />
       ) : (
         modal && (
           <BatchEditor

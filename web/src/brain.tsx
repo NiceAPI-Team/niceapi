@@ -309,7 +309,7 @@ function useBrain() {
       'trace',
       'usage',
     ]
-    const allowed = r === 'admin' || shared.includes(page)
+    const allowed = r === 'admin' || shared.includes(page) || (page === 'duties' && !!ss.user?.delegation)
     go(roleStart(r, allowed ? dest : 'home'))
   }
   const logout = async () => {

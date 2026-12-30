@@ -31,6 +31,7 @@ run('npm', 'run', 'check', '--prefix', 'web')
 run('cargo', 'fmt', '--all', '--check')
 run('cargo', 'clippy', '--locked', '--all-targets', '--', '-D', 'warnings')
 run('cargo', 'test', '--locked')
+run(process.execPath, 'scripts/rust/oidc.mjs')
 run('cargo', 'build', '--locked', ...(release ? ['--release'] : []))
 process.env.NICEAPI_BIN = resolve(
   process.env.CARGO_TARGET_DIR || 'target',

@@ -14,7 +14,8 @@ WORKDIR /build
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY gateway/ gateway/
 COPY --from=frontend /build/web/dist web/dist
-RUN cargo build --release --locked && ./target/release/niceapi --version
+ARG NICEAPI_FEATURES=""
+RUN cargo build --release --locked --features "$NICEAPI_FEATURES" && ./target/release/niceapi --version
 
 FROM debian:bookworm-slim
 ENV NICEAPI_HOST=0.0.0.0 NICEAPI_PORT=4198 NICEAPI_ORIGIN=http://127.0.0.1:4198 NICEAPI_CONTAINER_LOOPBACK=1 NICEAPI_DATA=/data

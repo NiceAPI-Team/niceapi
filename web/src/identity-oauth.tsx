@@ -26,16 +26,20 @@ const host = (v: Identity | Ticket) => v.origin.replace(/^https:\/\//, '')
 async function start(source: OAuthSource, mode: Ticket['mode']) {
   const { url } = await api<{ url: string }>(prefix + 'begin', { mode, provider: source.id })
   const u = new URL(url)
+  const wechat = source.authorize === 'https://open.weixin.qq.com/connect/qrconnect'
   const callback = location.origin + '/auth/oauth/' + source.id + '/callback'
   if (
     u.protocol !== 'https:' ||
     u.origin !== source.origin ||
     u.origin + u.pathname !== source.authorize ||
-    u.hash ||
+    u.hash !== (wechat ? '#wechat_redirect' : '') ||
     u.username ||
     u.password ||
     u.searchParams.get('redirect_uri') !== callback ||
-    u.searchParams.get('code_challenge_method') !== 'S256' ||
+    (wechat
+      ? !u.searchParams.get('appid') || u.searchParams.get('scope') !== 'snsapi_login'
+      : u.searchParams.get('code_challenge_method') !== 'S256') ||
+    !u.searchParams.get('state') ||
     u.searchParams.get('response_type') !== 'code'
   ) {
     throw Error('团队授权地址已变化，请刷新后重试。')

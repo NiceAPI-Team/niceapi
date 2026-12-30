@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import { fixture } from '../provider.js'
 import { publicContract } from '../public-contract.mjs'
+import { mjResponse } from './mj-fixture.mjs'
 import { fresh } from './lab.mjs'
 import { chat } from '../../test/helper.js'
 import { modelKinds } from '../../src/protocol.js'
@@ -10,6 +11,7 @@ test('every published OpenAPI operation runs against the actual Rust binary', as
   const fake = await fixture({
     delay: 30,
     override: (call, res) => {
+      if (mjResponse(call, res)) return true
       if (!call.path.endsWith('/responses/compact')) return false
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(
@@ -64,7 +66,15 @@ test('every published OpenAPI operation runs against the actual Rust binary', as
     url: voice.url + '/v1',
     apiKey: providerKey,
   })
+  const mj = await root.ok('channels', {
+    name: 'MJ',
+    provider: 'openai',
+    url: fake.url + '/mj',
+    apiKey: 'fixture-test-only',
+    limits: { profile: 'mj' },
+  })
   models.push(
+    { kind: 'mj', name: 'midjourney', rate: price, lanes: [{ channel: mj.id, upstream: 'midjourney' }] },
     { kind: 'realtime', name: alias, rate: price, lanes: [{ channel: mic.id, upstream: remote }] },
     { name: hidden, rate: price, lanes: [lanes[0]] },
     { kind: 'embedding', name: 'native-vector', lanes: [lanes[2]], rate: price },

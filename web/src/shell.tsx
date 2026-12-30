@@ -69,6 +69,7 @@ export function menus(s: State): Group[] {
         '用户与账务',
         [
           ['accounts', '用户管理', UsersRound],
+          ['permissions', '角色与权限', ShieldCheck],
           ['projects', '项目与预算', FolderKanban],
           ['keys', '访问密钥', KeyRound],
           ['finance', '资金管理', Wallet, '', s.depositQueue],
@@ -95,6 +96,8 @@ export function menus(s: State): Group[] {
   const acct: Nav[] = [['wallet', prepaid ? '钱包与套餐' : '预算与用量', Wallet]]
   if (editor && (s.rewards?.daily || s.rewards?.referrals || s.rewards?.account.balance))
     acct.push(['rewards', '奖励与邀请', Gift])
+  if (s.user?.delegation && (!s.user.delegation.expires || s.user.delegation.expires > s.clock))
+    acct.push(['duties', '授权工作台', ShieldCheck])
   acct.push(['profile', '个人设置', Settings2])
   return [
     ['工作空间', work],

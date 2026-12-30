@@ -96,7 +96,8 @@ fn valid_spec(unit: &str, key: &str) -> bool {
         return false;
     };
     if unit == "second" {
-        return matches!(a, "480p" | "720p" | "1080p" | "4k") && matches!(b, "silent" | "audio");
+        return matches!(a, "480p" | "720p" | "1080p" | "4k" | "native")
+            && matches!(b, "silent" | "audio");
     }
     let size = |n: &str| {
         (2..=5).contains(&n.len()) && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit())

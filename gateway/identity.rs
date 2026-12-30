@@ -12,6 +12,8 @@ use crate::{
 use rusqlite::params;
 use serde_json::{Value as V, json};
 use std::net::IpAddr;
+#[path = "identity_members.rs"]
+pub(crate) mod members;
 #[path = "identity_policy.rs"]
 mod policy;
 #[path = "identity_recovery.rs"]
@@ -50,6 +52,9 @@ pub fn write(db: &Store, s: &Session, path: &str, d: &V) -> Result<V> {
             policy::rollout(db, s, d, path.ends_with("preview"))
         }
         "policies/revert" => policy::revert(db, s, d),
+        "members/preview" | "members/import" => {
+            members::process(db, s, d, path == "members/import")
+        }
         "settings" => signup::save(db, s, d),
         "decide" => signup::decide(db, s, d),
         "reset/issue" | "reset/revoke" | "sessions/revoke" => recovery::manage(db, s, path, d),
@@ -57,8 +62,21 @@ pub fn write(db: &Store, s: &Session, path: &str, d: &V) -> Result<V> {
     }
 }
 
+/// An authorized registrar can decide existing applications only. Never
+/// forward user-supplied credit, policy or receipt fields to the enrollment.
+pub(crate) fn review_application(
+    db: &Store,
+    s: &Session,
+    id: &str,
+    action: &str,
+    version: i64,
+) -> Result<V> {
+    choice(action, &["approve", "reject"])?;
+    signup::decide(db, s, &json!({"id":id,"action":action,"version":version}))
+}
+
 pub fn requires_password(path: &str) -> bool {
-    path == "reset/issue"
+    matches!(path, "reset/issue" | "members/import")
 }
 pub fn anon_route(path: &str) -> bool {
     matches!(

@@ -59,9 +59,9 @@ def verify_binary(image, target):
         raise ValueError('Wrong binary architecture for ' + target)
 
 
-def notices(host):
+def notices(host, sql):
     metadata = json.loads(run('cargo', 'metadata', '--locked', '--offline', '--format-version', '1',
-                              '--filter-platform', host))
+                              '--filter-platform', host, *(['--features', 'sql-store'] if sql else [])))
     sections = ['NiceAPI · Rust build dependencies and notices',
                 'This inventory includes build and test dependencies for completeness.']
     license_pattern = re.compile(r'^(licen[cs]e|copying|notice|copyright|unlicense)', re.I)
@@ -90,7 +90,7 @@ def notices(host):
 
 def checksums(directory):
     names = sorted(f'NiceAPI-v{VERSION}-{t}' + ('.zip' if t.startswith('windows-') else '.tar.gz')
-                   for t in TARGETS)
+                   for t in (*TARGETS, 'linux-x64-sql'))
     lines = []
     for name in names:
         path = directory / name
@@ -101,7 +101,7 @@ def checksums(directory):
     print('SHA256SUMS ·', len(names), 'archives')
 
 
-def pack(out, target):
+def pack(out, target, sql=False):
     rust = run('rustc', '-vV')
     host = re.search(r'^host: (.+)$', rust, re.M)[1].strip()
     actual = target_name(host)
@@ -115,17 +115,23 @@ def pack(out, target):
     verify_binary(image, target)
     if VERSION not in run(str(binary.resolve()), '--version'):
         raise ValueError('Binary does not match manifest')
+    if ('--sql-import' in run(str(binary.resolve()), '--help')) != sql:
+        raise ValueError('Binary feature set differs from requested package')
     revision = run('git', 'rev-parse', 'HEAD')
     epoch = int(run('git', 'show', '-s', '--format=%ct', 'HEAD'))
     meta = {'product': 'NiceAPI', 'version': VERSION, 'target': target, 'commit': revision,
+            'features': ['sql-store'] if sql else [],
             'compiler': rust.splitlines()[0], 'host': host,
             'web': Path('web/dist/version').read_text(encoding='utf8').strip(),
             'sha256': sha256(image).hexdigest()}
     files = {name: image,
              'BUILD.json': (json.dumps(meta, indent=2) + '\n').encode('utf8'),
              'START.md': Path('scripts/rust/START.md').read_bytes(),
-             'NOTICES.txt': notices(host),
+             'NOTICES.txt': notices(host, sql),
              'openapi.json': Path('gateway/openapi.json').read_bytes()}
+    if sql:
+        files['CLUSTER.md'] = Path('docs/cluster.md').read_bytes()
+        target += '-sql'
     if windows:
         for title, arg in [('NiceAPI', ''), ('NiceAPI-Demo', ' --demo')]:
             files[title + '.cmd'] = (f'@echo off\r\nchcp 65001 >nul\r\nsetlocal\r\ncd /d "%~dp0"\r\n'
@@ -173,8 +179,9 @@ if __name__ == '__main__':
     cli.add_argument('--target', choices=sorted(TARGETS))
     cli.add_argument('--out', type=Path, default=Path('artifacts/rust-dist'))
     cli.add_argument('--checksums', action='store_true')
+    cli.add_argument('--sql', action='store_true')
     args = cli.parse_args()
     if args.checksums:
         checksums(args.out)
     else:
-        pack(args.out, args.target)
+        pack(args.out, args.target, args.sql)

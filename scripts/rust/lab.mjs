@@ -72,7 +72,7 @@ export async function launch(t, dir, extra = {}, args = [], executable = binary)
   onEnd(t, close)
   let out = ''
   const url = await new Promise((ok, fail) => {
-    const timer = setTimeout(() => fail(Error('startup timeout')), 20000)
+    const timer = setTimeout(() => fail(Error('startup timeout')), extra.NICEAPI_NODE_ROLE === 'standby' ? 65000 : 20000)
     proc.once('exit', () => {
       clearTimeout(timer)
       fail(Error('startup failed ' + stderr.slice(-350)))

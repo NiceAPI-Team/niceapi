@@ -1,0 +1,49 @@
+.epay-methods {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
+  gap: 10px;
+}
+.epay-methods label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 14px;
+  cursor: pointer;
+  border-radius: 11px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  transition:
+    background var(--tap),
+    border-color var(--tap),
+    color var(--tap);
+}
+.epay-methods input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--blue);
+}
+.epay-methods label:hover {
+  border-color: var(--blue);
+}
+.epay-methods label:has(:checked) {
+  background: color-mix(in srgb, var(--blue) 7%, var(--paper));
+  border-color: color-mix(in srgb, var(--blue) 45%, var(--paper));
+  color: var(--blue-ink);
+}
+.epay-tier {
+  padding: 12px 14px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.epay-tier .fin-tier-actions {
+  grid-column: 1 / -1;
+}
+@media (max-width: 530px) {
+  .epay-tier {
+    grid-template-columns: 1fr 1fr;
+  }
+  .epay-tier > :first-child {
+    grid-column: 1 / -1;
+  }
+}

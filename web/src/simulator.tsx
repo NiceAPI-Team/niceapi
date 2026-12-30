@@ -5,13 +5,23 @@ import { money, type Rate, qtyName } from './data'
 import { Overlay, Select, Hint, Row, Toggle } from './ui'
 import { Input } from './common'
 import { Signal } from './connect'
+import { evidenceName, evidenceDetail, type Evidence } from './condition-data'
+import { ConditionTrial } from './condition-trial'
 import { meterStart, UnitRate } from './unit-rate'
 import { PriceMatrix, rateTemplate } from './rate-grid'
 import { ConvertTrigger } from './price-convert-trigger'
 import { templateNames, extras, fees, batchLabel, examples, sources, serviceTiers } from './rate-options'
 
-type Line = { kind: string; quantity: number; amount: number; unit: string; factorBps?: number }
-type Result = { base: number; peak?: number; threshold: number | null; lines: Line[]; peakLines?: Line[] }
+type Line = Evidence & { quantity: number; amount: number; unit: string; factorBps?: number }
+type Result = {
+  base: number
+  peak?: number
+  reserve?: number | null
+  peakReserve?: number | null
+  threshold: number | null
+  lines: Line[]
+  peakLines?: Line[]
+}
 const primary = {
   total: '总输入（含缓存）',
   read: '其中缓存命中',
@@ -80,31 +90,33 @@ function makeUsage(values: Record<string, string>) {
 function Breakdown({ lines, session = false }: { lines: Line[]; session?: boolean }) {
   return (
     <div className="sim-lines">
-      {lines.map((l) => (
-        <div key={l.kind}>
+      {lines.map((l, i) => (
+        <div key={i}>
           <span>
-            {session && l.kind === 'request' ? '实时会话' : labels[l.kind] || l.kind}
+            {session && l.kind === 'request' ? '实时会话' : evidenceName(l) || labels[l.kind] || l.kind}
             <small>
-              {l.kind === 'minimum'
-                ? '按整笔费用计算'
-                : l.quantity.toLocaleString() +
-                  ' × $' +
-                  l.unit +
-                  (l.kind === 'audioSecond'
-                    ? ' / 60'
-                    : l.kind === 'character'
-                      ? ' / 百万字符'
-                      : ['image', 'second'].includes(l.kind)
-                        ? ''
-                        : l.kind in fees || l.kind === 'request'
-                          ? session && l.kind === 'request'
-                            ? ' / 会话'
-                            : ' / 次'
-                          : ' / 百万') +
-                  (l.factorBps ? ' × ' + l.factorBps / 100 + '%' : '')}
+              {l.kind === 'condition'
+                ? evidenceDetail(l)
+                : l.kind === 'minimum'
+                  ? '按整笔费用计算'
+                  : l.quantity.toLocaleString() +
+                    ' × $' +
+                    l.unit +
+                    (l.kind === 'audioSecond'
+                      ? ' / 60'
+                      : l.kind === 'character'
+                        ? ' / 百万字符'
+                        : ['image', 'second'].includes(l.kind)
+                          ? ''
+                          : l.kind in fees || l.kind === 'request'
+                            ? session && l.kind === 'request'
+                              ? ' / 会话'
+                              : ' / 次'
+                            : ' / 百万') +
+                    (l.factorBps ? ' × ' + l.factorBps / 100 + '%' : '')}
             </small>
           </span>
-          <b>{money(l.amount, 9)}</b>
+          <b>{l.kind === 'condition' && l.unit === '0' ? '已匹配' : money(l.amount, 9)}</b>
         </div>
       ))}
       {!lines.length && <small>输入用量后显示各项小计。</small>}
@@ -232,7 +244,9 @@ export function Simulator({
             value={id}
             onChange={reset}
             options={{
-              ...(initial ? { converted: '本次换算 · 建议售价' } : {}),
+              ...(initial
+                ? { converted: initial.conditions ? '条件计费 · 当前草稿' : '本次换算 · 建议售价' }
+                : {}),
               ...templateNames,
               duration: '语音识别 · 时长示例',
               speech: '语音合成 · 字符示例',
@@ -302,7 +316,11 @@ export function Simulator({
               ) : units[id] ? (
                 '示例价，可在下方修改'
               ) : id === 'converted' ? (
-                '本次换算的建议售价'
+                initial?.conditions ? (
+                  '当前草稿 · 不发布'
+                ) : (
+                  '本次换算的建议售价'
+                )
               ) : cards[id] ? (
                 '当前模型售价'
               ) : (
@@ -325,6 +343,14 @@ export function Simulator({
                         : '按单次请求计费'}
             </span>
           </div>
+        )}
+        {rate.conditions && (
+          <ConditionTrial
+            rules={rate.conditions}
+            lines={showPeak ? result?.peakLines : result?.lines}
+            reserve={showPeak ? result?.peakReserve : result?.reserve}
+            change={set}
+          />
         )}
         {physical && (
           <div className="sim-fields">

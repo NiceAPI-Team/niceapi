@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   Check,
   UserPlus,
+  FileInput,
   Clock3,
   UsersRound,
   Layers3,
@@ -38,6 +39,7 @@ import {
 import { Input, Form, LoadState } from './common'
 import { Signal } from './connect'
 import { tilt } from './visual'
+const MemberImport = lazy(() => import('./identity-members'))
 const PolicyPanel = lazy(() => import('./identity-policies'))
 export type Policy = {
   id: string
@@ -169,7 +171,8 @@ function AccessBar({ info }: { info: Overview }) {
   )
 }
 export default function IdentityHub({ children }: { children: ReactNode }) {
-  const { epoch, target, workspace, reload: refresh, note } = useSite()
+  const { epoch, target, workspace, reload: refresh, note, s } = useSite()
+  const [importing, setImporting] = useState(false)
   const { data, error, reload } = useLoad<Overview>('identity/overview', epoch)
   const tab = accountTabs.find(([id]) => id === target)?.[0] || 'members'
   const pending = data?.queue.filter((r) => r.status === 'pending').length || 0
@@ -188,6 +191,12 @@ export default function IdentityHub({ children }: { children: ReactNode }) {
             {id === 'queue' && !!pending && <b>{pending}</b>}
           </button>
         ))}
+        {tab === 'members' && data && !s.demo && (
+          <button type="button" className="members-launch" onClick={() => setImporting(true)}>
+            <FileInput size={15} />
+            迁入成员
+          </button>
+        )}
         <IconBtn
           label="刷新账号信息"
           icon={RefreshCw}
@@ -201,6 +210,11 @@ export default function IdentityHub({ children }: { children: ReactNode }) {
       {tab === 'members' ? (
         <>
           {data && <AccessBar info={data} />}
+          {importing && data && (
+            <Suspense fallback={<LoadState />}>
+              <MemberImport data={data} close={() => setImporting(false)} />
+            </Suspense>
+          )}
           {error && <Hint tone="orange">{error}</Hint>}
           {children}
         </>

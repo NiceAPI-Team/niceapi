@@ -5,6 +5,7 @@ import { useSite, api, useAction, useLoad } from './brain'
 import { Ledger, Status } from './summary'
 import { Input, Form, LoadState } from './common'
 import { extras, fees } from './rate-options'
+import { evidenceName, evidenceDetail, type Evidence } from './condition-data'
 import { money, number, options, stamp, decimal, type Log, type Rate } from './data'
 import {
   PageTitle,
@@ -20,7 +21,7 @@ import {
   CopyButton,
   Hint,
 } from './ui'
-type Line = {
+type Line = Evidence & {
   observed?: number
   basis?: number
   factorBps?: number
@@ -471,21 +472,33 @@ export function Receipt() {
               key={i}
               k={
                 <span>
-                  {kinds[l.kind] || l.kind} {l.spec}
-                  <small className="live-clip">
+                  {evidenceName(l) || kinds[l.kind] || l.kind} {l.spec}
+                  <small className={l.kind === 'condition' ? 'rule-evidence' : 'live-clip'}>
                     {l.observed != null && l.observed !== l.quantity
                       ? '实际 ' + number(l.observed) + '，计费 '
                       : ''}
-                    {l.kind === 'minimum' ? '最低 $' + l.unit : number(l.quantity) + ' × $' + l.unit}
+                    {l.kind === 'condition'
+                      ? evidenceDetail(l)
+                      : l.kind === 'minimum'
+                        ? '最低 $' + l.unit
+                        : number(l.quantity) + ' × $' + l.unit}
                     {l.basis && l.basis > 1 ? ' / ' + number(l.basis) : ''}
-                    {['input', 'output', 'write', 'read', 'write1h', ...Object.keys(extras)].includes(l.kind)
+                    {[
+                      'input',
+                      'output',
+                      'write',
+                      'read',
+                      'write1h',
+                      'progressive',
+                      ...Object.keys(extras),
+                    ].includes(l.kind)
                       ? ' / 百万 tokens'
                       : ''}
                     {l.factorBps ? ' × ' + l.factorBps / 100 + '%' : ''}
                   </small>
                 </span>
               }
-              v={money(l.amount, 9)}
+              v={l.kind === 'condition' && l.unit === '0' ? '已匹配' : money(l.amount, 9)}
             />
           ))}
           {!!r.receipt?.uncovered && (

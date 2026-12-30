@@ -106,3 +106,65 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+  shared:
+    name: PostgreSQL and MySQL · Linux x64
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: local_pg
+          POSTGRES_DB: niceapi
+        ports:
+          - 127.0.0.1:15432:5432
+        options: --health-cmd "pg_isready -U ci -d niceapi" --health-interval 5s --health-timeout 5s --health-retries 15
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+          MYSQL_USER: ci
+          MYSQL_PASSWORD: local_my
+          MYSQL_DATABASE: niceapi
+        ports:
+          - 127.0.0.1:13306:3306
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build and check the optional SQL variant
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --component clippy --no-self-update
+          rustup override set stable
+          npm ci --prefix web --no-audit --no-fund
+          npm run build --prefix web
+          cargo clippy --locked --all-targets --features sql-store -- -D warnings
+          cargo test --locked --features sql-store cluster::
+          cargo build --locked --release --features sql-store
+      - name: Verify multi-node settlement, failover and migration
+        env:
+          NICEAPI_BIN: target/release/niceapi
+        run: |
+          set -euo pipefail
+          NICEAPI_TEST_SQL='postgres://ci:local_pg@127.0.0.1:15432/niceapi?sslmode=disable' NICEAPI_TEST_FAILOVER=1 node --test scripts/rust/cluster.mjs
+          NICEAPI_TEST_SQL='mysql://ci:local_my@127.0.0.1:13306/niceapi?ssl-mode=disabled' node --test scripts/rust/cluster.mjs
+      - name: Verify the SQL distribution
+        if: inputs.portable
+        run: python3 scripts/rust/package.py --target linux-x64 --sql
+      - name: Retain the tested SQL archive
+        if: inputs.portable
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: niceapi-linux-x64-sql
+          path: artifacts/rust-dist/NiceAPI-v*-sql.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

@@ -286,7 +286,12 @@ pub fn report(db: &Store, app: &App) -> Result<V> {
     let drafts = db.scalar("SELECT count(*) FROM model_drafts", [])?;
     audit.check(drafts > 0, "drafts");
     let mode: String = db.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+    #[cfg(feature = "sql-store")]
+    let shared = !db.database_status.borrow().is_null();
+    #[cfg(not(feature = "sql-store"))]
+    let shared = false;
     let journal = match mode.as_str() {
+        _ if shared => "shared",
         "wal" => "wal",
         "memory" => "memory",
         _ => "other",
@@ -297,7 +302,7 @@ pub fn report(db: &Store, app: &App) -> Result<V> {
         .scalar("PRAGMA page_count", [])?
         .saturating_mul(db.scalar("PRAGMA page_size", [])?);
     audit.check(
-        !foreign_keys || (!app.cfg.demo && journal != "wal"),
+        !foreign_keys || (!app.cfg.demo && !shared && journal != "wal"),
         "storage",
     );
     let alerts = app.alerts.healthy();

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ConditionSummary } from './condition-summary'
 import { Clock3, Sunrise, Moon } from 'lucide-react'
 import { batchLabel, extras, fees, tiers, tierText, type Extra, type Fee } from './rate-options'
 import { fmt, type Rate, type Schedule, type PriceWindow } from './data'
@@ -120,9 +121,18 @@ export function OtherRates({ rate: r }: { rate: Rate }) {
           <b>{fmt(v.extra![k] || 0)}</b>
         </p>
       ))
-  if (!r.fees && !r.batch && !r.serviceBps && (!r.extra || r.schedule) && (!r.tier || r.schedule)) return null
+  if (
+    !r.conditions &&
+    !r.fees &&
+    !r.batch &&
+    !r.serviceBps &&
+    (!r.extra || r.schedule) &&
+    (!r.tier || r.schedule)
+  )
+    return null
   return (
     <div className="rate-details">
+      {r.conditions && <ConditionSummary rules={r.conditions} />}
       {!r.schedule && details(r)}
       {!r.schedule &&
         tiers(r).map((t) => (

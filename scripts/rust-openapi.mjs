@@ -101,8 +101,63 @@ const rule = {
 }
 rate.properties.mode.enum.push('metered')
 const quantity = { type: 'integer', minimum: 1, maximum: 1000000 }
+const metric = {
+  type: 'string',
+  enum: ['total', 'input', 'read', 'write', 'write1h', 'output', 'reasoning', 'tokens'],
+}
+const conditionalRates = {
+  type: 'object',
+  additionalProperties: false,
+  minProperties: 1,
+  properties: {
+    input: dollars,
+    read: dollars,
+    write: dollars,
+    write1h: dollars,
+    output: dollars,
+    ...extra.properties,
+  },
+}
+const conditionBranch = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['name', 'when'],
+  anyOf: [{ required: ['rates'] }, { required: ['fee'] }, { required: ['bands'] }],
+  properties: {
+    name: { ...text, maxLength: 28 },
+    when: {
+      type: 'array',
+      maxItems: 4,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['metric', 'op', 'value'],
+        properties: { metric, op: { type: 'string', enum: ['gt', 'gte', 'lt', 'lte', 'eq'] }, value: count },
+      },
+    },
+    rates: conditionalRates,
+    fee: dollars,
+    bands: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 6,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['metric', 'after', 'unit'],
+        properties: { metric, after: count, through: count, unit: dollars },
+      },
+    },
+  },
+}
 Object.assign(rate.properties, {
   agreement,
+  conditions: {
+    type: 'array',
+    maxItems: 8,
+    items: conditionBranch,
+    description: '按顺序匹配首个满足所有条件的分支。指定项目覆盖基础单价，附加费和区间加收另计。',
+  },
   step: quantity,
   minQuantity: quantity,
   maxQuantity: quantity,
@@ -525,6 +580,59 @@ nativeOperation(
   },
   { type: 'object', required: ['title', 'content'], properties: { title: text, content: text } },
 )
+schemas.Video.properties.resolution.enum.push('native')
+const jobCreated = {
+  type: 'object',
+  required: ['code', 'result', 'request_id'],
+  properties: { code: { const: 1 }, result: text, request_id: text, description: text },
+}
+nativeOperation(
+  '/mj/submit/imagine',
+  'mjImagine',
+  '提交绘图任务',
+  '默认公开模型名为 midjourney。支持 Authorization Bearer 或 mj-api-secret，异步完成后结算。',
+  {
+    type: 'object',
+    required: ['prompt'],
+    additionalProperties: false,
+    properties: { model: text, prompt: { type: 'string', minLength: 1, maxLength: 4000 } },
+  },
+  jobCreated,
+)
+nativeOperation(
+  '/mj/submit/change',
+  'mjChange',
+  '放大、变体或重绘',
+  '需要同一项目、密钥、模型及原任务网关。放大和变体需指定图片序号，重绘省略序号。',
+  {
+    type: 'object',
+    required: ['taskId', 'action'],
+    additionalProperties: false,
+    properties: {
+      model: text,
+      taskId: text,
+      action: { enum: ['UPSCALE', 'VARIATION', 'REROLL'] },
+      index: { type: 'integer', minimum: 1, maximum: 4 },
+    },
+  },
+  jobCreated,
+)
+const fetchImage = structuredClone(spec.paths['/v1/video/tasks/{id}'].get)
+fetchImage.operationId = 'mjFetch'
+fetchImage.summary = '查询绘图任务'
+fetchImage.description = '仅接受当前密钥的网关任务号。成功后可在 24 小时内查询图片地址。'
+fetchImage.responses[200].content['application/json'].schema = {
+  type: 'object',
+  required: ['id', 'status', 'request_id'],
+  properties: {
+    id: text,
+    action: text,
+    status: { enum: ['SUBMITTED', 'IN_PROGRESS', 'SUCCESS', 'FAILURE', 'REVIEW'] },
+    imageUrl: text,
+    request_id: text,
+  },
+}
+spec.paths['/mj/task/{id}/fetch'] = { get: fetchImage }
 const out = new URL('../gateway/openapi.json', import.meta.url)
 const body = JSON.stringify(spec) + '\n'
 if (process.argv.includes('--check')) {

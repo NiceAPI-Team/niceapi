@@ -82,6 +82,8 @@ pub fn write(db: &Store, s: &Session, p: &str, d: &V) -> Result<V> {
 
 #[path = "finance_creem.rs"]
 pub mod creem;
+#[path = "finance_epay.rs"]
+pub mod epay;
 #[path = "finance_verify.rs"]
 mod ledger_checks;
 pub use ledger_checks::verify;
@@ -164,19 +166,32 @@ fn orders(db: &Store, s: &Session, q: &Query) -> Result<V> {
     }
     let method = field(q, "method");
     if let Some(value) = method {
-        choice(value, &["manual", "test", "stripe", "creem", "creem_test"])?;
+        choice(
+            value,
+            &[
+                "manual",
+                "test",
+                "stripe",
+                "creem",
+                "creem_test",
+                "epay",
+                "epay_test",
+            ],
+        )?;
     }
     let term = search(q)?;
     let order = field(q, "id");
     let page = integer(q, "page", 1, 100000)?;
     let period = crate::filters::period(q, db.zone, now(), "all")?;
     let mut rows=db.all("SELECT d.id,d.project,d.applicant,u.name applicantName,d.created,d.updated,d.amount,d.method,d.status,d.note,d.decision,
- c.price,c.currency,c.credit,c.bonus,c.paid,c.paid_currency paidCurrency,c.state AS checkoutState,(d.remote IS NOT NULL) AS 'hasCheckout:bool',
+ coalesce(c.price,e.value->>'price') price,CASE WHEN e.key IS NULL THEN c.currency ELSE 'CNY' END currency,
+ coalesce(c.credit,e.value->>'credit') credit,coalesce(c.bonus,e.value->>'bonus') bonus,
+ e.value->>'payType' payType,e.value->>'issue' epayIssue,e.value->>'refund' epayRefund,c.paid,c.paid_currency paidCurrency,c.state AS checkoutState,(d.remote IS NOT NULL) AS 'hasCheckout:bool',
  (d.status='review' AND EXISTS(SELECT 1 FROM config WHERE key='backup:payment:'||d.id)) AS 'recovery:bool',
- (SELECT count(*) FROM finance_creem_cases f WHERE f.deposit=d.id AND f.status='open') openCases
- FROM deposits d JOIN users u ON u.id=d.applicant JOIN projects p ON d.project=p.id LEFT JOIN finance_creem_orders c ON c.deposit=d.id
+ (SELECT count(*) FROM finance_creem_cases f WHERE f.deposit=d.id AND f.status='open')+coalesce(e.value->>'caseOpen',0) openCases
+ FROM deposits d JOIN users u ON u.id=d.applicant JOIN projects p ON d.project=p.id LEFT JOIN finance_creem_orders c ON c.deposit=d.id LEFT JOIN config e ON e.key='epay:order:'||d.id
  WHERE (?1 IS NULL OR d.project=?1) AND (?2 IS NULL OR d.applicant=?2)
- AND (?3 IS NULL OR d.status=?3 OR (?3='recovery' AND d.status='review' AND EXISTS(SELECT 1 FROM config WHERE key='backup:payment:'||d.id)) OR (?3='open' AND (d.status IN ('pending','review') OR EXISTS(SELECT 1 FROM finance_creem_cases f WHERE f.deposit=d.id AND f.status='open'))))
+ AND (?3 IS NULL OR d.status=?3 OR (?3='recovery' AND d.status='review' AND EXISTS(SELECT 1 FROM config WHERE key='backup:payment:'||d.id)) OR (?3='open' AND (e.value->>'caseOpen'=1 OR d.status IN ('pending','review') OR EXISTS(SELECT 1 FROM finance_creem_cases f WHERE f.deposit=d.id AND f.status='open'))))
  AND (?4 IS NULL OR d.method=?4)
  AND (?5 IS NULL OR instr(lower(d.id||' '||u.name||' '||p.name||' '||d.note),lower(?5))>0)
  AND (?6 IS NULL OR d.id=?6) AND d.created>=?7 AND d.created<?8
@@ -187,7 +202,7 @@ fn orders(db: &Store, s: &Session, q: &Query) -> Result<V> {
     if s.is_admin()
         && let Some(order) = order
         && let Some(row) = rows.first_mut()
-        && !row["price"].is_null()
+        && matches!(row["method"].as_str(), Some("creem" | "creem_test"))
     {
         row["cases"]=json!(db.all("SELECT id,kind,created,amount,currency,remote,status,reviewed,decision FROM finance_creem_cases WHERE deposit=? ORDER BY status='open' DESC,created DESC LIMIT 50",[order])?);
         row["merchantOrder"] = db
@@ -342,6 +357,10 @@ fn response(db: &Store, p: &str, rid: &str, status: &str, repeated: bool) -> Res
     Ok(result)
 }
 pub fn adjust(db: &Store, s: &Session, d: &V) -> Result<V> {
+    adjust_with_review(db, s, d, false)
+}
+/// A bulk credit can tighten the review threshold. Clients cannot relax it.
+pub(crate) fn adjust_with_review(db: &Store, s: &Session, d: &V, batch_review: bool) -> Result<V> {
     s.admin()?;
     let p = text(d, "project", 128)?;
     let amount = positive(&d["amount"])?;
@@ -362,7 +381,7 @@ pub fn adjust(db: &Store, s: &Session, d: &V) -> Result<V> {
     if d.get("policyVersion").is_some() && d["policyVersion"] != rule["version"] {
         return Err(Error::conflict());
     }
-    let review = rule["threshold"].as_i64().is_some_and(|v| amount >= v);
+    let review = batch_review || rule["threshold"].as_i64().is_some_and(|v| amount >= v);
     if review && intent.is_none() {
         return Err(Error::invalid("双人复核需要一次性操作标识，请更新客户端"));
     }

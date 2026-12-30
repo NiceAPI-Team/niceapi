@@ -10,6 +10,73 @@ use reqwest::{RequestBuilder, header::HeaderValue};
 use serde_json::Value as V;
 use url::Url;
 
+#[path = "extensions_vertex.rs"]
+pub mod vertex;
+
+pub fn app(profile: &str) -> bool {
+    matches!(profile, "dify" | "coze")
+}
+pub fn via_chat(profile: &str) -> bool {
+    app(profile) || profile == "bedrock"
+}
+pub fn vertex(profile: &str) -> bool {
+    matches!(profile, "vertex" | "vertex-sa")
+}
+fn bedrock_host(host: &str) -> bool {
+    let Some(region) = host
+        .strip_prefix("bedrock-runtime.")
+        .and_then(|v| v.strip_suffix(".amazonaws.com"))
+    else {
+        return false;
+    };
+    let parts = region.split('-').collect::<Vec<_>>();
+    (3..=4).contains(&parts.len())
+        && parts[0].len() == 2
+        && parts[..parts.len() - 1]
+            .iter()
+            .all(|s| !s.is_empty() && s.len() <= 12 && s.bytes().all(|b| b.is_ascii_lowercase()))
+        && parts
+            .last()
+            .is_some_and(|s| s.len() == 1 && s.as_bytes()[0].is_ascii_digit())
+}
+
+pub fn validate_key(profile: &str, raw: &str) -> Result<()> {
+    if profile == "vertex-sa" {
+        return vertex::validate(raw);
+    }
+    if !raw.bytes().all(|b| b.is_ascii_graphic())
+        || raw.starts_with('{') && (vertex(profile) || via_chat(profile))
+    {
+        return Err(Error::invalid(
+            "请填写正确的上游凭据，不附加 Bearer 前缀或 JSON 外壳",
+        ));
+    }
+    Ok(())
+}
+
+// Apps choose a private prompt, tools and generation limits. A token ceiling
+// derived from the caller's text would not cover this hidden work.
+pub fn validate_billing(profile: &str, rate: &V, cost: &V, dialect: &str) -> Result<()> {
+    if via_chat(profile) && dialect == "responses" {
+        return Err(Error::invalid(
+            "该渠道通过 Chat Completions 适配，不能指定 Responses 上游",
+        ));
+    }
+    if app(profile)
+        && [rate, cost].iter().any(|r| {
+            !r.is_null()
+                && (!matches!(r["mode"].as_str(), Some("request" | "free"))
+                    || !r["fees"].is_null()
+                    || !r["serviceBps"].is_null())
+        })
+    {
+        return Err(Error::invalid(
+            "Dify / Coze 的提示词与输出上限由应用控制，请在销售和采购侧都选择按次或免费，移除附加费与服务档",
+        ));
+    }
+    Ok(())
+}
+
 pub struct Endpoint<'a> {
     base: &'a str,
     provider: &'a str,
@@ -66,6 +133,55 @@ impl<'a> Endpoint<'a> {
         let host = url.host_str().unwrap_or("");
         let cloud = url.scheme() == "https" && url.port().is_none();
         match profile {
+            "vertex" | "vertex-sa" => {
+                if provider != "gemini" || !cloud || !vertex::origin(host, url.path()) {
+                    return Err(Error::invalid(
+                        "请填写 Vertex AI 官方地址，项目、地区与 publishers/google 路径需匹配",
+                    ));
+                }
+            }
+            "bedrock" => {
+                if provider != "openai" || !cloud || !bedrock_host(host) || url.path() != "/" {
+                    return Err(Error::invalid(
+                        "Bedrock 需要对应区域的官方 HTTPS 运行时根地址",
+                    ));
+                }
+            }
+            "mj" => {
+                let local = matches!(url.host(),Some(url::Host::Ipv4(ip)) if ip.is_loopback())
+                    || matches!(url.host(),Some(url::Host::Ipv6(ip)) if ip.is_loopback());
+                if provider != "openai"
+                    || !url.path().ends_with("/mj")
+                    || !(url.scheme() == "https" || local && net.approved_origin(&url))
+                {
+                    return Err(Error::invalid("MJ 任务网关请填写以 /mj 结尾的 HTTPS 地址"));
+                }
+            }
+            "fal-kling" if provider == "openai" && base == crate::jobs::vendors::FAL => (),
+            "coze" => {
+                if provider != "openai"
+                    || !cloud
+                    || !matches!(host, "api.coze.com" | "api.coze.cn")
+                    || url.path() != "/v3"
+                {
+                    return Err(Error::invalid(
+                        "扣子请使用 https://api.coze.cn/v3 或 https://api.coze.com/v3",
+                    ));
+                }
+            }
+            "dify" => {
+                let local = matches!(url.host(),Some(url::Host::Ipv4(ip)) if ip.is_loopback())
+                    || matches!(url.host(),Some(url::Host::Ipv6(ip)) if ip.is_loopback());
+                let approved = net.approved_origin(&url) && (url.scheme() == "https" || local);
+                if provider != "openai"
+                    || url.path() != "/v1"
+                    || !(cloud && host == "api.dify.ai" || approved)
+                {
+                    return Err(Error::invalid(
+                        "Dify 请使用 https://api.dify.ai/v1 或在 NICEAPI_ALLOW_ORIGINS 明确批准的 HTTPS / 本机环回服务，路径限定 /v1",
+                    ));
+                }
+            }
             "azure" | "azure-entra" => {
                 if provider != "openai" || !cloud || !azure_host(host) || url.path() != "/openai/v1"
                 {
@@ -146,7 +262,11 @@ impl<'a> Endpoint<'a> {
         };
         Ok(match self.profile {
             "azure" => req.header("api-key", sensitive(key)?),
-            "azure-entra" | "openrouter" => req.bearer_auth(key),
+            "azure-entra" | "openrouter" | "vertex" | "bedrock" | "dify" | "coze" => {
+                req.bearer_auth(key)
+            }
+            // Service-account JSON must never be a bearer credential.
+            "vertex-sa" => return Err(Error::internal()),
             "gemini-oauth" => req
                 .bearer_auth(key)
                 .header("x-goog-user-project", sensitive(self.quota_project)?),
@@ -162,7 +282,39 @@ impl<'a> Endpoint<'a> {
         Ok(())
     }
 }
+pub fn check_inventory(profile: &str) -> Result<()> {
+    if matches!(
+        profile,
+        "vertex" | "vertex-sa" | "bedrock" | "dify" | "coze" | "mj" | "fal-kling"
+    ) {
+        return Err(Error::new(
+            400,
+            "manual_upstream",
+            "此渠道需在模型与定价中手填上游 ID，不使用模型目录。请保存后在检测台验证。",
+        ));
+    }
+    Ok(())
+}
+
 pub fn validate_lane(profile: &str, kind: &str, upstream: &str) -> Result<()> {
+    if kind == "mj" || profile == "mj" {
+        return if profile == "mj" && kind == "mj" && upstream == "midjourney" {
+            Ok(())
+        } else {
+            Err(Error::invalid(
+                "MJ 任务渠道仅用于 MJ 模型，上游 ID 固定为 midjourney",
+            ))
+        };
+    }
+    if profile == "fal-kling" {
+        return if kind == "video" && upstream == "kling-2.6-pro" {
+            Ok(())
+        } else {
+            Err(Error::invalid(
+                "可灵 2.6 文生视频使用 video 类型，上游 ID 固定为 kling-2.6-pro",
+            ))
+        };
+    }
     if profile.is_empty() {
         return Ok(());
     }
@@ -174,6 +326,34 @@ pub fn validate_lane(profile: &str, kind: &str, upstream: &str) -> Result<()> {
         return Err(Error::invalid(
             "Azure 上游模型请填写该资源所用的部署名称，勿填完整地址",
         ));
+    }
+    if (via_chat(profile) || vertex(profile)) && kind != "chat" {
+        return Err(Error::invalid("此渠道仅支持对话模型，请另外配置其他接口"));
+    }
+    let plain = |s: &str| {
+        s.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    };
+    match profile {
+        "coze"
+            if !(5..=32).contains(&upstream.len())
+                || !upstream.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            return Err(Error::invalid("扣子请填写 5 至 32 位数字的智能体 ID"));
+        }
+        "dify" if upstream != "app" => {
+            return Err(Error::invalid("Dify 应用由渠道密钥绑定，上游名固定为 app"));
+        }
+        "vertex" | "vertex-sa" if !plain(upstream) => {
+            return Err(Error::invalid("Vertex 请只填写 Google 模型 ID"));
+        }
+        "bedrock" if upstream.matches(':').count() > 1 || !upstream.split(':').all(plain) => {
+            return Err(Error::invalid(
+                "请填写 Bedrock 基础模型或推理配置文件 ID，不支持 ARN 或资源路径",
+            ));
+        }
+        _ => {}
     }
     // Asynchronous video status requests use a different vendor API.
     if kind == "video" {

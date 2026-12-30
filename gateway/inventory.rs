@@ -116,6 +116,7 @@ fn load(db: &Store, id: &str, version: i64) -> Result<Source> {
     })
 }
 async fn fetch(app: &App, src: &Source) -> Result<BTreeSet<String>> {
+    crate::adapter::endpoint::check_inventory(&src.profile)?;
     let endpoint = adapter::endpoint::Endpoint::bind(
         &app.net,
         &src.provider,

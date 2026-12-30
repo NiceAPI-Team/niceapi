@@ -1,0 +1,462 @@
+/* Scoped operational roles and the separate, browser-bound work area. */
+.perm-console {
+  min-width: 0;
+}
+.perm-layout {
+  display: grid;
+  grid-template-columns: minmax(218px, 0.85fr) minmax(0, 2.55fr);
+  gap: 18px;
+  align-items: start;
+}
+.perm-side {
+  min-width: 0;
+  display: grid;
+  gap: 14px;
+}
+.perm-tabs,
+.perm-tabs > span,
+.perm-links button,
+.perm-scope > div,
+.perm-check,
+.perm-guide,
+.perm-buttons,
+.perm-who,
+.perm-more,
+.perm-note,
+.perm-title,
+.perm-area-tabs,
+.perm-area-tabs button,
+.perm-capabilities,
+.perm-job,
+.perm-summary > div:first-child,
+.perm-prices > div,
+.perm-project-list label,
+.perm-filter {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.perm-tabs,
+.perm-guide,
+.perm-job,
+.perm-prices > div {
+  justify-content: space-between;
+}
+.perm-tabs,
+.perm-buttons,
+.perm-guide,
+.perm-more,
+.perm-note,
+.perm-area-tabs,
+.perm-capabilities,
+.perm-job,
+.perm-summary > div:first-child,
+.perm-prices > div,
+.perm-filter {
+  flex-wrap: wrap;
+}
+.perm-tabs > span,
+.perm-side small,
+.perm-scope small,
+.perm-guide,
+.perm-links > p,
+.perm-table small,
+.perm-note,
+.perm-summary small,
+.perm-project-list small,
+.perm-buttons small {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--quiet);
+}
+.perm-links {
+  padding: 0 12px 12px;
+  display: grid;
+  gap: 4px;
+  max-height: 49vh;
+  overflow: auto;
+}
+.perm-links button,
+.perm-area-tabs button {
+  color: var(--copy);
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 10px 12px;
+  transition:
+    color var(--tap),
+    background var(--tap),
+    border-color var(--tap);
+}
+.perm-links button > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.perm-links > p {
+  margin: 0 8px 5px;
+}
+.perm-links button:hover,
+.perm-area-tabs button:hover,
+.perm-check:hover,
+.perm-project-list label:hover {
+  background: var(--wash);
+}
+.perm-links button[aria-pressed='true'],
+.perm-area-tabs button[aria-pressed='true'] {
+  color: var(--blue-ink);
+  border-color: var(--blue-br);
+  background: var(--blue-low);
+  font-weight: 600;
+}
+.perm-links button[aria-pressed='true'] > svg:first-child {
+  color: var(--blue);
+}
+.perm-links button[aria-pressed='true'] small {
+  color: var(--copy);
+}
+.perm-matrix {
+  min-width: 0;
+}
+.perm-matrix > .live-form {
+  padding: 0 clamp(14px, 1.6vw, 24px) 20px;
+  gap: 14px;
+}
+.perm-fields,
+.perm-two {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+}
+.perm-grid {
+  border: 1px solid var(--stroke);
+  border-radius: 13px;
+  overflow: hidden;
+}
+.perm-head,
+.perm-scope {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) clamp(58px, 6.8vw, 95px) clamp(108px, 10vw, 145px);
+  gap: 6px;
+  padding: 9px 14px;
+}
+.perm-head {
+  background: var(--wash);
+  color: var(--quiet);
+  font-size: 12px;
+  text-align: center;
+}
+.perm-head b:first-child {
+  text-align: left;
+}
+.perm-scope {
+  border-top: 1px solid var(--stroke);
+  font-size: 13px;
+}
+.perm-scope > div {
+  align-items: flex-start;
+  min-width: 0;
+}
+.perm-scope > div > svg {
+  margin-top: 2px;
+  flex: none;
+  color: var(--quiet);
+}
+.perm-scope.is-on > div > svg {
+  color: var(--blue);
+}
+.perm-scope small,
+.perm-links small,
+.perm-table small,
+.perm-summary small {
+  display: block;
+  margin-top: 3px;
+}
+.perm-scope > small {
+  text-align: center;
+}
+.perm-check {
+  color: var(--copy);
+  font-size: 12px;
+  min-height: 36px;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 8px;
+  transition:
+    background var(--tap),
+    color var(--tap);
+}
+.perm-check i {
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  transition:
+    background var(--tap),
+    border-color var(--tap);
+}
+.perm-check[aria-checked='true'] {
+  color: var(--blue-ink);
+  font-weight: 600;
+}
+.perm-check[aria-checked='true'] i {
+  border-color: var(--blue);
+  background: var(--blue);
+  color: white;
+}
+.perm-check:focus-visible,
+.perm-area-tabs button:focus-visible,
+.perm-links button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+.perm-guide b,
+.perm-note svg,
+.perm-tabs > span svg {
+  color: var(--blue-ink);
+}
+.perm-buttons {
+  justify-content: flex-end;
+  gap: 6px;
+}
+.perm-filter {
+  padding: 0 22px 16px;
+  justify-content: space-between;
+}
+.perm-filter .find-bar {
+  width: min(100%, 360px);
+}
+.perm-filter .pick-trigger {
+  width: 145px;
+}
+.perm-table-wrap {
+  overflow: auto;
+}
+.perm-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13px;
+  min-width: 675px;
+}
+.perm-table th,
+.perm-table td {
+  padding: 14px 18px;
+  border-top: 1px solid var(--stroke);
+  vertical-align: middle;
+  max-width: 310px;
+  overflow-wrap: anywhere;
+}
+.perm-table th {
+  font-size: 12px;
+  padding-block: 10px;
+  background: var(--wash);
+  color: var(--quiet);
+}
+.perm-table tbody tr:hover {
+  background: var(--wash);
+}
+.perm-members th:last-child {
+  text-align: right;
+}
+.perm-elide {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 195px;
+}
+.perm-project-list {
+  display: grid;
+  max-height: 168px;
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--stroke);
+  border-radius: 11px;
+  margin-top: 5px;
+}
+.perm-project-list label {
+  padding: 8px 9px;
+  cursor: pointer;
+  font-size: 13px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.perm-project-list input[type='checkbox'] {
+  appearance: auto;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  accent-color: var(--blue);
+}
+.perm-project-list small {
+  margin-left: auto;
+}
+.perm-more {
+  justify-content: center;
+  font-size: 13px;
+  padding: 15px;
+  gap: 12px;
+}
+.perm-note {
+  gap: 6px;
+}
+.perm-gate {
+  width: min(540px, 100%);
+  margin: clamp(12px, 5vh, 55px) auto;
+  overflow: hidden;
+}
+.perm-gate-art {
+  position: relative;
+  height: 135px;
+  overflow: hidden;
+  background: var(--blue-low);
+}
+.perm-gate-art img {
+  object-fit: cover;
+  width: 100%;
+  height: 100%;
+}
+.perm-gate > .stack {
+  padding: clamp(20px, 3vw, 34px);
+}
+.perm-gate h1 {
+  margin: 9px 0;
+  font-size: 24px;
+  font-weight: 680;
+  letter-spacing: -0.025em;
+}
+.perm-gate p {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--copy);
+  margin: 0;
+}
+.perm-gate .live-submit > * {
+  width: 100%;
+}
+.perm-area-tabs {
+  gap: 7px;
+}
+.perm-area-tabs button {
+  border-color: var(--stroke);
+  padding: 8px 12px;
+}
+.perm-scope-hint {
+  margin: 0 22px 15px;
+}
+.perm-job {
+  padding: 16px 22px;
+  border-top: 1px solid var(--stroke);
+}
+.perm-job:hover {
+  background: var(--wash);
+}
+.perm-summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.perm-job > .perm-summary {
+  flex: 1 1 260px;
+}
+.perm-summary p {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--copy);
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+}
+.perm-prices {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--copy);
+  margin-top: 8px;
+  max-width: 520px;
+}
+.perm-prices span {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 1060px) {
+  .perm-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .perm-side {
+    grid-template-columns: repeat(auto-fit, minmax(min(265px, 100%), 1fr));
+    align-items: start;
+  }
+  .perm-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 195px;
+  }
+  .perm-links button {
+    padding: 8px 10px;
+    border-color: var(--stroke);
+  }
+}
+@media (max-width: 630px) {
+  .perm-head,
+  .perm-scope {
+    grid-template-columns: minmax(0, 1fr) 42px 85px;
+    gap: 3px;
+    padding: 9px 8px;
+  }
+  .perm-scope > div > svg,
+  .perm-tabs > span {
+    display: none;
+  }
+  .perm-scope small {
+    font-size: 11px;
+  }
+  .perm-check {
+    gap: 4px;
+    font-size: 11px;
+  }
+  .perm-check i {
+    flex: none;
+  }
+  .perm-scope > div {
+    gap: 0;
+  }
+  .perm-job,
+  .perm-filter {
+    padding-inline: 14px;
+  }
+  .perm-area-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .perm-area-tabs button {
+    white-space: nowrap;
+  }
+}
+
+@media (min-width: 1140px) {
+  .perm-layout .live-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 16px;
+  }
+  .perm-layout .live-form > * {
+    grid-column: 1 / -1;
+  }
+  .perm-layout .live-form > .perm-fields {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .perm-layout .live-form > .live-submit {
+    grid-column: 2;
+    grid-row: 1;
+    padding: 0;
+    margin: 0;
+  }
+}

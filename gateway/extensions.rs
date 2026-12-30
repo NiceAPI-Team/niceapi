@@ -13,6 +13,8 @@ use crate::{
 use serde_json::{Value as V, json};
 use std::collections::HashSet;
 
+#[path = "extension_packs.rs"]
+mod packs;
 const LIVE: &str = "extensions.live";
 const HISTORY: &str = "extensions.history";
 const LABELS: &str = "extensions.labels";
@@ -127,6 +129,7 @@ fn normalize(db: &Store, v: &V) -> Result<V> {
                 "projects",
                 "models",
                 "endpoints",
+                "package",
             ],
         )?;
         let name = clean(text(r, "name", 36)?, 36)?;
@@ -176,10 +179,17 @@ fn normalize(db: &Store, v: &V) -> Result<V> {
                 return Err(Error::invalid("请选择未归档的文本生成模型"));
             }
         }
-        list.push(json!({
+        let mut rule = json!({
             "name":name,"kind":kind,"enabled":flag(r,"enabled",true)?,"value":value,
             "projects":allowed_projects,"models":allowed_models,"endpoints":endpoints
-        }));
+        });
+        if let Some(package) = r.get("package") {
+            if allowed_projects.len() != 1 {
+                return Err(Error::invalid("规则包只可作用于一个项目，请先解除关联"));
+            }
+            rule["package"] = packs::metadata(package)?;
+        }
+        list.push(rule);
     }
     let value = json!(list);
     if value.to_string().len() > 32_768 {
@@ -604,6 +614,9 @@ fn sample(db: &Store, live: &V, d: &V) -> Result<V> {
         .unwrap_or_else(|e| json!({"ok":false,"code":e.code,"message":e.message,"rule":failed})))
 }
 pub fn write(db: &Store, actor: &str, path: &str, d: &V) -> Result<V> {
+    if path == "extensions/packages/preview" {
+        return packs::prepare(db, d);
+    }
     if path.starts_with("extensions/channels/") {
         return channel_change(db, actor, path, d);
     }

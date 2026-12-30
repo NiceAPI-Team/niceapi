@@ -246,6 +246,11 @@ pub fn save_channel(
             .ok_or_else(|| Error::invalid("上游配额项目无效"))?,
     };
     crate::adapter::endpoint::Endpoint::bind(net, provider, &url, profile, quota_project)?;
+    if crate::adapter::endpoint::app(profile) && limits["tpm"].as_i64().unwrap_or(0) > 0 {
+        return Err(Error::invalid(
+            "应用渠道的用量由应用控制，请使用并发或每分钟请求数限制",
+        ));
+    }
     if !profile.is_empty() {
         limits["profile"] = json!(profile);
     }
@@ -253,10 +258,12 @@ pub fn save_channel(
         limits["quotaProject"] = json!(quota_project);
     }
     let changed_profile = old_profile != profile;
-    let same_azure = matches!(old_profile, "azure" | "azure-entra")
-        && matches!(profile, "azure" | "azure-entra");
+    let same_auth_family = matches!(old_profile, "azure" | "azure-entra")
+        && matches!(profile, "azure" | "azure-entra")
+        || crate::adapter::endpoint::vertex(old_profile)
+            && crate::adapter::endpoint::vertex(profile);
     if cid.is_some()
-        && (old["provider"] != provider || changed_profile && !same_azure)
+        && (old["provider"] != provider || changed_profile && !same_auth_family)
         && linked(db, &channel)?
     {
         return Err(Error::invalid("请先移除关联线路，再更改上游协议或接入方式"));
@@ -287,12 +294,12 @@ pub fn save_channel(
     let secret = if no_key || data["apiKey"].as_str().is_some_and(|k| !k.is_empty()) {
         let raw = if no_key {
             ""
+        } else if profile == "vertex-sa" {
+            data["apiKey"].as_str().unwrap_or_default().trim()
         } else {
             text(data, "apiKey", 8192)?
         };
-        if !raw.bytes().all(|b| b.is_ascii_graphic()) {
-            return Err(Error::invalid("上游凭据包含无效字符"));
-        }
+        crate::adapter::endpoint::validate_key(profile, raw)?;
         db.vault.seal(raw, &channel)?
     } else if reuse && old["secret"].as_str().is_some_and(|s| !s.is_empty()) {
         old["secret"].as_str().unwrap().to_owned()
@@ -422,6 +429,7 @@ fn normalize(db: &Store, raw: &V, old: &V) -> Result<V> {
             "transcription",
             "translation",
             "video",
+            "mj",
             "realtime",
             "toolsSearch",
             "toolsFetch",
@@ -542,6 +550,12 @@ fn normalize(db: &Store, raw: &V, old: &V) -> Result<V> {
             lane["dialect"].as_str().unwrap_or("native"),
             &["native", "chat", "responses"],
         )?;
+        crate::adapter::endpoint::validate_billing(&profile, &rate, &cost, dialect)?;
+        let dialect = if crate::adapter::endpoint::via_chat(&profile) {
+            "chat"
+        } else {
+            dialect
+        };
         if flag(&lane["constraints"], "messagesViaChat", false)?
             && (provider != "openai" || kind != "chat" || dialect == "responses")
         {
@@ -707,12 +721,7 @@ pub fn batch(db: &Store, actor: &str, d: &V, preview: bool) -> Result<V> {
             base.as_object_mut()
                 .ok_or_else(Error::internal)?
                 .remove("schedule");
-            let mut peak = rate["schedule"]["peak"].clone();
-            for k in ["fees", "batch"] {
-                if !rate[k].is_null() {
-                    peak[k] = rate[k].clone()
-                }
-            }
+            let peak = crate::bands::peak_rate(&rate);
             json!({"peak":invoice(&peak,sample)?.amount,"off_peak":invoice(&base,sample)?.amount,"current":selected["priceWindow"]})
         } else {
             V::Null
@@ -722,6 +731,15 @@ pub fn batch(db: &Store, actor: &str, d: &V, preview: bool) -> Result<V> {
             .ok()
             .map(|q| q.amount);
         let mut warnings = vec![];
+        if !m["rate"]["conditions"].is_null()
+            || m["lanes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|l| l["weight"] != 0 && l["cost"]["conditions"].is_array())
+        {
+            warnings.push("含条件计费，请试算各分支与阈值两侧的费用，样本不能覆盖全部毛利风险")
+        }
         if old["enabled"] == true && m["enabled"] == false {
             warnings.push("将暂停新请求")
         }

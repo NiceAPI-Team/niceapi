@@ -105,8 +105,13 @@ pub fn normalize(raw: &V, base: &V) -> Result<V> {
         return Err(Error::invalid("高峰与低峰须使用同一计价方式，不可嵌套时段"));
     }
     let peak = money::base_price(&raw["peak"])?;
-    if !raw["peak"]["fees"].is_null() || !raw["peak"]["batch"].is_null() {
-        return Err(Error::invalid("附加费和批处理规则请在统一价表中设置"));
+    if ["fees", "batch", "serviceBps", "conditions"]
+        .iter()
+        .any(|k| !raw["peak"][k].is_null())
+    {
+        return Err(Error::invalid(
+            "条件计费、服务档、附加费和批处理规则请在统一价表中设置",
+        ));
     }
     if crate::tariff::limits(&peak) != crate::tariff::limits(base) {
         return Err(Error::invalid("高峰与低峰的长上下文门槛须一致"));
@@ -121,6 +126,16 @@ pub fn calendar(rate: &V) -> V {
         o.remove("peak");
     }
     s
+}
+/// Share every non-window modifier across admission, simulator and release preview.
+pub(crate) fn peak_rate(rate: &V) -> V {
+    let mut peak = rate["schedule"]["peak"].clone();
+    for k in ["fees", "batch", "serviceBps", "conditions"] {
+        if !rate[k].is_null() {
+            peak[k] = rate[k].clone();
+        }
+    }
+    peak
 }
 pub fn at(rate: &V, ts: i64) -> Result<V> {
     let s = &rate["schedule"];
@@ -154,21 +169,10 @@ pub fn at(rate: &V, ts: i64) -> Result<V> {
             }
         }
     }
-    let mut pick = if peak {
-        s["peak"].clone()
-    } else {
-        rate.clone()
-    };
+    let mut pick = if peak { peak_rate(rate) } else { rate.clone() };
     pick.as_object_mut()
         .ok_or_else(Error::internal)?
         .remove("schedule");
-    if peak {
-        for k in ["fees", "batch", "serviceBps"] {
-            if !rate[k].is_null() {
-                pick[k] = rate[k].clone();
-            }
-        }
-    }
     pick["priceWindow"] = json!(if peak { "peak" } else { "off_peak" });
     pick["timeZone"] = s["zone"].clone();
     pick["pricedAt"] = json!(ts);

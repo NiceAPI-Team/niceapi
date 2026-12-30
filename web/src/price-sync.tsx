@@ -294,7 +294,9 @@ function Compare({
     () =>
       local
         ? []
-        : catalog.items.filter((q) => (!usable || canEstimate(q)) && q.id.toLowerCase().includes(term)),
+        : catalog.items.filter(
+            (q) => (!usable || canEstimate(q) || q.formula) && q.id.toLowerCase().includes(term),
+          ),
     [local, term, usable, catalog],
   )
   const total = local ? list.length : quotes.length
@@ -368,6 +370,12 @@ function Compare({
         <Review {...review} back={() => show(null)} close={close} />
       </Overlay>
     )
+  if (active?.formula)
+    return (
+      <Suspense fallback={<span role="status">正在加载条件试算…</span>}>
+        <Simulator initial={active.formula} close={close} back={() => inspect(null)} />
+      </Suspense>
+    )
   if (active)
     return (
       <QuoteTrial
@@ -379,7 +387,7 @@ function Compare({
       />
     )
   const trialButton = (q: Quote, actionId = q.id) =>
-    canEstimate(q) ? (
+    canEstimate(q) || q.formula ? (
       <span data-quote={actionId}>
         <B
           size="sm"
@@ -644,9 +652,11 @@ function Compare({
                       </button>
                       {r.quote && (
                         <small>
-                          {r.quote.fixed
-                            ? (r.quote.each || '—') + ' / 次'
-                            : pair(r.quote.input, r.quote.output)}
+                          {r.quote.formula
+                            ? '条件计费'
+                            : r.quote.fixed
+                              ? (r.quote.each || '—') + ' / 次'
+                              : pair(r.quote.input, r.quote.output)}
                         </small>
                       )}
                     </td>
@@ -704,7 +714,11 @@ function Compare({
                       data-name={q.fixed ? '按次' : '输入 / 输出'}
                       title={q.fixed ? 'USD / 次' : each(q) + ' USD / token'}
                     >
-                      {q.fixed ? (q.each || '—') + ' / 次' : pair(q.input, q.output)}
+                      {q.formula
+                        ? q.formula.conditions?.length + ' 个条件'
+                        : q.fixed
+                          ? (q.each || '—') + ' / 次'
+                          : pair(q.input, q.output)}
                     </td>
                     <td
                       data-name="缓存读 / 写"

@@ -89,6 +89,23 @@ for (let i = 0; i < 120; i++) {
 }
 ```
 
+## 可灵 2.6 Pro 文生视频
+
+选择「可灵 2.6 · fal.ai」渠道，使用 fal.ai 的密钥和队列地址。上游名固定为 `kling-2.6-pro`。按 [fal.ai 的文生视频接口](https://fal.ai/models/fal-ai/kling-video/v2.6/pro/text-to-video/api) 发送一段文本、5 或 10 秒、宽高比 `16:9`、`9:16` 或 `1:1`。使用 `/v1/video/tasks` 请求和查询。选择 `resolution: "native"`，明确 `generate_audio`，每秒按 `native:silent` 或 `native:audio` 设置价格。网关只访问固定队列地址，不跟随任意回调链接。
+
+## MJ 兼容绘图任务
+
+在插件中心使用 MJ 绘图网关模板，填写已授权的服务地址（以 `/mj` 结尾）与网关密钥。模型类型选「MJ 绘图任务」，上游 ID 固定 `midjourney`。只按成功任务收费或免费。自定义公开模型名时在每次提交的 `model` 字段中指定。上游需提供兼容的 [MJ 网关任务协议](https://github.com/novicezk/midjourney-proxy)。NiceAPI 不登录 Discord，也不会创建供应商账号。
+
+| 操作 | 接口和输入 |
+| --- | --- |
+| 绘图 | `POST /mj/submit/imagine` 传 `{"prompt":"A mountain lake"}`，得到 `result` 网关任务号 |
+| 进度 | `GET /mj/task/{id}/fetch`，成功后查看 `imageUrl`。结果保留 24 小时，实际链接可用期取决于服务商 |
+| 放大或变体 | `POST /mj/submit/change` 传 `{"taskId":"job_…","action":"UPSCALE","index":2}`，变体选 `VARIATION`。序号为 1–4 |
+| 重绘 | 同一后续操作接口传 `{"taskId":"job_…","action":"REROLL"}` |
+
+请在 `Authorization: Bearer …` 或 `mj-api-secret` 中传入 NiceAPI 访问密钥。后续操作另计一次，必须使用原密钥、原项目、原模型及原渠道，并在未过期的已完成任务上操作。渠道凭据变化、放大后的图片或未知的远端任务不能继续。网关不接受自定义回调地址。
+
 ## 状态与账务
 
 - 提交时预留预算。明确限流等可在接单前切换。若服务器异常或断开导致不确定是否已接单，保留待核对项，不再向其他渠道投递。可用幂等冲突的 `original` 请求编号与任务列表的 `request_id` 对应。

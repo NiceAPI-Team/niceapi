@@ -21,6 +21,16 @@ import {
 import { PauseReview } from './extensions-impact'
 import { Table } from './access'
 import { MonitorList } from './monitor'
+import {
+  vertex,
+  manualModels,
+  CloudAddress,
+  ServiceFile,
+  serviceCredential,
+  application,
+  cloudAddress,
+  unpackCloud,
+} from './extensions-cloud'
 import { Status } from './summary'
 import {
   findTemplate,
@@ -51,7 +61,14 @@ export function ChannelForm() {
   const [profile, mode] = useState(old?.limits.profile || preset?.profile || '')
   const [quotaProject, setProject] = useState(old?.limits.quotaProject || '')
   const azure = profile === 'azure' || profile === 'azure-entra'
-  const resolved = azure ? azureUrl(url) : url.trim()
+  const location = unpackCloud(old?.url)
+  const [project, changeProject] = useState(location.project)
+  const [region, changeRegion] = useState(
+    location.location || (profile === 'bedrock' ? 'us-east-1' : 'global'),
+  )
+  const generated = vertex(profile) || profile === 'bedrock'
+  const resolved = generated ? cloudAddress(profile, project, region) : azure ? azureUrl(url) : url.trim()
+  const manual = manualModels(profile)
   const [noKey, skip] = useState(s.demo || profile === 'ollama'),
     [archiving, ask] = useState(false)
   const { busy, run } = useAction()
@@ -77,7 +94,7 @@ export function ChannelForm() {
       <Form
         busy={busy}
         disabled={Boolean(old?.enabled && !enabled && !pauseReview)}
-        submit={old ? '保存配置' : '创建并查看目录'}
+        submit={old ? '保存配置' : manual ? '创建并接入模型' : '创建并查看目录'}
         onSubmit={(d) =>
           run(
             async () => {
@@ -85,17 +102,27 @@ export function ChannelForm() {
                 name: d.get('name'),
                 url: resolved,
                 provider,
-                apiKey: noKey ? '' : d.get('apiKey') || '',
+                apiKey: noKey
+                  ? ''
+                  : profile === 'vertex-sa'
+                    ? await serviceCredential(d)
+                    : d.get('apiKey') || '',
                 noKey: noKey && (!old || changed || (!s.demo && profile !== 'ollama')),
                 enabled,
                 ...(old?.enabled && !enabled ? { pauseReview, confirmImpact: true } : {}),
                 version: old?.version || 0,
                 timeout: Number(d.get('timeout')),
                 parallel: Number(d.get('parallel')),
-                limits: { rpm: Number(d.get('rpm')), tpm: Number(d.get('tpm')), profile, quotaProject },
+                limits: {
+                  rpm: Number(d.get('rpm')),
+                  tpm: application(profile) ? 0 : Number(d.get('tpm')),
+                  profile,
+                  quotaProject,
+                },
               }
               const result = await api<{ id: string }>(old ? 'channels/' + old.id : 'channels', payload)
               if (old) dismiss()
+              else if (manual) pop('editModel', undefined, JSON.stringify({ channel: result.id, profile }))
               else pop('inventory', result.id)
             },
             old ? '渠道配置已保存' : '渠道已创建',
@@ -115,6 +142,8 @@ export function ChannelForm() {
                 setUrl(initialUrl(t))
                 mode(t?.profile || '')
                 setProject('')
+                changeProject('')
+                changeRegion(t?.profile === 'bedrock' ? 'us-east-1' : 'global')
                 skip(t?.profile === 'ollama')
               }}
             />
@@ -166,32 +195,56 @@ export function ChannelForm() {
           </Field>
         ) : (
           <>
-            <Input
-              label={azure ? 'Azure 资源名或基础地址' : 'API 基础地址'}
-              type={azure ? 'text' : 'url'}
-              v={url}
-              change={setUrl}
-              maxLength={500}
-              required
-              placeholder={azure ? '例如 niceapi-eastus' : template?.url || examples[provider]}
-              readOnly={profile === 'openrouter'}
-              tip={
-                base !== url.trim() ? (
-                  <button type="button" className="text-action" onClick={() => setUrl(base)}>
-                    移除接口后缀
-                  </button>
-                ) : !template ? (
-                  <button className="text-action" type="button" onClick={() => setUrl(examples[provider])}>
-                    填入官方地址
-                  </button>
-                ) : null
-              }
-              hint={
-                azure && resolved !== url.trim()
-                  ? resolved
-                  : '包含 API 版本路径，无需填写具体接口。更改地址或认证方式后请重新填写凭据。'
-              }
-            />
+            {generated ? (
+              <CloudAddress
+                key={profile === 'bedrock' ? 'aws' : 'google'}
+                profile={profile}
+                mode={mode}
+                project={project}
+                changeProject={changeProject}
+                region={region}
+                changeRegion={changeRegion}
+              />
+            ) : profile === 'coze' ? (
+              <Field label="扣子站点" hint="中国站与国际站需要分别授权，切换后请重新填写令牌。">
+                <Select
+                  label="扣子站点"
+                  options={{
+                    'https://api.coze.cn/v3': '中国站 · api.coze.cn',
+                    'https://api.coze.com/v3': '国际站 · api.coze.com',
+                  }}
+                  value={url}
+                  onChange={setUrl}
+                />
+              </Field>
+            ) : (
+              <Input
+                label={azure ? 'Azure 资源名或基础地址' : 'API 基础地址'}
+                type={azure ? 'text' : 'url'}
+                v={url}
+                change={setUrl}
+                maxLength={500}
+                required
+                placeholder={azure ? '例如 niceapi-eastus' : template?.url || examples[provider]}
+                readOnly={profile === 'openrouter' || profile === 'fal-kling'}
+                tip={
+                  base !== url.trim() ? (
+                    <button type="button" className="text-action" onClick={() => setUrl(base)}>
+                      移除接口后缀
+                    </button>
+                  ) : !template ? (
+                    <button className="text-action" type="button" onClick={() => setUrl(examples[provider])}>
+                      填入官方地址
+                    </button>
+                  ) : null
+                }
+                hint={
+                  azure && resolved !== url.trim()
+                    ? resolved
+                    : '包含 API 版本路径，无需填写具体接口。更改地址或认证方式后请重新填写凭据。'
+                }
+              />
+            )}
             {template && <TemplateInfo tpl={template} />}
             {template?.help && (
               <Hint>
@@ -211,7 +264,10 @@ export function ChannelForm() {
                 required
               />
             )}
-            {base !== url.trim() && (
+            {profile === 'vertex' && (
+              <Hint tone="orange">短期令牌到期前请手动更换。长期运行建议使用服务账号。</Hint>
+            )}
+            {!generated && base !== url.trim() && (
               <Hint tone="orange">检测到具体接口路径。网关会自动补齐该路径，请确认基础地址。</Hint>
             )}
             {!profile && (
@@ -221,18 +277,22 @@ export function ChannelForm() {
                 side={<Toggle label="上游无需认证" on={noKey} change={skip} />}
               />
             )}
-            {!noKey && (
-              <Input
-                key={[provider, profile, resolved, quotaProject].join(' ')}
-                name="apiKey"
-                label={credentialsName(profile)}
-                type="password"
-                autoComplete="new-password"
-                required={changed}
-                maxLength={8192}
-                placeholder={changed ? '填写凭据，不含 Bearer 前缀' : '留空保留原凭据'}
-                hint="凭据加密储存，保存后无法回显。"
-              />
+            {profile === 'vertex-sa' ? (
+              <ServiceFile key={resolved} required={changed} />
+            ) : (
+              !noKey && (
+                <Input
+                  key={[provider, profile, resolved, quotaProject].join(' ')}
+                  name="apiKey"
+                  label={credentialsName(profile)}
+                  type="password"
+                  autoComplete="new-password"
+                  required={changed}
+                  maxLength={8192}
+                  placeholder={changed ? '填写凭据，不含 Bearer 前缀' : '留空保留原凭据'}
+                  hint="凭据加密储存，保存后无法回显。"
+                />
+              )
             )}
           </>
         )}
@@ -279,6 +339,7 @@ export function ChannelForm() {
             defaultValue={old?.limits.rpm || 0}
           />
           <Input
+            disabled={application(profile)}
             name="tpm"
             type="number"
             label="每分钟 tokens"
@@ -287,7 +348,11 @@ export function ChannelForm() {
             defaultValue={old?.limits.tpm || 0}
           />
         </div>
-        <Hint>速率填 0 表示不单独限制。控制首字等待和生成速度，请前往智能路由。</Hint>
+        <Hint>
+          {application(profile)
+            ? '应用的实际用量包含隐藏提示词，无法按单位时间限制 tokens。请选择并发和每分钟请求数上限。'
+            : '速率填 0 表示不单独限制。控制首字等待和生成速度，请前往智能路由。'}
+        </Hint>
         {old && (
           <details className="live-detail">
             <summary>维护与归档</summary>

@@ -11,7 +11,7 @@ use crate::{
     request::Input,
     routing::{Lane, Sample},
     server::{App, Query, json_body},
-    stream::{self, Decoder, Frames},
+    stream::{self, Decoder},
 };
 use axum::{
     Json,
@@ -146,6 +146,7 @@ struct Attempt {
     model: Option<String>,
     usage: Option<crate::money::Usage>,
     sent: bool,
+    application: bool,
 }
 fn ms(t: Instant) -> i64 {
     t.elapsed().as_millis() as i64
@@ -169,7 +170,12 @@ async fn attempt(
     start: Instant,
     first: u64,
 ) -> Result<Success> {
-    let req = adapter::build(&app.net, &plan.request, l)?;
+    info.application = adapter::endpoint::app(&l.profile);
+    let req = tokio::select! {
+        biased;
+        _ = output.closed() => return Err(cancelled()),
+        r = adapter::outbound(&app.net, &plan.request, l) => r?,
+    };
     if crate::search_tools::model(&plan.request.endpoint).is_some() {
         crate::search_tools::preflight(&plan.request).await?
     }
@@ -185,6 +191,9 @@ async fn attempt(
     info.code = Some(code);
     info.trace = crate::quality::trace(resp.headers(), &l.key);
     if !resp.status().is_success() {
+        if code == 401 {
+            adapter::endpoint::vertex::expire(l);
+        }
         if code == 404 && plan.request.endpoint == "toolsFetch" {
             return Err(Error::new(
                 404,
@@ -204,10 +213,10 @@ async fn attempt(
         }
         return Err(adapter::status(code));
     }
-    if plan.request.endpoint == "video" {
+    if matches!(plan.request.endpoint.as_str(), "video" | "mj") {
         let b: V = serde_json::from_slice(&adapter::limited(resp, 256 * 1024).await?)
             .map_err(|_| adapter::invalid())?;
-        info.remote = Some(crate::video::remote(&b)?.to_owned());
+        info.remote = Some(crate::jobs::vendors::remote(&l.profile, &b)?);
         return Ok(Success::Single(Response::new(Body::empty())));
     }
     if !plan.request.stream {
@@ -223,16 +232,8 @@ async fn attempt(
         }
         return Ok(Success::Single(result.response));
     }
-    if !resp
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.to_ascii_lowercase().starts_with("text/event-stream"))
-    {
-        return Err(adapter::invalid());
-    }
     let mut decoder = Decoder::new(&plan.request, l, &plan.ticket.id);
-    let mut frames = Frames::default();
+    let mut frames = adapter::external::Wire::new(&resp, l, &plan.ticket.id)?;
     let mut pending = BytesMut::new();
     loop {
         let chunk = tokio::select! {
@@ -288,6 +289,10 @@ fn can_switch(p: &Plan, e: &Error, info: &Attempt) -> bool {
     }
     if !info.sent {
         return e.code == "unsupported_conversion" || e.code == "unsafe_url";
+    }
+    // An app can already have started a workflow once the request is sent.
+    if info.application && !matches!(info.code, Some(401 | 403 | 429)) && e.code != "connect" {
+        return false;
     }
     if p.request.chain.remote.is_some() || p.request.chain.handle.is_some() {
         return false;
@@ -420,7 +425,7 @@ async fn forward(
         out.ttft = info
             .first
             .map(|f| (now() - p.ticket.ts - elapsed).max(0) + f);
-        if p.request.endpoint == "video"
+        if matches!(p.request.endpoint.as_str(), "video" | "mj")
             && info.sent
             && !success
             && info.code.is_some_and(|c| c < 300)
@@ -488,7 +493,7 @@ pub async fn execute(app: App, admission: Admission, reply: Reply) {
     let settled = app
         .db
         .write(move |db| {
-            if p.request.endpoint == "video"
+            if matches!(p.request.endpoint.as_str(), "video" | "mj")
                 && let Some((idx, ref task)) = link
             {
                 return crate::video::accept(db, &p, idx, task, &out);
@@ -505,7 +510,7 @@ pub async fn execute(app: App, admission: Admission, reply: Reply) {
             let result = if bill["status"] == "pending" {
                 app.jobs.notify_one();
                 Ok(Success::Single(
-                    Json(json!({"id":bill["id"],"status":"queued","request_id":plan.ticket.id}))
+                    Json(if plan.request.endpoint=="mj"{json!({"code":1,"description":"任务已提交","result":bill["id"],"request_id":plan.ticket.id})}else{json!({"id":bill["id"],"status":"queued","request_id":plan.ticket.id})})
                         .into_response(),
                 ))
             } else {

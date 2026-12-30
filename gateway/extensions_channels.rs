@@ -181,6 +181,7 @@ pub(super) fn channel_change(db: &Store, actor: &str, path: &str, d: &V) -> Resu
             .find(
                 "SELECT name,enabled AS 'enabled:bool',version,timeout,parallel,
                     length(secret)>0 AS 'configured:bool',
+                    coalesce(json_extract(limits,'$.profile'),'') profile,
                     coalesce(json_extract(limits,'$.rpm'),0) rpm,
                     coalesce(json_extract(limits,'$.tpm'),0) tpm
                FROM channels WHERE id=? AND NOT archived",
@@ -188,6 +189,11 @@ pub(super) fn channel_change(db: &Store, actor: &str, path: &str, d: &V) -> Resu
             )?
             .ok_or_else(Error::conflict)?;
         catalog::revision(&row, item)?;
+        if patch["tpm"].as_i64().unwrap_or(0) > 0
+            && crate::adapter::endpoint::app(row["profile"].as_str().unwrap_or_default())
+        {
+            return Err(Error::invalid("应用渠道不支持按分钟限制 tokens，请取消勾选这些渠道或改用请求数限制"));
+        }
         if action == "resume" && row["configured"] != true {
             return Err(Error::invalid("请先为渠道配置凭据或明确选择无需认证"));
         }

@@ -97,7 +97,7 @@ function Variants({ rate: r, set, priceOnly }: { rate: Rate; set: (v: Rate) => v
           hint={
             r.unit === 'image'
               ? '尺寸与质量以冒号分隔，例如 1024x1024:high。'
-              : '分辨率与音频以冒号分隔，例如 720p:silent。'
+              : '示例 720p:silent。可灵 2.6 使用 native:audio 或 native:silent。'
           }
         >
           <div className="row gap-2">
@@ -510,6 +510,7 @@ export function Prices() {
                       <small>
                         {kinds[m.kind]}
                         {m.rate.tier ? ' · 阶梯计费' : ''}
+                        {m.rate.conditions ? ' · 条件计费' : ''}
                         {m.priceWindow === 'peak' ? ' · 高峰价' : m.priceWindow ? ' · 低峰价' : ''}
                       </small>
                     </div>

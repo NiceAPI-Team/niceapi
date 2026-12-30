@@ -9,6 +9,7 @@ import { CopyAction } from './connect'
 import { duration, estimateDuration } from './model-rank-metrics'
 
 import { serviceTiers } from './rate-options'
+import { evidenceName, type Evidence } from './condition-data'
 type Cost = {
   agreement?: import('./data').Agreement | null
   serviceBps: number
@@ -19,7 +20,7 @@ type Cost = {
   window?: string
   threshold?: number
   batchBps: number
-  lines: { kind: string; amount: number; quantity: number }[]
+  lines: (Evidence & { amount: number; quantity: number })[]
 }
 type Spec = { spec: string; quantity: number }
 const labels: Record<string, string> = {
@@ -396,9 +397,10 @@ export default function Compare({
                   {bill.lines.map((l, j) => (
                     <div key={j}>
                       <span>
-                        {labels[l.kind] || l.kind} × {number(l.quantity)}
+                        {evidenceName(l) || labels[l.kind] || l.kind}
+                        {l.kind !== 'condition' ? ' × ' + number(l.quantity) : ''}
                       </span>
-                      <b>{money(l.amount, 9)}</b>
+                      <b>{l.kind === 'condition' && !l.amount ? '已匹配' : money(l.amount, 9)}</b>
                     </div>
                   ))}
                 </details>

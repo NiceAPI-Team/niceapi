@@ -38,6 +38,13 @@ pub fn identity(h: &HeaderMap, path: &str, bytes: &[u8]) -> Result<Identity> {
         .filter(|v| v.0.eq_ignore_ascii_case("bearer"))
         .map(|v| v.1);
     let raw = bearer
+        .or_else(|| {
+            if path.starts_with("/mj/") || path.starts_with("/v1/mj/") {
+                header(h, "mj-api-secret")
+            } else {
+                None
+            }
+        })
         .or_else(|| header(h, "x-api-key"))
         .or_else(|| header(h, "x-goog-api-key"))
         .map(str::trim)
@@ -169,6 +176,9 @@ fn models(db: &Store, k: &Access, path: &str) -> Result<V> {
     })
 }
 pub fn lookup(db: &Store, k: &Access, path: &str, q: &Query, idem: Option<&str>) -> Result<V> {
+    if let Some(handle) = crate::jobs::vendors::fetch(path) {
+        return crate::jobs::vendors::mj_result(db, k, handle);
+    }
     if let Some(suffix) = crate::video::suffix(path) {
         return crate::video::list(db, k, suffix, q);
     }

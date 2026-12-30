@@ -37,6 +37,9 @@ import { intent as makeIntent, movementNames as movements, precise, portal } fro
 import { FinanceOverview } from './finance-overview'
 import { Timeline, type Schedule } from './finance-renewals'
 import { Deposits } from './finance-orders'
+import type { EPayCatalog } from './finance-epay'
+const EPayEditor = lazy(() => import('./finance-epay').then((m) => ({ default: m.EPayEditor })))
+const EPayOffers = lazy(() => import('./finance-epay').then((m) => ({ default: m.EPayOffers })))
 import type { Catalog } from './finance-creem'
 const CreemEditor = lazy(() => import('./finance-creem').then((m) => ({ default: m.CreemEditor })))
 const Offers = lazy(() => import('./finance-creem').then((m) => ({ default: m.Offers })))
@@ -69,7 +72,7 @@ const describe = (t: Terms) =>
   money(t.quota)
 function useWallet() {
   const { s, epoch } = useSite()
-  return useLoad<WalletData & { hasMovements?: boolean; creem?: Catalog | null }>(
+  return useLoad<WalletData & { hasMovements?: boolean; creem?: Catalog | null; epay?: EPayCatalog | null }>(
     'wallet?compact=1&project=' + encodeURIComponent(s.project),
     epoch,
   )
@@ -235,11 +238,16 @@ export function Wallet() {
               overview: '概览',
               history:
                 current?.rules.prepaid || w.hasMovements || w.movements.length ? '收支明细' : '预算明细',
-              ...(inAdmin || w.policy.requests || w.policy.checkout || w.creem?.enabled || w.hasOrders
+              ...(inAdmin ||
+              w.policy.requests ||
+              w.policy.checkout ||
+              w.creem?.enabled ||
+              w.epay?.enabled ||
+              w.hasOrders
                 ? {
                     deposits: inAdmin
                       ? '充值审批' + (s.depositQueue ? ' · ' + s.depositQueue : '')
-                      : w.policy.checkout || w.creem?.enabled
+                      : w.policy.checkout || w.creem?.enabled || w.epay?.enabled
                         ? '充值记录'
                         : '充值申请',
                   }
@@ -458,27 +466,43 @@ export function Fund() {
     [tier, chooseTier] = useState('')
   const [intent] = useState(makeIntent),
     { busy, run } = useAction()
+  const [epayType, pickType] = useState('')
+  const epay = data?.epay?.enabled ? data.epay : undefined
+  const local = epay?.tiers.find((t) => String(t.price) === tier) || epay?.tiers[0]
+  const payType = epayType || epay?.methods[0] || ''
   const offers = data?.creem?.enabled ? data.creem : undefined
   const picked = offers?.tiers.find((t) => t.product === tier) || offers?.tiers[0]
   const m =
     method ||
-    (offers ? 'creem' : data?.policy.requests ? 'manual' : data?.policy.checkout ? 'online' : 'voucher')
+    (epay
+      ? 'epay'
+      : offers
+        ? 'creem'
+        : data?.policy.requests
+          ? 'manual'
+          : data?.policy.checkout
+            ? 'online'
+            : 'voucher')
   const title =
-    m === 'creem'
-      ? offers?.mode === 'test'
-        ? '前往 Creem 测试支付'
-        : '前往 Creem 支付'
-      : m === 'manual'
-        ? '提交充值申请'
-        : m === 'online'
-          ? data?.provider === 'test'
-            ? '前往测试支付'
-            : '前往 Stripe 支付'
-          : '确认兑换'
+    m === 'epay'
+      ? epay?.mode === 'test'
+        ? '前往测试支付'
+        : '前往支付 ¥' + ((local?.price || 0) / 100).toFixed(2)
+      : m === 'creem'
+        ? offers?.mode === 'test'
+          ? '前往 Creem 测试支付'
+          : '前往 Creem 支付'
+        : m === 'manual'
+          ? '提交充值申请'
+          : m === 'online'
+            ? data?.provider === 'test'
+              ? '前往测试支付'
+              : '前往 Stripe 支付'
+            : '确认兑换'
   return (
     <Overlay
       title="为项目充值"
-      width={offers ? 576 : 480}
+      width={offers || epay ? 576 : 480}
       subtitle={s.projects.find((p) => p.id === s.project)?.name}
     >
       {!data ? (
@@ -491,6 +515,28 @@ export function Fund() {
             run(
               async () => {
                 const body = { ...Object.fromEntries(d), project: s.project, intent }
+                if (m === 'epay') {
+                  if (!epay || !local || !epay.methods.includes(payType))
+                    throw new Error('档位已变更，请重新打开')
+                  const order = await api<Checkout>('epay/start', {
+                    ...body,
+                    ...local,
+                    payType,
+                    gateway: epay.gateway,
+                    mode: epay.mode,
+                    version: epay.version,
+                  })
+                  const url = order.url ? new URL(order.url) : null
+                  if (
+                    url &&
+                    url.protocol === 'https:' &&
+                    url.origin === epay.gateway &&
+                    url.pathname === '/api/pay/submit'
+                  )
+                    location.assign(url.href)
+                  else pop('deposit', order.id)
+                  return
+                }
                 if (m === 'creem') {
                   if (!picked || !offers) throw new Error('充值档位已变更，请刷新后重试')
                   const order = await api<Checkout>('creem/start', {
@@ -519,17 +565,18 @@ export function Fund() {
               },
               m === 'manual'
                 ? '充值申请已提交，等待管理员核对'
-                : m === 'online' || m === 'creem'
+                : m === 'online' || m === 'creem' || m === 'epay'
                   ? ''
                   : '兑换成功',
             )
           }
         >
-          {(data.policy.requests || data.policy.checkout || offers) && (
+          {(data.policy.requests || data.policy.checkout || offers || epay) && (
             <Seg
               name="充值方式"
               options={{
-                ...(offers ? { creem: '固定档充值' } : {}),
+                ...(epay ? { epay: '人民币' } : {}),
+                ...(offers ? { creem: epay ? 'Creem' : '固定档充值' } : {}),
                 ...(data.policy.requests ? { manual: '充值申请' } : {}),
                 ...(data.policy.checkout ? { online: offers ? 'Stripe' : '在线支付' } : {}),
                 voucher: '兑换码',
@@ -538,7 +585,17 @@ export function Fund() {
               onChange={select}
             />
           )}
-          {m === 'creem' && offers ? (
+          {m === 'epay' && epay ? (
+            <Suspense fallback={<p role="status">正在加载档位…</p>}>
+              <EPayOffers
+                catalog={epay}
+                method={payType}
+                select={pickType}
+                selected={local}
+                pick={chooseTier}
+              />
+            </Suspense>
+          ) : m === 'creem' && offers ? (
             <Suspense fallback={<p role="status">正在加载档位…</p>}>
               <Offers catalog={offers} selected={picked} pick={chooseTier} />
             </Suspense>
@@ -587,18 +644,22 @@ export function Billing() {
     { data, error, reload } = useWallet(),
     [tab, select] = useState('billing')
   return (
-    <Overlay title="扣费设置" subtitle={current?.name} width={tab === 'creem' ? 680 : 512}>
+    <Overlay title="扣费设置" subtitle={current?.name} width={tab !== 'billing' ? 680 : 512}>
       {data?.active ? (
         <div className="stack">
           {data.creem && (
             <Seg
-              options={{ billing: '扣费方式', creem: 'Creem 充值档位' }}
+              options={{ billing: '扣费方式', creem: 'Creem', ...(data.epay ? { epay: '易支付' } : {}) }}
               value={tab}
               onChange={select}
               name="扣费设置"
             />
           )}
-          {tab === 'creem' && data.creem ? (
+          {tab === 'epay' && data.epay ? (
+            <Suspense fallback={<p role="status">正在加载易支付…</p>}>
+              <EPayEditor catalog={data.epay} project={data.project} />
+            </Suspense>
+          ) : tab === 'creem' && data.creem ? (
             <Suspense fallback={<p role="status">正在加载档位…</p>}>
               <CreemEditor catalog={data.creem} project={data.project} />
             </Suspense>

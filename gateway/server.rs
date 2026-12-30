@@ -25,6 +25,10 @@ use tokio::{net::TcpListener, sync::Semaphore};
 pub type App = Arc<Server>;
 pub type Query = HashMap<String, String>;
 pub struct Server {
+    pub epay: Option<crate::finance::epay::Payment>,
+    pub relay_only: bool,
+    #[cfg(feature = "sql-store")]
+    shared: bool,
     pub destination: Option<crate::notify::Destination>,
     pub delivery: tokio::sync::Notify,
     pub alerts: crate::alerts::Scan,
@@ -48,15 +52,26 @@ impl Server {
         let checkout = crate::checkout::Payment::configure(&cfg)?;
         let creem = crate::finance::creem::Payment::configure(&cfg)?;
         let destination = crate::notify::Destination::configure(&cfg)?;
-        crate::notify::reset(&store, destination.as_ref())?;
+        #[cfg(feature = "sql-store")]
+        let (shared, relay_only) = (
+            store.cluster.is_some(),
+            store.cluster.as_ref().is_some_and(|v| v.relay),
+        );
+        #[cfg(not(feature = "sql-store"))]
+        let relay_only = false;
         let routes = Arc::new(Routes::restore(&store)?);
         let net = Network::new(&cfg.allow, cfg.demo)?;
+        let epay = crate::finance::epay::Payment::configure(&cfg, &net)?;
         let db = Db::start(store)?;
         Ok(Arc::new(Self {
             alerts: Default::default(),
             delivery: Default::default(),
             destination,
             checkout,
+            epay,
+            relay_only,
+            #[cfg(feature = "sql-store")]
+            shared,
             creem,
             batches: Default::default(),
             jobs: Default::default(),
@@ -75,34 +90,55 @@ impl Server {
 }
 pub async fn listen(listener: TcpListener, app: App) -> anyhow::Result<()> {
     let router = Router::new().fallback(dispatch).with_state(app.clone());
-    let worker = app.clone();
-    let service = tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(20)).await;
-            if let Err(e) = crate::inventory::due(&worker).await {
-                eprintln!("catalog refresh: {}", e.code)
+    #[cfg(feature = "sql-store")]
+    let heartbeat = app.shared.then(|| {
+        let worker = app.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                if worker.db.call(|_| Ok(())).await.is_err() {
+                    eprintln!("数据库租约续期失败，暂停未确认的写入");
+                }
             }
-            if let Err(e) = crate::status::external::due(&worker).await {
-                eprintln!("external status: {}", e.code)
-            }
-        }
+        })
     });
-    let worker = app.clone();
-    let monitor = tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(10)).await;
-            if let Err(e) = crate::monitor::due(&worker).await {
-                eprintln!("probe: {}", e.code)
+    let background = if !app.relay_only {
+        let init = app.clone();
+        app.db
+            .write(move |db| crate::notify::reset(db, init.destination.as_ref()))
+            .await?;
+        let worker = app.clone();
+        let service = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                if let Err(e) = crate::inventory::due(&worker).await {
+                    eprintln!("catalog refresh: {}", e.code)
+                }
+                if let Err(e) = crate::status::external::due(&worker).await {
+                    eprintln!("external status: {}", e.code)
+                }
             }
-            if let Err(e) = crate::extensions::balances::due(&worker).await {
-                eprintln!("balance: {}", e.code)
+        });
+        let worker = app.clone();
+        let monitor = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                if let Err(e) = crate::monitor::due(&worker).await {
+                    eprintln!("probe: {}", e.code)
+                }
+                if let Err(e) = crate::extensions::balances::due(&worker).await {
+                    eprintln!("balance: {}", e.code)
+                }
             }
-        }
-    });
-    let alerts = tokio::spawn(crate::alerts::run(app.clone()));
-    let delivery = tokio::spawn(crate::notify::run(app.clone()));
-    let batches = tokio::spawn(crate::batch_worker::run(app.clone()));
-    let jobs = tokio::spawn(crate::jobs::run(app.clone()));
+        });
+        let alerts = tokio::spawn(crate::alerts::run(app.clone()));
+        let delivery = tokio::spawn(crate::notify::run(app.clone()));
+        let batches = tokio::spawn(crate::batch_worker::run(app.clone()));
+        let jobs = tokio::spawn(crate::jobs::run(app.clone()));
+        Some((service, monitor, jobs, batches, alerts, delivery))
+    } else {
+        None
+    };
     let shutdown = async {
         #[cfg(unix)]
         {
@@ -121,13 +157,19 @@ pub async fn listen(listener: TcpListener, app: App) -> anyhow::Result<()> {
     )
     .with_graceful_shutdown(shutdown)
     .await?;
-    service.abort();
-    monitor.abort();
-    jobs.abort();
-    batches.abort();
-    alerts.abort();
-    delivery.abort();
-    app.db.call(|_| Ok(())).await?;
+    #[cfg(feature = "sql-store")]
+    if let Some(h) = heartbeat {
+        h.abort();
+    }
+    if let Some((service, monitor, jobs, batches, alerts, delivery)) = background {
+        service.abort();
+        monitor.abort();
+        jobs.abort();
+        batches.abort();
+        alerts.abort();
+        delivery.abort();
+    }
+    app.db.close().await?;
     Ok(())
 }
 fn check_site(app: &App, headers: &HeaderMap, navigation: bool) -> Result<()> {
@@ -238,11 +280,28 @@ async fn handle(app: App, peer: IpAddr, req: Request<Body>) -> Result<Response> 
             .call(move |db| crate::operations::metrics(db, &a))
             .await;
     }
+    if app.relay_only
+        && !path.starts_with("/v1/")
+        && !path.starts_with("/v1beta/")
+        && !path.starts_with("/mj/")
+        && path != "/openapi.json"
+    {
+        return Err(Error::missing());
+    }
+    if path == "/webhooks/epay" {
+        if parts.method != Method::GET || app.epay.is_none() {
+            return Err(Error::missing());
+        }
+        return crate::finance::epay::notify(&app, parts.uri.query().unwrap_or("")).await;
+    }
     check_site(
         &app,
         h,
         read && !path.starts_with("/api/") && !path.starts_with("/v1"),
     )?;
+    if read && let Some(tail) = path.strip_prefix("/payments/epay/") {
+        return crate::finance::epay::back(tail);
+    }
     if read && path == "/openapi.json" {
         return Ok((
             [("content-type", "application/json; charset=utf-8")],
@@ -354,6 +413,7 @@ async fn handle(app: App, peer: IpAddr, req: Request<Body>) -> Result<Response> 
         return crate::batches::handle(&app, remote, h, path, q, bytes, parts.method).await;
     }
     if video
+        || path.starts_with("/mj/")
         || path.starts_with("/v1/")
         || path.starts_with("/v1beta/")
         || path.starts_with("/v1beta1/")

@@ -40,6 +40,7 @@ pub(super) fn manage(db: &Store, s: &Session, path: &str, d: &V) -> Result<V> {
                 return Err(Error::conflict());
             }
             auth::invalidate_management(db, uid, "recovery")?;
+            auth::invalidate_delegation(db, uid, "recovery")?;
             let reset = format!("recover_{}", token());
             let expires = now() + VALID;
             db.set(&key(uid), &json!({"digest":sha(&reset),"expires":expires}))?;
@@ -84,6 +85,7 @@ pub(super) fn recover(db: &Store, d: &V, password: &str) -> Result<()> {
     cancel(db, &uid)?;
     auth::invalidate_management(db, &uid, "recovery")?;
     auth::invalidate_passkeys(db, &uid, "recovery")?;
+    auth::invalidate_delegation(db, &uid, "recovery")?;
     db.execute(
         "UPDATE users SET password=? WHERE id=?",
         params![password, uid],

@@ -1,6 +1,6 @@
 # 请求规则与渠道运维
 
-这些功能位于管理后台的「插件中心」和「上游渠道」。新装或升级后默认没有线上请求规则，已有渠道继续沿用原有认证方式。所有配置都使用现有 SQLite 数据库，无需额外进程。
+这些功能位于管理后台的「插件中心」和「上游渠道」。新装或升级后默认没有线上请求规则，已有渠道继续沿用原有认证方式。配置保存在本站数据库。默认 SQLite 模式无需额外进程。
 
 ## 从一个项目开始
 
@@ -11,6 +11,16 @@
 5. 「内置能力」仍可按项目配置输入保护、来源限制、上游白名单与异步处理，并前往路由、目录、计价、状态页和审计。
 
 草稿只留在当前页面，离开前请完成发布。预演只向本站提交样例，检查项目模型范围、规则、输入保护和请求结构。不会调用上游、检查真实访问密钥的配额或产生账单。若要核对实际额度和候选渠道，请使用对应密钥请求 `/v1/estimate`。样例正文和凭据不写入规则历史或审计。
+
+### 规则包库
+
+「插件中心 → 请求规则 → 规则包库」提供公开体验站、私密对话、代码协作、创意写作四套起点。选择目标项目，核对每条限制，加入草稿后仍需走预演和发布。再次导入同项目同 ID 的包会预览替换位置，其他项目保持原样。恢复较早版本请使用版本历史。
+
+可下载后在其他站点复用。每个包不超过 16 KiB，含 1 至 16 条内置规则。包不携带项目、模型、用户或脚本权限，安装时在所选项目的全部适用模型上生效。分发前请检查自定义名称是否包含内部信息。`POST /api/extensions/packages/preview` 接受当前版本、规则草稿、目标项目及如下 `package` 对象，仅返回合并预览。
+
+```json
+{"format":"niceapi.rules/v1","info":{"id":"studio","name":"体验上限","version":1},"rules":[{"name":"温度上限","kind":"temperatureLimit","value":0.7}]}
+```
 
 ### 支持的规则
 
@@ -73,9 +83,13 @@
 | [本地 Ollama](https://docs.ollama.com/api/openai-compatibility) | `ollama` 通过 `/v1` 转发，用 [`/api/tags`](https://docs.ollama.com/api/tags) 检查本机可见模型。明确选择无需认证，不接受上游凭据 |
 | [OpenRouter](https://openrouter.ai/docs/quickstart) | `openrouter` 使用 Bearer 和官方 `https://openrouter.ai/api/v1`，上游填写完整模型标识。拒绝客户端提交 [`models` 备用列表](https://openrouter.ai/docs/guides/routing/model-fallbacks)，请在平台配置备用线路 |
 | [Gemini 原生 OAuth](https://ai.google.dev/gemini-api/docs/oauth) | `gemini-oauth` 用 Bearer 访问令牌和 Google Cloud 配额项目 ID，通过 `x-goog-user-project` 发送。使用官方 `generativelanguage.googleapis.com` 的 `/v1beta` 或 `/v1` |
+| Vertex AI | `vertex` 使用访问令牌，`vertex-sa` 仅接受 Google 服务账号 JSON，令牌自动换取并在到期前更新。确认官方项目、区域和 Google 发布商路径。上游只填 Google 模型 ID |
+| Amazon Bedrock | `bedrock` 使用区域运行时根地址与 Bedrock API Key，通过 Converse / ConverseStream 对接。填模型或推理配置 ID，暂不接受 ARN 和长期 AWS 密钥对 |
+| Dify / Coze | `dify` 填会话应用密钥，支持单条用户消息。`coze` 选择扣子国内或国际站，填已发布的 Bot ID。应用决定内部调用和提示，采购和销售均只支持免费或按次。请核对所需变量与数据保留策略 |
+| 绘图与视频 | `mj` 连接你已授权的 MJ 任务网关，`fal-kling` 连接 fal 队列上的可灵 2.6 Pro。详见[媒体任务](tasks.md) |
 | 常用兼容地址 | [OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)、[Anthropic](https://platform.claude.com/docs/en/build-with-claude/working-with-messages)、[Gemini](https://ai.google.dev/api/generate-content)、[DeepSeek](https://api-docs.deepseek.com/)、[百炼](https://help.aliyun.com/zh/model-studio/base-url)、[智谱](https://docs.bigmodel.cn/cn/guide/develop/openai/introduction)、[Kimi](https://platform.moonshot.cn/docs/guide/start-using-kimi-api)、[硅基流动](https://docs.siliconflow.cn/docs/userguide/quickstart) 和 [Mistral](https://docs.mistral.ai/api/endpoint/chat) 沿用对应的标准协议 |
 
-- 渠道 API 保留 `provider` 为 `openai`、`anthropic` 或 `gemini`。可选的 `limits.profile` 指定上表模式，Gemini OAuth 另填 `limits.quotaProject`。访问令牌填入凭据栏，去掉 `Bearer ` 前缀，不要上传服务账号 JSON。请在到期前更新令牌，当前不自动续期。
+- 渠道 API 保留 `provider` 为 `openai`、`anthropic` 或 `gemini`。可选的 `limits.profile` 指定上表模式，Gemini OAuth 另填 `limits.quotaProject`。访问令牌填入凭据栏，去掉 `Bearer ` 前缀。只有 `vertex-sa` 接受服务账号 JSON 并自动换取令牌，其他模式需在凭据到期前更新。
 - 云服务专用模式仅接受所选服务的官方 HTTPS 地址。修改地址、认证模式或配额项目后需重新提供凭据。Ollama 例外，必须由运维侧用 `NICEAPI_ALLOW_ORIGINS` 明确批准来源。例如网关与 Ollama 同机时，批准 `http://127.0.0.1:11434`，在渠道中填写 `http://127.0.0.1:11434/v1`。容器中的回环地址指向容器本身。不要将本地模型服务直接暴露到公网。
 - 「健康度」显示路由状态、当前并发和最近一分钟负载。近 15 分钟的样本统计按模型展示。目录响应时间与推理首字耗时分开记录。主动实测会调用模型，需另设采购价和当日预算。
 - 目录支持新增、移除、未接入和线路缺失筛选，记录最近 30 次检查。失败保留上次成功快照。确认变动仅更新比较基准，模型和价格保持原样。

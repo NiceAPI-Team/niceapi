@@ -67,6 +67,7 @@ pub fn detail(
     s.scope(p)?;
     let mode = crate::checkout::mode(app);
     let creem = crate::finance::creem::catalog(db, app, s, p)?;
+    let epay = crate::finance::epay::catalog(db, app, s, p)?;
     let mut policy = policy(db, p)?;
     let online =
         mode.is_some() && mode == policy["provider"].as_str() && policy["checkout"] == true;
@@ -96,7 +97,7 @@ pub fn detail(
     };
     let wallet=db.find("SELECT project,balance,held,balance-held AS available,version FROM wallets WHERE project=?",[p])?;
     Ok(
-        json!({"project":p,"hasOrders":history_available,"hasMovements":movements,"provider":mode,"creem":creem,"policy":policy,"active":usable(db,p).is_ok(),"wallet":wallet,"movements":history,"plans":plans,"current":plans::active(db,p,now())?}),
+        json!({"project":p,"hasOrders":history_available,"hasMovements":movements,"provider":mode,"creem":creem,"epay":epay,"policy":policy,"active":usable(db,p).is_ok(),"wallet":wallet,"movements":history,"plans":plans,"current":plans::active(db,p,now())?}),
     )
 }
 pub fn post(
@@ -221,9 +222,13 @@ pub fn decide(db: &Store, s: &Session, d: &V) -> Result<V> {
     if d["status"] != "cancelled" {
         s.admin()?;
     }
-    crate::finance::once(db, s, "order", d, || decide_order(db, s, d))
+    crate::finance::once(db, s, "order", d, || decide_order(db, s, d, false))
 }
-fn decide_order(db: &Store, s: &Session, d: &V) -> Result<V> {
+pub(crate) fn review_deposit(db: &Store, review: crate::auth::PaymentReview<'_>) -> Result<V> {
+    let (s, d) = review.into_order();
+    crate::finance::once(db, s, "order", &d, || decide_order(db, s, &d, true))
+}
+fn decide_order(db: &Store, s: &Session, d: &V, delegated: bool) -> Result<V> {
     let id = text(d, "id", 128)?;
     let status = choice(
         text(d, "status", 16)?,
@@ -242,7 +247,13 @@ fn decide_order(db: &Store, s: &Session, d: &V) -> Result<V> {
         }
         "用户撤销"
     } else {
-        s.admin()?;
+        if delegated {
+            if row["applicant"] == s.id || row["project"] == s.project() {
+                return Err(Error::forbidden());
+            }
+        } else {
+            s.admin()?;
+        }
         text(d, "decision", 240)?
     };
     if status == "settled" {

@@ -35,7 +35,7 @@ fn digest(path: &Path) -> Result<String> {
     }
     Ok(format!("{:x}", hash.finalize()))
 }
-fn read(src: &Path) -> Result<Connection> {
+pub(crate) fn read(src: &Path) -> Result<Connection> {
     let path = src.join(FILE);
     ensure!(path.is_file(), "未找到数据库，检查不会初始化空目录");
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -75,11 +75,13 @@ pub fn check(src: &Path, master: Option<&str>) -> Result<V> {
 pub fn snapshot(src: &Path, dest: &Path, master: Option<&str>) -> Result<V> {
     let source = read(src)?;
     let vault = Vault::load(src, master)?;
-    db::validate(&source, &vault)?;
+    snapshot_connection(&source, dest, &vault)
+}
+pub(crate) fn snapshot_connection(source: &Connection, dest: &Path, vault: &Vault) -> Result<V> {
+    db::validate(source, vault)?;
     create(dest)?;
-    let clone = copy_to(&source, &dest.join(FILE))?;
-    drop(source);
-    db::validate(&clone, &vault)?;
+    let clone = copy_to(source, &dest.join(FILE))?;
+    db::validate(&clone, vault)?;
     let mut stats = verify::ledger(&clone)?;
     drop(clone);
     stats["format"] = json!(FORMAT);
@@ -186,10 +188,11 @@ impl PaymentReview {
 /// Revoke transient privileges, stop work with possible external effects, and
 /// preserve reservations for reconciliation. A scheduled price might already
 /// have gone live in the original installation.
-fn isolate(copy: &Connection, restore: bool) -> Result<()> {
+pub(crate) fn isolate(copy: &Connection, restore: bool) -> Result<()> {
     let tx = copy.unchecked_transaction()?;
     let t = now();
     tx.execute_batch("DELETE FROM sessions; DELETE FROM enrollments;
+        DELETE FROM config WHERE key GLOB 'cluster:pending:*';
         UPDATE incident_events SET delivery='skipped',due=NULL WHERE delivery='waiting';
         UPDATE batches SET restored=1,status='cancelling',cancelling=coalesce(cancelling,created),grant=NULL WHERE ended IS NULL;
         UPDATE inventory SET due=NULL,minutes=0 WHERE minutes>0;
@@ -200,7 +203,7 @@ fn isolate(copy: &Connection, restore: bool) -> Result<()> {
     let payments=tx.execute("UPDATE config SET value=json_set(value,'$.checkout',json('false'),'$.provider',NULL,'$.version',coalesce(value->>'version',0)+1)
         WHERE key GLOB 'commerce:*' AND value->>'checkout'=1",[])?;
     let creem=tx.execute("UPDATE config SET value=json_set(value,'$.enabled',json('false'),'$.version',coalesce(value->>'version',0)+1)
-        WHERE key GLOB 'commerce:creem:*' AND value->>'enabled'=1",[])?;
+        WHERE (key GLOB 'commerce:creem:*' OR key GLOB 'commerce:epay:*') AND value->>'enabled'=1",[])?;
     // A clone must not resume external balance checks from the source instance.
     let balances=tx.execute("UPDATE config SET value=json_remove(value,'$.schedule','$.manualVersion') WHERE key GLOB 'balance:*' AND (json_type(value,'$.schedule')='object' OR json_type(value,'$.manualVersion')='integer')",[])?;
     let reset = tx.execute("DELETE FROM config WHERE key GLOB 'identity:reset:*'", [])?;
@@ -211,7 +214,7 @@ fn isolate(copy: &Connection, restore: bool) -> Result<()> {
         let oauth = tx.execute("DELETE FROM config WHERE key GLOB 'identity:oauth:*'", [])?;
         let bindings = tx.execute("DELETE FROM config WHERE key GLOB 'identity:github:*'", [])?;
         let passkeys = tx.execute("DELETE FROM config WHERE key GLOB 'identity:passkey:*'", [])?;
-        tx.execute_batch("DELETE FROM config WHERE key IN ('site:previous','identity:last-rollout');
+        tx.execute_batch("DELETE FROM config WHERE key IN ('site:previous','identity:last-rollout','identity:roles:previous') OR key GLOB 'identity:grant:*';
           UPDATE config SET value=json_set(value,'$.mode','closed','$.template','','$.gated',json('false'),'$.gateDigest',NULL,'$.version',coalesce(value->>'version',0)+1)
           WHERE key='identity:registration';
           UPDATE config SET value=json_set(value,'$.pending',NULL,'$.version',coalesce(value->>'version',0)+1)
@@ -231,9 +234,9 @@ fn isolate(copy: &Connection, restore: bool) -> Result<()> {
         // and amount intact. Never re-create an unbound checkout during recovery.
         let held=tx.execute("INSERT OR IGNORE INTO config(key,value)
           SELECT 'backup:payment:'||id,json_object('at',?,'status',status,'method',method,'amount',amount,'project',project)
-          FROM deposits WHERE status IN ('checkout','review') AND method IN ('stripe','test','creem','creem_test')",[t])?;
+          FROM deposits WHERE status IN ('checkout','review') AND method IN ('stripe','test','creem','creem_test','epay','epay_test')",[t])?;
         tx.execute("UPDATE deposits SET status='review',updated=?,decision=CASE WHEN decision='' THEN '备份恢复后暂停自动入账，请保留订单号，由管理员核对原单。' ELSE decision END
-          WHERE status IN ('checkout','review') AND method IN ('stripe','test','creem','creem_test')",[t])?;
+          WHERE status IN ('checkout','review') AND method IN ('stripe','test','creem','creem_test','epay','epay_test')",[t])?;
         actions["applications"] = json!(applications);
         actions["github"] = json!(bindings);
         actions["passkeys"] = json!(passkeys);

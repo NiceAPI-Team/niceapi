@@ -7,6 +7,9 @@ use crate::{
 };
 use serde_json::{Value as V, json};
 
+#[path = "tariff_rules.rs"]
+mod rules;
+
 pub fn tiers(rate: &V) -> impl Iterator<Item = &V> {
     std::iter::once(rate)
         .chain(rate.get("tier"))
@@ -53,11 +56,21 @@ pub fn normalize_rates(raw: &V, result: &mut V) -> Result<()> {
         if above <= previous {
             return Err(Error::invalid("输入阈值须逐档递增，不能重复"));
         }
-        if ["tier", "extraTiers", "fees", "schedule", "batch"]
-            .iter()
-            .any(|k| !entry[*k].is_null())
+        if [
+            "tier",
+            "extraTiers",
+            "fees",
+            "schedule",
+            "batch",
+            "conditions",
+            "serviceBps",
+        ]
+        .iter()
+        .any(|k| !entry[*k].is_null())
         {
-            return Err(Error::invalid("附加费和批处理折扣请在基础价表中设置"));
+            return Err(Error::invalid(
+                "条件计费、服务档、附加费和批处理折扣请在基础价表中设置",
+            ));
         }
         let mut tier = money::card(entry)?;
         extras(entry, &mut tier)?;
@@ -81,6 +94,12 @@ pub fn options(raw: &V, rate: &mut V) -> Result<()> {
             .any(|k| !raw[*k].is_null())
     {
         return Err(Error::invalid("细分价格、阶梯和附加费用须按用量计费"));
+    }
+    if let Some(conditions) = raw.get("conditions") {
+        if rate["mode"] != "tokens" {
+            return Err(Error::invalid("条件计费只适用于按 Token 计费"));
+        }
+        rate["conditions"] = rules::normalize(conditions)?;
     }
     if !raw["serviceBps"].is_null() {
         let bands = raw["serviceBps"]
@@ -208,7 +227,14 @@ impl Bill {
         if n == 0 {
             return Ok(());
         }
-        self.subtotal += i128::from(n) * units(price)? * factor * if call { PER_CALL } else { 1 };
+        let increment = i128::from(n)
+            .checked_mul(units(price)?)
+            .and_then(|v| v.checked_mul(factor))
+            .and_then(|v| v.checked_mul(if call { PER_CALL } else { 1 }))
+            .and_then(|v| self.subtotal.checked_add(v))
+            .filter(|&v| v <= i128::MAX - SCALE / 2)
+            .ok_or_else(|| Error::new(400, "amount_out_of_range", "金额超过单笔上限"))?;
+        self.subtotal = increment;
         let next = bound((self.subtotal + SCALE / 2) / SCALE)?;
         let mut row = json!({"kind":kind,"quantity":n,"unit":price,"amount":next-self.amount});
         if factor != FACTORS {
@@ -240,11 +266,14 @@ pub fn invoice(rate: &V, u: Usage) -> Result<Invoice> {
     if rate["mode"] == "request" {
         bill.push("request", 1, &rate["each"], bps, true)?;
     } else {
+        let rule = rules::matched(rate, u)?;
         let mut base = u.values();
         let flat = flat_cache(rate);
         let mut extras = vec![];
         for ((k, parent), count) in EXTRAS.into_iter().zip(u.detail.counts()) {
-            if extra(rate, card, k).is_null() || flat && matches!(parent, "read" | "write") {
+            if rules::price(rule, k, extra(rate, card, k)).is_null()
+                || flat && matches!(parent, "read" | "write")
+            {
                 continue;
             }
             if u.detail.ambiguous_media && matches!(parent, "input" | "read") {
@@ -269,11 +298,18 @@ pub fn invoice(rate: &V, u: Usage) -> Result<Invoice> {
             } else {
                 *key
             };
-            bill.push(key, count, &card[k], bps, false)?;
+            bill.push(key, count, rules::price(rule, k, &card[k]), bps, false)?;
         }
         for (key, count) in extras {
-            bill.push(key, count, extra(rate, card, key), bps, false)?;
+            bill.push(
+                key,
+                count,
+                rules::price(rule, key, extra(rate, card, key)),
+                bps,
+                false,
+            )?;
         }
+        rules::add_lines(&mut bill, rule, u, bps)?;
         for (key, count) in [
             ("perRequest", 1),
             ("webSearch", u.detail.web_search),
@@ -319,27 +355,23 @@ pub fn ceiling(rate: &V, input: i64, output: i64) -> Result<i64> {
             .and_then(|v| v["above"].as_i64())
             .unwrap_or(input)
             .min(input);
-        let (mut max_in, mut max_out) = (0, 0);
-        for (k, parent) in EXTRAS {
-            let price = extra(rate, c, k);
-            if price.is_null() || flat && matches!(parent, "read" | "write") {
-                continue;
-            }
-            let value = units(price)?;
-            if parent == "output" {
-                max_out = max_out.max(value)
-            } else {
-                max_in = max_in.max(value)
-            }
-        }
-        let mut unit = max_in.max(units(&c["input"])?);
-        if !flat {
-            for k in ["read", "write", "write1h"] {
-                unit = unit.max(units(&c[k])?)
+        let floor = c["above"].as_i64().map_or(0, |n| n + 1);
+        let span = rules::Bounds::new(floor, cap, output);
+        let mut covered = false;
+        for rule in rate["conditions"].as_array().into_iter().flatten() {
+            if let Some(feasible) = span.for_branch(rule)? {
+                exposure = exposure.max(branch_ceiling(rate, c, rule, feasible, bps, flat)?);
+                // A rule that covers this entire tier precludes every later
+                // branch and the default rate. Partial overlaps stay conservative.
+                if feasible.covers(&span) {
+                    covered = true;
+                    break;
+                }
             }
         }
-        exposure = exposure
-            .max(i128::from(cap) * unit + i128::from(output) * max_out.max(units(&c["output"])?));
+        if !covered {
+            exposure = exposure.max(branch_ceiling(rate, c, &V::Null, span, bps, flat)?);
+        }
     }
     let mut addons = fee(rate, "perRequest")?;
     for (k, enabled) in [("webSearch", "reserveSearch"), ("webFetch", "reserveFetch")] {
@@ -347,7 +379,44 @@ pub fn ceiling(rate: &V, input: i64, output: i64) -> Result<i64> {
             addons += fee(rate, k)? * i128::from(rate["fees"]["toolLimit"].as_i64().unwrap_or(1))
         }
     }
-    bound(((exposure * bps + SCALE - 1) / SCALE + addons * 1000).max(fee(rate, "minimum")? * 1000))
+    bound((exposure + addons * 1000).max(fee(rate, "minimum")? * 1000))
+}
+
+// Max over the same price cells used by invoice(). All progressive
+// coefficients are positive, so charging each at its feasible maximum
+// cannot underestimate the hold, even with correlated input/output counters.
+fn branch_ceiling(
+    rate: &V,
+    card: &V,
+    rule: &V,
+    bounds: rules::Bounds,
+    bps: i128,
+    flat: bool,
+) -> Result<i128> {
+    let (mut max_in, mut max_out) = (0, 0);
+    for (k, parent) in EXTRAS {
+        let price = rules::price(rule, k, extra(rate, card, k));
+        if price.is_null() || flat && matches!(parent, "read" | "write") {
+            continue;
+        }
+        let value = units(price)?;
+        if parent == "output" {
+            max_out = max_out.max(value)
+        } else {
+            max_in = max_in.max(value)
+        }
+    }
+    let mut unit = max_in.max(units(rules::price(rule, "input", &card["input"]))?);
+    if !flat {
+        for k in ["read", "write", "write1h"] {
+            unit = unit.max(units(rules::price(rule, k, &card[k]))?)
+        }
+    }
+    let output_price = max_out.max(units(rules::price(rule, "output", &card["output"]))?);
+    let raw = i128::from(bounds.hi[0]) * unit
+        + i128::from(bounds.hi[5]) * output_price
+        + rules::token_additions(rule, &bounds)?;
+    Ok((raw * bps + SCALE - 1) / SCALE + rules::call_addition(rule)? * 1000)
 }
 
 #[cfg(test)]

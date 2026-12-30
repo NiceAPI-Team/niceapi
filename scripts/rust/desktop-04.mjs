@@ -1,0 +1,95 @@
+import { manifest, memberSetup } from './member-lab.mjs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { fresh, password } from './lab.mjs'
+import { openBrowser } from './desktop-base.mjs'
+
+test('desktop · scope a duty, assign it and verify a separate member workspace', async (t) => {
+  const app = await fresh(t)
+  const pass = password()
+  await app.root.ok('users', { name: 'teammate', role: 'member', project: 'default', password: pass })
+  const { p, b, l, go, wh, shot } = await openBrowser(t, app, 'permissions')
+  p.setDefaultTimeout(7000)
+  await l('.perm-console').waitFor()
+  await b('创建角色').waitFor()
+  await shot('permissions')
+  await b('创建角色').click()
+  const factor = async (reason) => {
+    await l('input[name=reason]').last().fill(reason)
+    await l('input[type=password]').last().fill(app.pass)
+  }
+  await factor('工作日运营值班')
+  await b('确认创建').click()
+  await b('分配角色', 0).click()
+  await factor('新渠道发布后巡检')
+  await b('确认分配').click()
+  await l('input[name=reason]').waitFor({ state: 'hidden' })
+  await wh(390, 844)
+  await shot('permissions-mobile')
+  await wh(1536, 960)
+  const member = app.client()
+  await member.ok('login', { name: 'teammate', password: pass })
+  const [name, value] = member.headers().cookie.split('=')
+  await p.context().clearCookies()
+  await p.context().addCookies([{ name, value, url: app.url }])
+  await p.goto('about:blank')
+  await go('work/duties', 'input[type=password]')
+  await l('input[type=password]').last().fill(pass)
+  await b('验证并进入').click()
+  await l('.perm-area-tabs').waitFor()
+  assert.equal(await p.getByRole('button', { name: '新建角色' }).count(), 0)
+  await p.getByText('授权工作台', { exact: true }).last().waitFor()
+  await shot('member-duties')
+})
+test('desktop · configure local currency with an explicit USD preview and save a draft', async (t) => {
+  const app = await fresh(t)
+  await app.root.ok('projects/default', { name: 'Studio', version: 1, prepaid: true })
+  const { p, b, l, shot } = await openBrowser(t, app, 'finance')
+  p.setDefaultTimeout(7000)
+  await b('扣费设置').click()
+  await p.getByText('易支付', { exact: true }).last().click()
+  await b('添加档位').click()
+  await p.getByLabel('微信支付', { exact: true }).check()
+  await p.getByLabel('支付宝', { exact: true }).check()
+  const fields = l('.epay-tier input')
+  await fields.nth(0).fill('70')
+  await fields.nth(1).fill('10')
+  await fields.nth(2).fill('0.5')
+  await p.getByText('钱包合计增加 $10.50', { exact: true }).waitFor()
+  await shot('epay')
+  await b('保存草稿').click()
+  await l('.epay-tier').waitFor({ state: 'hidden' })
+  assert.equal((await app.root.ok('wallet?compact=1')).epay.tiers[0].price, 7000)
+})
+
+test('desktop · pick a rule pack and stage it without publishing', async (t) => {
+  const app = await fresh(t)
+  const { p, b, l, shot } = await openBrowser(t, app, 'plugins')
+  p.setDefaultTimeout(7500)
+  await b('规则包库').click()
+  await b('加入草稿').waitFor()
+  await shot('packages')
+  await b('加入草稿').click()
+  await l('.pack-scope').first().waitFor()
+  assert.equal((await app.root.ok('extensions')).live.version, 0)
+})
+
+test('desktop · check source conversion, authorize opening balances, and return to the member list', async (t) => {
+  const app = await fresh(t)
+  await memberSetup(app)
+  const { p, l, b, shot } = await openBrowser(t, app, 'accounts')
+  p.setDefaultTimeout(9000)
+  await b('迁入成员').click()
+  await l('.mem-import input[type=file]').setInputFiles({
+    name: 'team.niceapi.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(manifest)),
+  })
+  await b('预览迁入').click()
+  await b('确认迁入').waitFor()
+  await shot('member-import')
+  await l('.mem-verify input[name=current]').fill(app.pass)
+  await b('确认迁入').click()
+  await b('返回成员列表').click()
+  await p.getByText('studio.lin', { exact: true }).first().waitFor()
+})

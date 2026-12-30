@@ -462,3 +462,34 @@ test('catalog checks preserve order, aggregate private results and retain the la
   assert.equal((await a.ok('extensions/channels')).inventory[ids[2]].error, bad.results[0].error)
   assert.equal(mock.calls.filter((c) => c.method !== 'GET').length, 0)
 })
+
+test('rule packs merge only in the chosen project and retain the preview/publish boundary', async (t) => {
+  const { a, member, restricted, mock } = await setup(t)
+  const path = 'extensions/packages/preview'
+  const info = { id: 'studio', name: 'Studio', version: 2 }
+  const entry = { name: 'Sample rule', kind: 'temperature', value: 0.6 }
+  const pack = { format: 'niceapi.rules/v1', info, rules: [entry] }
+  const request = { version: 0, rules: [], project: 'default', package: pack }
+  await member.expect(403, path, request)
+  for (const scope of [{ script: 'test' }, { models: ['studio'] }, { projects: [restricted.id] }]) {
+    await a.expect(400, path, { ...request, package: { ...pack, rules: [{ ...entry, ...scope }] } })
+  }
+  const draft = await a.ok(path, request)
+  assert.equal(draft.changed, true)
+  assert.deepEqual(draft.rules[0].projects, ['default'])
+  assert.deepEqual(draft.rules[0].models, [])
+  assert.deepEqual(draft.rules[0].package, info)
+  const same = { ...request, rules: draft.rules }
+  assert.equal((await a.ok(path, same)).changed, false)
+  await a.expect(409, path, { ...same, package: { ...pack, info: { ...info, version: 1 } } })
+  const other = await a.ok(path, { ...same, project: restricted.id })
+  assert.equal(other.rules.length, 2)
+  assert.deepEqual(other.rules[1].projects, [restricted.id])
+  assert.equal((await a.ok('extensions')).live.version, 0)
+  const data = { version: 0, rules: other.rules }
+  const { review } = await a.ok(preview, { ...data, sample })
+  await a.ok(publish, { ...data, review, reason: 'Scope a bundle' })
+  assert.deepEqual((await a.ok('extensions')).live.rules[1].package, info)
+  await a.expect(409, path, same)
+  assert.equal(mock.count, 0)
+})

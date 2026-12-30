@@ -7,22 +7,25 @@ import { B, Box, CopyButton, Empty, Field, Hint, Label, Overlay, Pair, SearchBox
 import { Table } from './access'
 import { charge, intent, Pages, precise, Reference, useSearch } from './finance-tools'
 import type { CreemOrder } from './finance-creem'
+import type { EPayInfo } from './finance-epay'
+const EPayReceipt = lazy(() => import('./finance-epay').then((m) => ({ default: m.EPayReceipt })))
 const CreemReceipt = lazy(() => import('./finance-creem').then((m) => ({ default: m.CreemReceipt })))
 
 type Checkout = { url?: string; id: string; status: string }
-type Deposit = CreemOrder & {
-  method: 'manual' | 'test' | 'stripe' | 'creem' | 'creem_test'
-  id: string
-  applicant: string
-  applicantName: string
-  project: string
-  amount: number
-  created: number
-  note: string
-  decision?: string
-  requiresOther?: boolean
-  status: string
-}
+type Deposit = CreemOrder &
+  EPayInfo & {
+    method: 'manual' | 'test' | 'stripe' | 'creem' | 'creem_test' | 'epay' | 'epay_test'
+    id: string
+    applicant: string
+    applicantName: string
+    project: string
+    amount: number
+    created: number
+    note: string
+    decision?: string
+    requiresOther?: boolean
+    status: string
+  }
 const decisions: Record<string, string> = {
   settled: '已入账',
   pending: '待审核',
@@ -41,6 +44,8 @@ const methods = {
   stripe: 'Stripe',
   creem: 'Creem',
   creem_test: 'Creem 测试',
+  epay: '易支付',
+  epay_test: '易支付测试',
 }
 export function Deposits() {
   const { s, epoch, inAdmin, pop } = useSite()
@@ -236,7 +241,7 @@ export function Deposit() {
             v={(decisions[order.status] || order.status) + (order.openCases ? ' · 待核对' : '')}
           />
           <Pair k="支付渠道" v={methods[order.method]} />
-          {order.recovery && !order.openCases && (
+          {order.recovery && !order.openCases && !order.method.startsWith('epay') && (
             <>
               <Hint tone="orange">
                 {inAdmin
@@ -255,7 +260,11 @@ export function Deposit() {
               )}
             </>
           )}
-          {order.method.startsWith('creem') ? (
+          {order.method.startsWith('epay') ? (
+            <Suspense fallback={<p role="status">正在加载付款详情…</p>}>
+              <EPayReceipt order={order} refresh={reload} />
+            </Suspense>
+          ) : order.method.startsWith('creem') ? (
             <Suspense fallback={<p role="status">正在加载付款详情…</p>}>
               <CreemReceipt order={order} refresh={reload} confirmed={confirmed} />
             </Suspense>

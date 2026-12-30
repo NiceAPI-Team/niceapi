@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react'
+import { ConditionSummary } from './condition-summary'
+import type { Evidence } from './condition-data'
 import { ArrowRight, CalendarClock, History, TriangleAlert } from 'lucide-react'
 import { api, useSite, useAction, useLoad } from './brain'
 import { B, Box, Field, Hint, Row, Select, Label, Overlay, Toggle, Pair, Empty } from './ui'
@@ -18,7 +20,7 @@ type Item = {
   from: Rate
   to: Rate
   changes: Change[]
-  example?: { base: number; peak?: number; threshold?: number; batch: boolean }
+  example?: { base: number; peak?: number; threshold?: number; batch: boolean; lines?: Evidence[] }
   calendarChanged?: boolean
   batchChanged?: boolean
   limitChanged?: boolean
@@ -100,6 +102,15 @@ function adjust(rate: Rate, basis: number): Rate {
     output.fees = Object.fromEntries(
       Object.entries(rate.fees).map(([k, v]) => [k, typeof v === 'string' ? change(v) : v]),
     )
+  if (rate.conditions)
+    output.conditions = rate.conditions.map((rule) => ({
+      ...rule,
+      rates: rule.rates
+        ? Object.fromEntries(Object.entries(rule.rates).map(([k, v]) => [k, change(v)]))
+        : undefined,
+      bands: rule.bands?.map((b) => ({ ...b, unit: change(b.unit)! })),
+      fee: change(rule.fee),
+    }))
   if (rate.extraTiers)
     output.extraTiers = rate.extraTiers.map((t) => ({ ...adjust(t, basis), above: t.above }))
   if (rate.schedule) output.schedule = { ...rate.schedule, peak: adjust(rate.schedule.peak, basis) }
@@ -150,6 +161,19 @@ function Changes({ items }: { items: Item[] }) {
               {row.example.peak != null && <strong>高峰 {money(row.example.peak, 9)}</strong>}
             </div>
           )}
+          {row.example && row.to.conditions && (
+            <small>
+              条件计费 · {row.example.lines?.find((l) => l.kind === 'condition')?.name || '未命中，按原价'}
+            </small>
+          )}
+          {(row.from.conditions || row.to.conditions) &&
+            JSON.stringify(row.from.conditions) !== JSON.stringify(row.to.conditions) && (
+              <div className="time-change">
+                <strong>条件计费变更</strong>
+                <ConditionSummary title="原规则" rules={row.from.conditions} />
+                <ConditionSummary title="新规则" rules={row.to.conditions} open={items.length === 1} />
+              </div>
+            )}
           {row.calendarChanged && (
             <div className="time-change">
               <strong>时段规则变更</strong>
@@ -198,7 +222,9 @@ function Changes({ items }: { items: Item[] }) {
           {!!row.losses?.length && (
             <Hint tone="orange">{row.losses.join('、')} 的售价低于部分线路的采购价。</Hint>
           )}
-          {!!row.unknown && <Hint tone="orange">{row.unknown} 条线路缺少可比较的采购价。</Hint>}
+          {!!row.unknown && (
+            <Hint tone="orange">{row.unknown} 条线路无法逐项比较采购价，请核对分支规则和历史回放。</Hint>
+          )}
         </div>
       ))}
     </>
@@ -253,7 +279,7 @@ export function Review({
       {preview.needsReview && (
         <Row
           name="已核对采购成本风险"
-          desc="我了解本次变更存在低于成本或无法核算的线路。"
+          desc="我已核对调价规则与适用范围，理解部分费用可能低于采购成本或无法直接比较。"
           side={<Toggle label="已核对采购成本风险" on={confirmed} change={confirm} />}
         />
       )}

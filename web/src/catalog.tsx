@@ -1,6 +1,15 @@
 import { useState } from 'react'
 import type { ModelDraft } from './imports'
 import { realtimeChannel } from './realtime'
+import {
+  fixedModel,
+  profileAllows,
+  manualModels,
+  application,
+  chatWire,
+  profileHint,
+  upstreamLabel,
+} from './extensions-cloud'
 import { FileInput, Plus, Trash2, History, Coins, Route, ArrowUpRight, BadgeInfo } from 'lucide-react'
 import { useSite } from './brain'
 import { Input } from './common'
@@ -177,9 +186,12 @@ function LaneForm({
   const constraints = l.constraints || {}
   const realtime = kind === 'realtime'
   const tool = searchName(kind)
+  const profile = c?.limits.profile
+  const app = application(profile)
+  const costKind = app ? 'application' : kind
   const allowed = tool
     ? s.channels.filter(searchChannel)
-    : s.channels.filter((ch) => !realtime || realtimeChannel(ch))
+    : s.channels.filter((ch) => (realtime ? realtimeChannel(ch) : profileAllows(kind, ch.limits.profile)))
   return (
     <div className="lane-form">
       <div className="row justify-between">
@@ -194,26 +206,33 @@ function LaneForm({
           <Select
             label="上游渠道"
             value={l.channel}
-            onChange={(channel) =>
+            onChange={(channel) => {
+              const next = s.channels.find((row) => row.id === channel)?.limits.profile
               patch({
                 channel,
-                dialect: 'native',
+                upstream: fixedModel(next)
+                  ? fixedModel(next)
+                  : (manualModels(next) || manualModels(profile)) && profile !== next
+                    ? ''
+                    : l.upstream,
+                dialect: chatWire(next) ? 'chat' : 'native',
                 constraints: realtime ? {} : { ...constraints, messagesViaChat: undefined },
               })
-            }
+            }}
             options={options(allowed.filter((ch) => ch.id === l.channel || !used.includes(ch.id)))}
           />
         </Field>
         <Input
-          label={c?.limits?.profile?.startsWith('azure') ? '上游部署名（Deployment）' : '上游模型 ID'}
+          label={profile?.startsWith('azure') ? '上游部署名（Deployment）' : upstreamLabel(profile)}
           hint={
             c?.limits?.profile?.startsWith('azure')
               ? '请填写 Azure 已创建的部署名称。目录中的模型 ID 可能与部署名不同。'
-              : undefined
+              : profileHint(profile) || undefined
           }
           required
           v={l.upstream}
-          readOnly={!!tool}
+          readOnly={!!tool || !!fixedModel(profile)}
+          pattern={profile === 'coze' ? '[0-9]{5,32}' : undefined}
           maxLength={160}
           change={(upstream) => patch({ upstream })}
         />
@@ -246,7 +265,7 @@ function LaneForm({
         <details className="live-detail">
           <summary>兼容性与容量限制</summary>
           <div className="stack">
-            {kind === 'chat' && c?.provider === 'openai' && (
+            {kind === 'chat' && c?.provider === 'openai' && !chatWire(profile) && (
               <Field label="上游接口">
                 <Select
                   label="上游接口"
@@ -271,7 +290,11 @@ function LaneForm({
             {kind === 'chat' && c?.provider === 'openai' && l.dialect !== 'responses' && (
               <Row
                 name="也接收 Messages 请求"
-                desc="通过 Chat Completions 转换文本、用户图片和函数工具。缓存控制、思考和内置工具仍需原生线路。"
+                desc={
+                  app
+                    ? '仅转换符合应用要求的文字消息。应用的提示词、工具和生成上限由应用控制。'
+                    : '通过 Chat Completions 转换文本、用户图片和函数工具。缓存控制、思考和内置工具仍需原生线路。'
+                }
                 side={
                   <Toggle
                     label={'Messages 接入 ' + (index + 1)}
@@ -283,7 +306,7 @@ function LaneForm({
                 }
               />
             )}
-            {canTokens(kind) && (
+            {canTokens(kind) && !app && (
               <div className="live-fields">
                 {(['context', 'output'] as const).map((key) => (
                   <Input
@@ -326,53 +349,91 @@ function LaneForm({
           <Toggle
             label={'采购成本 ' + (index + 1)}
             on={!!l.cost}
-            change={(on) => patch({ cost: on ? defaultRate(kind) : null })}
+            change={(on) => patch({ cost: on ? defaultRate(costKind) : null })}
           />
         }
       />
-      {l.cost && <RateEditor kind={kind} value={l.cost} wholesale change={(cost) => patch({ cost })} />}
+      {l.cost &&
+        (app && l.cost.mode === 'tokens' ? (
+          <Hint tone="orange">
+            应用渠道需要按次或免费采购。
+            <button
+              type="button"
+              className="text-action"
+              onClick={() => patch({ cost: defaultRate(costKind) })}
+            >
+              改为按次
+            </button>
+          </Hint>
+        ) : (
+          <RateEditor kind={costKind} value={l.cost} wholesale change={(cost) => patch({ cost })} />
+        ))}
     </div>
   )
 }
-const newLane = (channel: string, upstream: string): Lane => ({
+const newLane = (channel: string, upstream: string, profile?: string): Lane => ({
   channel,
-  upstream,
+  upstream: fixedModel(profile) || (profile === 'coze' ? '' : upstream),
   priority: 1,
   weight: 100,
-  dialect: 'native',
+  dialect: chatWire(profile) ? 'chat' : 'native',
   constraints: {},
 })
 export function EditModel() {
   const { s, popup } = useSite(),
     m = s.models.find((x) => x.name === popup?.id)
   const prefill = popup?.value
-    ? (JSON.parse(popup.value) as { channel?: string; name?: string; draft?: ModelDraft })
+    ? (JSON.parse(popup.value) as { channel?: string; name?: string; draft?: ModelDraft; profile?: string })
     : null
   const draft = prefill?.draft
-  const [name, rename] = useState(m?.name || draft?.name || prefill?.name || ''),
-    [kind, setKind] = useState(m?.kind || draft?.spec.kind || 'chat'),
+  const firstChannel = prefill?.channel || s.channels[0]?.id || ''
+  const profileFor = (id: string) =>
+    s.channels.find((c) => c.id === id)?.limits.profile ||
+    (prefill?.channel === id ? prefill.profile : undefined)
+  const initialProfile = profileFor(firstChannel)
+  const [name, rename] = useState(
+      m?.name ||
+        draft?.name ||
+        prefill?.name ||
+        (initialProfile === 'mj' || initialProfile === 'fal-kling' ? fixedModel(initialProfile) : ''),
+    ),
+    [kind, setKind] = useState(
+      m?.kind ||
+        draft?.spec.kind ||
+        (initialProfile === 'mj' ? 'mj' : initialProfile === 'fal-kling' ? 'video' : 'chat'),
+    ),
     [max, setMax] = useState(m?.maxOutput || 4096)
   const [rate, setRate] = useState<Rate>(
       m?.rate ||
         (draft?.spec.rate && (draft.spec.rate.mode !== 'tokens' || canTokens(kind))
           ? draft.spec.rate
-          : defaultRate(kind)),
+          : defaultRate(application(initialProfile) ? 'application' : kind)),
     ),
     [enabled, enable] = useState(m?.enabled ?? !draft)
   const [tuning, tune] = useState<Tuning>(m?.tuning || {})
   const [lanes, change] = useState<Lane[]>(
     m?.lanes ||
       draft?.spec.lanes.map((l) => ({ ...newLane(l.channel, l.upstream), ...l })) || [
-        newLane(prefill?.channel || s.channels[0]?.id || '', name),
+        newLane(firstChannel, name, initialProfile),
       ],
   )
   const realtime = kind === 'realtime'
   const native = s.channels.filter(realtimeChannel)
   const tool = searchName(kind)
   const sources = s.channels.filter(searchChannel)
-  const allowed = tool ? sources : realtime ? native : s.channels
+  const allowed = tool
+    ? sources
+    : realtime
+      ? native
+      : s.channels.filter((c) => profileAllows(kind, c.limits.profile))
+  const hasApp = lanes.some((l) => application(profileFor(l.channel)))
+  const appConflict =
+    (hasApp && rate.mode === 'tokens') ||
+    lanes.some((l) => application(profileFor(l.channel)) && l.cost?.mode === 'tokens')
+  const onlyApps = lanes.length > 0 && lanes.every((l) => application(profileFor(l.channel)))
   const remaining = allowed.filter((c) => !lanes.some((l) => l.channel === c.id))
-  const incompatible = (!!tool || realtime) && lanes.some((l) => !allowed.some((c) => c.id === l.channel))
+  const incompatible =
+    (!!tool || realtime || kind !== 'chat') && lanes.some((l) => !allowed.some((c) => c.id === l.channel))
   const compactReady = lanes.some(
     (l) => l.dialect !== 'chat' && s.channels.some((c) => c.id === l.channel && c.provider === 'openai'),
   )
@@ -404,8 +465,12 @@ export function EditModel() {
       tune({})
       return
     }
-    if (!lanes.length && s.channels.length) {
-      change([newLane(s.channels[0].id, name)])
+    if (!lanes.length || lanes.some((l) => !profileAllows(k, profileFor(l.channel)))) {
+      const compatible = lanes
+        .filter((l) => profileAllows(k, profileFor(l.channel)))
+        .map((l) => ({ ...l, cost: null, dialect: 'native' as const, constraints: {} }))
+      const next = s.channels.find((c) => profileAllows(k, c.limits.profile))
+      change(compatible.length ? compatible : next ? [newLane(next.id, name, next.limits.profile)] : [])
       return
     }
     change(
@@ -445,6 +510,7 @@ export function EditModel() {
         disabled={
           conflict ||
           incompatible ||
+          appConflict ||
           ((realtime || !!tool) && !lanes.length) ||
           (tuning.allowCompact && ['chat', 'responses'].includes(kind) && !compactReady) ||
           !name.trim() ||
@@ -464,7 +530,12 @@ export function EditModel() {
             v={name}
             change={(v) => {
               rename(v)
-              if (!m) change(lanes.map((l) => (l.upstream === name ? { ...l, upstream: v } : l)))
+              if (!m)
+                change(
+                  lanes.map((l) =>
+                    l.upstream === name && !manualModels(profileFor(l.channel)) ? { ...l, upstream: v } : l,
+                  ),
+                )
             }}
             placeholder="例如 studio-chat"
             maxLength={160}
@@ -504,7 +575,12 @@ export function EditModel() {
             单个会话最长 120 秒，最多 8 次回复。原生传输文字与音频，不支持工具和转写。
           </Hint>
         )}
-        {['chat', 'responses', 'completion'].includes(kind) && (
+        {hasApp && (
+          <Hint>
+            应用自行管理提示词、输出上限与用量。请按次或免费计价。实际请求会以独立身份调用，多个请求不共享应用会话。
+          </Hint>
+        )}
+        {!onlyApps && ['chat', 'responses', 'completion'].includes(kind) && (
           <Input
             label="最大输出 tokens"
             v={max}
@@ -525,7 +601,7 @@ export function EditModel() {
             change={(v) => tune({ ...tuning, vectorSize: Number(v) })}
           />
         )}
-        {['chat', 'responses'].includes(kind) && (
+        {!onlyApps && ['chat', 'responses'].includes(kind) && (
           <details className="live-detail">
             <summary>计数、上下文压缩与多轮续接</summary>
             <Row
@@ -579,7 +655,7 @@ export function EditModel() {
             size="sm"
             variant="border"
             disabled={!remaining.length || lanes.length >= 32}
-            onClick={() => change([...lanes, newLane(remaining[0].id, name)])}
+            onClick={() => change([...lanes, newLane(remaining[0].id, name, remaining[0].limits.profile)])}
           >
             添加线路
           </B>
@@ -602,7 +678,16 @@ export function EditModel() {
           !lanes.some((l) => l.weight > 0) && <Hint tone="orange">请至少启用一条线路，或先暂停模型。</Hint>
         )}
         <strong>统一销售价格</strong>
-        <RateEditor value={rate} change={setRate} kind={kind} />
+        {hasApp && rate.mode === 'tokens' ? (
+          <Hint tone="orange">
+            这组线路含应用渠道，无法按用量收费。
+            <button type="button" className="text-action" onClick={() => setRate(defaultRate('application'))}>
+              改为按次
+            </button>
+          </Hint>
+        ) : (
+          <RateEditor value={rate} change={setRate} kind={hasApp ? 'application' : kind} />
+        )}
       </Publisher>
     </Overlay>
   )

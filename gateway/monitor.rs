@@ -57,7 +57,7 @@ fn target(db: &Store, app: &App, name: &str, channel: &str, stream: bool) -> Res
         body: json!({"model":name,"stream":stream,"max_tokens":output,"messages":[{"role":"user","content":PROMPT}]}),
     };
     request.prepare(&mut m)?;
-    let draft = adapter::build(&app.net, &request, &lane)?
+    let draft = adapter::preview(&app.net, &request, &lane)?
         .build()
         .map_err(adapter::transport)?;
     let size = draft

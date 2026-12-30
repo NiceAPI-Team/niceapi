@@ -232,6 +232,7 @@ export function Runtime() {
   const d = data?.snapshot,
     ins = d?.instance,
     db = d?.database,
+    shared = db?.journal === 'shared' ? s.database : undefined,
     t = d?.totals,
     r = d?.lastFiveMinutes
   const count = d
@@ -326,11 +327,26 @@ export function Runtime() {
                 </span>
               }
             />
-            <Pair k="当前模式" v={ins.demo ? '本机演示 · 重启后重置' : 'SQLite · 磁盘存储'} />
+            <Pair
+              k="当前模式"
+              v={
+                ins.demo
+                  ? '本机演示 · 重启后重置'
+                  : shared
+                    ? shared.engine + ' · 共享存储'
+                    : 'SQLite · 磁盘存储'
+              }
+            />
+            {shared && (
+              <Pair
+                k="在线节点"
+                v={`控制节点 ${shared.control ? 1 : 0} · 转发节点 ${shared.relays} · 租约 ${shared.leaseSeconds} 秒`}
+              />
+            )}
             <Pair k="统计时区 / 请求上限" v={s.zone + ' · ' + (ins.maxBody / 1048576).toFixed(1) + ' MiB'} />
             <Pair
-              k="主库逻辑大小"
-              v={`${(db.logicalBytes / 1048576).toFixed(1)} MiB · ${db.journal.toUpperCase()} · 结构 v${db.schema}`}
+              k={shared ? '节点工作副本' : '主库逻辑大小'}
+              v={`${(db.logicalBytes / 1048576).toFixed(1)} MiB · ${shared ? '版本 ' + shared.revision : db.journal.toUpperCase()} · 结构 v${db.schema}`}
             />
             <Pair
               k="外键检查 / 告警扫描"

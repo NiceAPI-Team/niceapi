@@ -281,7 +281,7 @@ pub async fn callback(
     q: Query,
 ) -> Result<Response> {
     let source = catalog(app).get(provider)?;
-    let issuer_ok = q.get("iss").is_none_or(|iss| iss == &source.source.origin);
+    let issuer_ok = q.get("iss").is_none_or(|iss| iss == &source.issuer);
     let cancelled = Error::new(
         409,
         "oauth_cancelled",

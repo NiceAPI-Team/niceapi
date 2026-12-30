@@ -64,6 +64,7 @@ function only(value: object, fields: string[]) {
 // Index only existing, explicitly supported price fields. Never infer absent rates or
 // use the currently active band as the whole tariff. Setters target an isolated draft.
 function inspect(rate: Rate, labels: Titles) {
+  if (rate.conditions) throw new Error('含条件计费，请逐项调整分支或选择按比例调价')
   const cells = new Map<string, Cell>()
   const groups: { title: string; row: Rate }[] = []
   function add(
@@ -174,7 +175,7 @@ function inspect(rate: Rate, labels: Titles) {
       throw new Error('规格、单位或数量上限无效')
     const pattern = image
       ? /^(?:auto|[1-9]\d{1,4}x[1-9]\d{1,4}):(?:auto|low|medium|high|standard|hd)$/
-      : /^(?:480p|720p|1080p|4k):(?:silent|audio)$/
+      : /^(?:480p|720p|1080p|4k|native):(?:silent|audio)$/
     for (const key of Object.keys(values).sort()) {
       if (!pattern.test(key)) throw new Error('规格标识无效')
       add(values, key, '规格 · ' + key, image ? '张' : '秒', false, image ? maxQuantity || 1 : 30)

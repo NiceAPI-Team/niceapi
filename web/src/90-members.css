@@ -1,0 +1,163 @@
+.id-tabs .members-launch {
+  margin-inline-start: auto;
+}
+.id-tabs .members-launch + .icon-control {
+  margin-inline-start: 0;
+}
+.mem-import,
+.mem-summary,
+.mem-success {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.mem-steps,
+.mem-steps span,
+.mem-steps i,
+.mem-file,
+.mem-verify,
+.mem-summary > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.mem-steps,
+.mem-import small,
+.mem-summary p,
+.mem-success p {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--quiet);
+}
+.mem-steps {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.mem-steps i {
+  border-radius: 50%;
+  width: 22px;
+  height: 22px;
+  justify-content: center;
+  background: var(--wash);
+  font: 600 12px var(--sans, system-ui);
+}
+.mem-steps span[aria-current],
+.mem-file,
+.mem-success > svg {
+  color: var(--blue);
+}
+.mem-steps span[aria-current] i {
+  background: var(--blue);
+  color: white;
+}
+.mem-select,
+.mem-totals {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 20px;
+  align-items: center;
+}
+.mem-summary,
+.mem-totals {
+  padding: 18px;
+  border-radius: 14px;
+  background: var(--wash);
+}
+.mem-totals {
+  grid-template-columns: 1.3fr 1fr 0.7fr 1fr;
+  overflow-wrap: anywhere;
+  gap: 14px;
+}
+.mem-totals b {
+  display: block;
+  font-size: 17px;
+  margin-top: 5px;
+}
+.mem-summary code {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.75;
+}
+.mem-summary > div {
+  padding: 10px;
+  background: var(--paper);
+  border-radius: 9px;
+}
+.mem-file {
+  cursor: pointer;
+  border: 1px dashed var(--blue);
+  background: color-mix(in srgb, var(--blue) 4%, var(--paper));
+  padding: 19px;
+  gap: 14px;
+  text-align: left;
+  border-radius: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  transition: background var(--tap);
+}
+.mem-file:hover {
+  background: color-mix(in srgb, var(--blue) 9%, var(--paper));
+}
+.mem-file small {
+  display: block;
+  font-weight: 400;
+  font-size: 12px;
+  margin-top: 3px;
+}
+.mem-table {
+  overflow: auto;
+  max-height: min(31vh, 310px);
+  border-radius: 12px;
+  border: 1px solid var(--stroke);
+}
+.mem-table table {
+  width: 100%;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.mem-table :is(td, th) {
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--stroke);
+}
+.mem-table tr:last-child td {
+  border: 0;
+}
+.mem-table th {
+  background: var(--wash);
+  color: var(--quiet);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-size: 12px;
+  font-weight: 500;
+}
+.mem-verify > * {
+  flex: 1;
+}
+.mem-success {
+  text-align: center;
+  justify-items: center;
+  padding: 10px;
+}
+@media (max-width: 680px) {
+  .mem-select {
+    grid-template-columns: 1fr;
+  }
+  .mem-totals {
+    grid-template-columns: 1fr 1fr;
+  }
+  .mem-verify {
+    display: grid;
+  }
+  .mem-steps {
+    gap: 4px;
+  }
+  .mem-steps span {
+    gap: 5px;
+  }
+  .mem-summary {
+    gap: 8px;
+  }
+}

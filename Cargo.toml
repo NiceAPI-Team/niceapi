@@ -1,6 +1,6 @@
 [package]
 name = "niceapi"
-version = "0.3.0-alpha.4"
+version = "0.4.0-alpha.1"
 edition = "2024"
 rust-version = "1.90"
 publish = false
@@ -11,6 +11,10 @@ repository = "https://github.com/NiceAPI-Team/niceapi"
 name = "niceapi"
 path = "gateway/main.rs"
 
+[features]
+default = []
+sql-store = ["dep:sqlx"]
+
 [dependencies]
 aes-gcm = "0.10"
 anyhow = "1"
@@ -19,12 +23,17 @@ base64 = "0.22"
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 chrono-tz = "0.10"
+crc32fast = "1"
 flate2 = "1"
 futures-util = "0.3"
 hmac = "0.12"
 ipnet = "2"
+jsonwebtoken = { version = "=12.0.0", default-features = false, features = ["rust_crypto"] }
+pkcs1 = { version = "0.8", default-features = false }
+spki = { version = "0.8", default-features = false }
 rand = "0.9"
 regex = "1"
+ring = "0.17"
 multer = "3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json", "multipart", "http2"] }
 rusqlite = { version = "0.38", features = ["bundled", "backup", "serde_json"] }
@@ -33,6 +42,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.10"
 sha2 = "0.10"
+sqlx = { version = "=0.9.1", optional = true, default-features = false, features = ["any", "postgres", "mysql", "mysql-rsa", "runtime-tokio", "tls-rustls-ring-webpki"] }
 subtle = "2"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "time", "sync", "io-util"] }
 tokio-stream = "0.1"

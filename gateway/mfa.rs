@@ -168,6 +168,7 @@ pub fn change(db: &Store, s: &Session, action: &str, data: &V) -> Result<V> {
         "disable" | "codes" | "recover" if bound => {
             verify(db, uid, data)?;
             if action == "disable" {
+                crate::auth::invalidate_delegation(db, uid, "mfa")?;
                 db.execute("DELETE FROM authenticators WHERE user=?", [uid])?;
             }
         }

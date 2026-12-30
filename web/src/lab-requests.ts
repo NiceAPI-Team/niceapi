@@ -6,6 +6,7 @@ export type CatalogEntry = {
   max_output_tokens: number
   native_count?: boolean
   endpoints?: string[]
+  pricing?: unknown
 }
 
 const paths: Record<string, string> = {
@@ -31,6 +32,7 @@ const paths: Record<string, string> = {
   translation: '/v1/audio/translations',
   moderation: '/v1/moderations',
   completion: '/v1/completions',
+  mj: '/mj/submit/imagine',
   video: '/v1/video/tasks',
 }
 export function endpoints(m: CatalogEntry) {
@@ -120,12 +122,17 @@ export function example(m: CatalogEntry, kind: string) {
       return { model, response_format: 'json' }
     case 'speech':
       return { model, voice: 'alloy', input: '欢迎使用 NiceAPI。', response_format: 'mp3' }
+    case 'mj':
+      return { model, action: 'IMAGINE', prompt: 'Blue and orange waves of light over a mountain lake' }
     case 'video':
       return {
         model,
         content: [{ type: 'text', text: '清晨的湖边，薄雾在山间缓慢流动。' }],
         duration: 5,
-        resolution: '720p',
+        resolution:
+          model === 'kling-2.6-pro' || JSON.stringify(m.pricing || {}).includes('native:')
+            ? 'native'
+            : '720p',
         generate_audio: false,
       }
     default:

@@ -72,6 +72,61 @@ export const templates: Template[] = [
     help: '使用 Google Cloud 配额项目和短期 OAuth 访问令牌。令牌到期前需要手动更新。',
   },
   {
+    id: 'vertex',
+    name: 'Google Vertex AI',
+    provider: 'gemini',
+    profile: 'vertex-sa',
+    logo: 'gemini',
+    url: 'https://aiplatform.googleapis.com/v1/projects/{项目}/locations/global/publishers/google',
+    docs: 'https://docs.cloud.google.com/gemini/platform/resources/locations',
+    help: '原生 Gemini 对话与计数。请选择已开放模型的区域，服务账号需要该项目的 Vertex AI 调用权限。',
+  },
+  {
+    id: 'bedrock',
+    name: 'AWS Bedrock',
+    provider: 'openai',
+    profile: 'bedrock',
+    url: 'https://bedrock-runtime.{区域}.amazonaws.com',
+    docs: 'https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html',
+    help: '使用 Bedrock API Key 调用 Converse。支持文字、内嵌图片和函数工具。请勿填写 IAM 访问密钥对。',
+  },
+  {
+    id: 'mj',
+    name: 'MJ 绘图网关',
+    provider: 'openai',
+    profile: 'mj',
+    url: 'https://{任务服务}/mj',
+    docs: 'https://github.com/novicezk/midjourney-proxy',
+    help: '接入已授权的 MJ 兼容网关。支持绘图、放大、变体和重绘。请勿填写 Discord 用户凭据。',
+  },
+  {
+    id: 'fal-kling',
+    name: '可灵 2.6 · fal.ai',
+    provider: 'openai',
+    profile: 'fal-kling',
+    url: 'https://queue.fal.run',
+    docs: 'https://fal.ai/models/fal-ai/kling-video/v2.6/pro/text-to-video/api',
+    help: '通过 fal.ai 队列生成 5 秒或 10 秒视频，支持原生音轨。需使用 fal.ai 的访问密钥。',
+  },
+  {
+    id: 'dify',
+    name: 'Dify 应用',
+    provider: 'openai',
+    profile: 'dify',
+    url: 'https://api.dify.ai/v1',
+    docs: 'https://docs.dify.ai/en/api-reference/guides/get-started',
+    help: '应用密钥绑定一个对话应用。只发送一条用户消息，输出由应用控制。自托管服务需在网关明确批准来源。',
+  },
+  {
+    id: 'coze',
+    name: '扣子 · Coze',
+    provider: 'openai',
+    profile: 'coze',
+    url: 'https://api.coze.cn/v3',
+    docs: 'https://docs.coze.com/developer_guides/chat_v3',
+    help: '只发送用户与助手文字消息，关闭自动保存历史。请先将智能体发布为 API 服务。',
+  },
+  {
     id: 'deepseek',
     name: 'DeepSeek',
     provider: 'openai',
@@ -164,15 +219,25 @@ export const templates: Template[] = [
   },
 ]
 export function findTemplate(provider: string, url: string, profile = '') {
-  if (profile) return templates.find((t) => t.profile === (profile === 'azure-entra' ? 'azure' : profile))
+  if (profile)
+    return templates.find(
+      (t) =>
+        t.profile === (profile === 'azure-entra' ? 'azure' : profile === 'vertex' ? 'vertex-sa' : profile),
+    )
   return templates.find(
     (p) => !p.profile && p.provider === provider && p.url === url.trim().replace(/\/+$/, ''),
   )
 }
 export function initialUrl(t?: Template) {
-  return t?.profile === 'azure' ? '' : t?.url || ''
+  return t?.url.includes('{') ? '' : t?.url || ''
 }
 export function credentialsName(profile: string) {
+  if (profile === 'vertex') return 'Google Cloud 访问令牌'
+  if (profile === 'bedrock') return 'Bedrock API 密钥'
+  if (profile === 'mj') return 'MJ 网关密钥'
+  if (profile === 'fal-kling') return 'fal.ai API 密钥'
+  if (profile === 'coze') return '扣子访问令牌'
+  if (profile === 'dify') return 'Dify 应用密钥'
   return profile === 'azure'
     ? 'Azure API 密钥'
     : profile === 'azure-entra'
@@ -226,7 +291,7 @@ export function TemplateList({ close }: { close: () => void }) {
                 <TemplateInfo tpl={tpl} />
                 <div className="ec-url">
                   <code>{tpl.url}</code>
-                  {tpl.profile !== 'azure' && (
+                  {!tpl.url.includes('{') && (
                     <CopyButton text={tpl.url} desc={'复制 ' + tpl.name + ' 地址'} />
                   )}
                 </div>
@@ -238,7 +303,17 @@ export function TemplateList({ close }: { close: () => void }) {
                         ? '本地服务'
                         : tpl.profile === 'gemini-oauth'
                           ? 'OAuth 令牌'
-                          : providers[tpl.provider]}
+                          : tpl.profile === 'vertex-sa'
+                            ? '服务账号 / OAuth'
+                            : tpl.profile === 'bedrock'
+                              ? 'Converse'
+                              : tpl.profile === 'dify'
+                                ? '应用密钥'
+                                : tpl.profile === 'mj' || tpl.profile === 'fal-kling'
+                                  ? '异步任务'
+                                  : tpl.profile === 'coze'
+                                    ? 'Chat v3'
+                                    : providers[tpl.provider]}
                   </Label>
                   {!s.demo && (
                     <B

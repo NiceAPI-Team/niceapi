@@ -19,6 +19,9 @@ use std::time::Duration;
 #[path = "extensions_provider.rs"]
 pub mod endpoint;
 
+#[path = "extensions_external.rs"]
+pub mod external;
+
 pub fn invalid() -> Error {
     Error::new(502, "bad_upstream", "上游响应不完整或格式不符")
 }
@@ -120,7 +123,39 @@ fn vector_source(r: &Input, l: &Lane) -> Result<(String, V)> {
         body,
     ))
 }
+/// Obtain a short-lived Google access token only for an authorized,
+/// outbound call. Dry-run builders never exchange service account credentials.
+pub async fn outbound(net: &Network, r: &Input, l: &Lane) -> Result<RequestBuilder> {
+    if l.profile == "vertex-sa" {
+        let token = endpoint::vertex::token(net, l).await?;
+        return build_with(net, r, l, Some(&token));
+    }
+    build(net, r, l)
+}
+
+pub fn preview(net: &Network, r: &Input, l: &Lane) -> Result<RequestBuilder> {
+    if l.profile == "vertex-sa" {
+        endpoint::validate_key(&l.profile, &l.key)?;
+        return build_with(net, r, l, Some("preview-only"));
+    }
+    build(net, r, l)
+}
+
 pub fn build(net: &Network, r: &Input, l: &Lane) -> Result<RequestBuilder> {
+    build_with(net, r, l, None)
+}
+
+fn build_with(net: &Network, r: &Input, l: &Lane, oauth: Option<&str>) -> Result<RequestBuilder> {
+    if matches!(l.profile.as_str(), "mj" | "fal-kling") {
+        return crate::jobs::vendors::build(net, r, l);
+    }
+    if endpoint::via_chat(&l.profile) {
+        return external::build(net, l, r);
+    }
+    if endpoint::vertex(&l.profile) {
+        endpoint::vertex::check(r)?;
+        endpoint::validate_lane(&l.profile, "chat", &l.remote)?;
+    }
     if crate::search_tools::model(&r.endpoint).is_some() {
         return crate::search_tools::build(net, r, l);
     }
@@ -237,12 +272,19 @@ pub fn build(net: &Network, r: &Input, l: &Lane) -> Result<RequestBuilder> {
         }
         .into()
     };
-    let req = endpoint.authorize(
+    let client = if endpoint::vertex(&l.profile) {
+        net.public_client()
+    } else {
         client
-            .post(format!("{}{path}", l.base))
-            .timeout(Duration::from_secs(l.timeout)),
-        &l.key,
-    )?;
+    };
+    let req = client
+        .post(format!("{}{path}", l.base))
+        .timeout(Duration::from_secs(l.timeout));
+    let req = if l.profile == "vertex-sa" {
+        req.bearer_auth(oauth.ok_or_else(Error::internal)?)
+    } else {
+        endpoint.authorize(req, &l.key)?
+    };
     if r.files.is_empty() {
         return Ok(req.json(&b));
     }
@@ -375,6 +417,10 @@ pub async fn decode(response: reqwest::Response, l: &Lane, r: &Input, uid: &str)
     if crate::search_tools::model(&r.endpoint).is_some() {
         return crate::search_tools::decode(response, r).await;
     }
+    if endpoint::via_chat(&l.profile) {
+        let body = external::read(response, l, uid).await?;
+        return decode_json(l, r, uid, body);
+    }
     let ep = r.endpoint.as_str();
     let audio = ep == "speech";
     let plain = matches!(ep, "transcription" | "translation")
@@ -425,7 +471,16 @@ pub async fn decode(response: reqwest::Response, l: &Lane, r: &Input, uid: &str)
             remote: None,
         });
     }
-    let mut b: V = serde_json::from_slice(&data).map_err(|_| invalid())?;
+    decode_json(
+        l,
+        r,
+        uid,
+        serde_json::from_slice(&data).map_err(|_| invalid())?,
+    )
+}
+
+fn decode_json(l: &Lane, r: &Input, uid: &str, mut b: V) -> Result<Reply> {
+    let ep = r.endpoint.as_str();
     if !b.is_object() || !b["error"].is_null() || b["status"] == "failed" {
         return Err(invalid());
     }

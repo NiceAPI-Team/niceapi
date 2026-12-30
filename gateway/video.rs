@@ -52,7 +52,7 @@ fn subset(v: &V, keys: &[&str]) -> Result<()> {
     }
     Ok(())
 }
-fn https(url: &str) -> bool {
+pub(crate) fn https(url: &str) -> bool {
     url::Url::parse(url)
         .is_ok_and(|u| u.scheme() == "https" && u.username().is_empty() && u.password().is_none())
 }
@@ -126,7 +126,13 @@ pub fn validate(b: &V) -> Result<(String, i64)> {
     if duration < 4 {
         return Err(Error::invalid("请明确指定视频时长"));
     }
-    let resolution = choice(text(b, "resolution", 8)?, &["480p", "720p", "1080p", "4k"])?;
+    let resolution = choice(
+        text(b, "resolution", 8)?,
+        &["480p", "720p", "1080p", "4k", "native"],
+    )?;
+    if resolution == "native" {
+        crate::jobs::vendors::kling_payload(b)?;
+    }
     let audio = b["generate_audio"]
         .as_bool()
         .ok_or_else(|| Error::invalid("请明确指定是否生成音频"))?;
@@ -178,7 +184,11 @@ pub fn accept(db: &Store, p: &Plan, index: usize, task: &str, out: &Outcome) -> 
     let key = id("job");
     let at = now();
     let b = &p.request.body;
-    let spec = json!({"duration":b["duration"],"resolution":b["resolution"],"generate_audio":b["generate_audio"]});
+    let spec = if channel.profile == "mj" {
+        json!({"driver":"mj","action":b["action"]})
+    } else {
+        json!({"driver":channel.profile,"duration":b["duration"],"resolution":b["resolution"],"generate_audio":b["generate_audio"]})
+    };
     let secret = db.vault.seal(task, &format!("job:{key}"))?;
     let n=db.execute("UPDATE requests SET provider=?,channel=?,upstream=?,wholesale=?,trail=?,http=200 WHERE id=? AND status='pending'",params![channel.provider,channel.id,channel.remote,channel.cost.as_ref().map(V::to_string),json!(out.trail).to_string(),p.ticket.id])?;
     if n != 1 {
@@ -272,7 +282,7 @@ pub fn list(db: &Store, k: &Access, handle: &str, q: &Query) -> Result<V> {
     if !handle.is_empty() {
         let job = db
             .find(
-                &format!("{SQL} WHERE j.id=? AND r.key=? AND r.project=?"),
+                &format!("{SQL} WHERE j.id=? AND r.key=? AND r.project=? AND r.endpoint='video'"),
                 params![handle, k.id, k.project],
             )?
             .ok_or_else(Error::missing)?;
@@ -297,7 +307,8 @@ pub fn list(db: &Store, k: &Access, handle: &str, q: &Query) -> Result<V> {
     if let Some(x) = phase {
         choice(x, &PHASES)?;
     }
-    let scope = " WHERE r.key=?1 AND r.project=?2 AND (?3 IS NULL OR j.phase=?3)";
+    let scope =
+        " WHERE r.endpoint='video' AND r.key=?1 AND r.project=?2 AND (?3 IS NULL OR j.phase=?3)";
     let total = db.scalar(
         &format!("SELECT count(*) FROM video_tasks j JOIN requests r ON r.id=j.request{scope}"),
         params![k.id, k.project, phase],

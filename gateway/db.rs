@@ -84,6 +84,10 @@ pub struct Store {
     pub zone: Tz,
     pub next_release: std::cell::Cell<i64>,
     _instance: Connection,
+    #[cfg(feature = "sql-store")]
+    pub(crate) cluster: Option<Box<crate::cluster::Cluster>>,
+    #[cfg(feature = "sql-store")]
+    pub(crate) database_status: std::cell::RefCell<V>,
 }
 impl Deref for Store {
     type Target = Connection;
@@ -149,6 +153,18 @@ impl Store {
         let conn = Connection::open(path)?;
         Self::initialize(conn, _instance, vault, timezone, new)
     }
+    #[cfg(feature = "sql-store")]
+    pub(crate) fn projection(vault: Vault, timezone: &str) -> anyhow::Result<Self> {
+        // Empty filename asks SQLite for a private temporary database. The
+        // operating system owns cleanup; never re-open a stale local replica.
+        Self::initialize(
+            Connection::open("")?,
+            Connection::open_in_memory()?,
+            vault,
+            timezone,
+            true,
+        )
+    }
     fn initialize(
         conn: Connection,
         _instance: Connection,
@@ -187,26 +203,40 @@ impl Store {
             zone,
             _instance,
             next_release: std::cell::Cell::new(0),
+            #[cfg(feature = "sql-store")]
+            cluster: None,
+            #[cfg(feature = "sql-store")]
+            database_status: std::cell::RefCell::new(V::Null),
         };
-        store.tx(|db|{
+        store.tx(|db| {
             crate::finance::ensure(db)?;
             crate::capacity::ensure(db)?;
-            let t=now();
-            let recovered=db.execute("UPDATE requests SET status='review',ended=?1,elapsed=?1-started,error='restart_unknown' WHERE status='pending' AND NOT EXISTS(SELECT 1 FROM video_tasks j WHERE j.request=requests.id AND j.next IS NOT NULL)",[t])?;
-            crate::batch_store::recover(db)?;
-            if recovered!=0{db.audit("system","recover","requests",json!({"count":recovered}))?;}
-            db.execute("DELETE FROM sessions WHERE expires<=?",[t])?;
-            db.execute("DELETE FROM response_links WHERE expires<=?",[t])?;
-            db.execute("DELETE FROM key_grace WHERE expires<=?",[t])?;
-            db.execute("DELETE FROM enrollments",[])?;
-            db.execute("UPDATE monitors SET enabled=0,due=NULL,version=version+1,reason='interrupted' WHERE EXISTS (SELECT 1 FROM measurements r WHERE r.monitor=monitors.id AND r.ended IS NULL)",[])?;
-            db.execute("UPDATE measurements SET ended=?,status='interrupted',error='restart' WHERE ended IS NULL",[t])?;
-            db.execute("DELETE FROM measurements WHERE ended IS NOT NULL AND started<?",[t-30*86400000_i64])?;
-            // Imported paid checks need an explicit preview with this engine.
-            db.execute("UPDATE monitors SET enabled=0,due=NULL,version=version+1,reason='reconfirm' WHERE enabled=1 AND coalesce(json_extract(config,'$.engine'),'')!='rust-v1'",[])?;
-            Ok(())
+            db.execute("DELETE FROM config WHERE key GLOB 'cluster:pending:*'", [])?;
+            db.recover()
         })?;
         Ok(store)
+    }
+    pub(crate) fn recover(&self) -> Result<()> {
+        let db = self;
+        let t = now();
+        let recovered=db.execute("UPDATE requests SET status='review',ended=?1,elapsed=?1-started,error='restart_unknown' WHERE status='pending' AND NOT EXISTS(SELECT 1 FROM config c WHERE c.key='cluster:pending:'||requests.id) AND NOT EXISTS(SELECT 1 FROM video_tasks j WHERE j.request=requests.id AND j.next IS NOT NULL)",[t])?;
+        crate::batch_store::recover(db)?;
+        if recovered != 0 {
+            db.audit("system", "recover", "requests", json!({"count":recovered}))?;
+        }
+        db.execute("DELETE FROM sessions WHERE expires<=?", [t])?;
+        db.execute("DELETE FROM response_links WHERE expires<=?", [t])?;
+        db.execute("DELETE FROM key_grace WHERE expires<=?", [t])?;
+        db.execute("DELETE FROM enrollments", [])?;
+        db.execute("UPDATE monitors SET enabled=0,due=NULL,version=version+1,reason='interrupted' WHERE EXISTS (SELECT 1 FROM measurements r WHERE r.monitor=monitors.id AND r.ended IS NULL)",[])?;
+        db.execute("UPDATE measurements SET ended=?,status='interrupted',error='restart' WHERE ended IS NULL",[t])?;
+        db.execute(
+            "DELETE FROM measurements WHERE ended IS NOT NULL AND started<?",
+            [t - 30 * 86400000_i64],
+        )?;
+        // Imported paid checks need an explicit preview with this engine.
+        db.execute("UPDATE monitors SET enabled=0,due=NULL,version=version+1,reason='reconfirm' WHERE enabled=1 AND coalesce(json_extract(config,'$.engine'),'')!='rust-v1'",[])?;
+        Ok(())
     }
     pub fn tx<T>(&self, work: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
@@ -263,7 +293,8 @@ type Task = Box<dyn FnOnce(&Store) + Send>;
 type Reply = Box<dyn FnOnce() + Send>;
 type Write = Box<dyn FnOnce(&Store) -> (bool, Reply) + Send>;
 enum Work {
-    Call(Task),
+    Close(oneshot::Sender<Result<()>>),
+    Call(Box<dyn FnOnce(&Store) -> Reply + Send>),
     Write(Write),
 }
 #[derive(Clone)]
@@ -273,12 +304,12 @@ pub struct Db(mpsc::Sender<Work>, Option<mpsc::Sender<Task>>);
 /// request rolls back to its own savepoint. No acknowledgement (and therefore
 /// no upstream send) may escape before a successful outer commit. Dropping the
 /// replies on any SQLite failure causes waiting callers to receive a 503.
-fn commit_group(
+fn collect_group(
     store: &Store,
     first: Write,
     rx: &mut mpsc::Receiver<Work>,
     pending: &mut Option<Work>,
-) -> Result<()> {
+) -> Result<Vec<Reply>> {
     crate::pricing::ensure(store)?;
     let tx = Transaction::new_unchecked(&store.conn, TransactionBehavior::Immediate)?;
     let mut replies = Vec::with_capacity(8);
@@ -310,10 +341,7 @@ fn commit_group(
         }
     }
     tx.commit()?;
-    for reply in replies {
-        reply()
-    }
-    Ok(())
+    Ok(replies)
 }
 
 fn report_reader(store: &Store) -> anyhow::Result<Option<mpsc::Sender<Task>>> {
@@ -332,6 +360,10 @@ fn report_reader(store: &Store) -> anyhow::Result<Option<mpsc::Sender<Task>>> {
         vault: Vault::ephemeral(),
         _instance: Connection::open_in_memory()?,
         next_release: std::cell::Cell::new(0),
+        #[cfg(feature = "sql-store")]
+        cluster: None,
+        #[cfg(feature = "sql-store")]
+        database_status: std::cell::RefCell::new(V::Null),
     };
     let (tx, mut rx) = mpsc::channel::<Task>(12);
     std::thread::Builder::new()
@@ -345,6 +377,19 @@ fn report_reader(store: &Store) -> anyhow::Result<Option<mpsc::Sender<Task>>> {
 }
 impl Db {
     pub fn start(store: Store) -> anyhow::Result<Self> {
+        #[cfg(feature = "sql-store")]
+        let (store, mut cluster) = {
+            let mut state = store;
+            let c = state.cluster.take();
+            (state, c)
+        };
+        #[cfg(feature = "sql-store")]
+        let reports = if cluster.is_some() {
+            None
+        } else {
+            report_reader(&store)?
+        };
+        #[cfg(not(feature = "sql-store"))]
         let reports = report_reader(&store)?;
         let (tx, mut rx) = mpsc::channel::<Work>(1024);
         std::thread::Builder::new()
@@ -352,24 +397,49 @@ impl Db {
             .spawn(move || {
                 let mut pending = None;
                 while let Some(work) = pending.take().or_else(|| rx.blocking_recv()) {
-                    match work {
-                        Work::Call(call) => call(&store),
-                        Work::Write(first) => {
-                            let result =
-                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                    commit_group(&store, first, &mut rx, &mut pending)
-                                }));
-                            if !matches!(result, Ok(Ok(()))) {
-                                store.next_release.set(0);
-                                eprintln!(
-                                    "SQLite commit failed. Pending writes were not acknowledged."
-                                );
-                            }
+                    if let Work::Close(done) = work {
+                        #[cfg(feature = "sql-store")]
+                        let result = cluster.as_mut().map_or(Ok(()), |c| c.release(&store));
+                        #[cfg(not(feature = "sql-store"))]
+                        let result = Ok(());
+                        let _ = done.send(result);
+                        break;
+                    }
+                    let run = || match work {
+                        Work::Close(_) => unreachable!(),
+                        Work::Call(call) => Ok(vec![call(&store)]),
+                        Work::Write(first) => collect_group(&store, first, &mut rx, &mut pending),
+                    };
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        #[cfg(feature = "sql-store")]
+                        if let Some(c) = cluster.as_mut() {
+                            return c.dispatch(&store, run);
                         }
+                        run()
+                    }));
+                    if let Ok(Ok(replies)) = result {
+                        for reply in replies {
+                            reply()
+                        }
+                    } else {
+                        store.next_release.set(0);
+                        #[cfg(feature = "sql-store")]
+                        if let Some(c) = cluster.as_mut() {
+                            c.invalidate();
+                        }
+                        eprintln!("Database operation failed. No pending write acknowledged.");
                     }
                 }
             })?;
         Ok(Self(tx, reports))
+    }
+    pub async fn close(&self) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.0
+            .send(Work::Close(tx))
+            .await
+            .map_err(|_| Error::busy())?;
+        rx.await.map_err(|_| Error::busy())?
     }
     /// A bounded read-only worker keeps aggregation and CSV exports off the
     /// settlement queue. Session scope and results use the same WAL snapshot.
@@ -410,7 +480,9 @@ impl Db {
                     f(s)
                 }))
                 .unwrap_or_else(|_| Err(Error::internal()));
-                let _ = tx.send(result);
+                Box::new(move || {
+                    let _ = tx.send(result);
+                })
             })))
             .await
             .map_err(|_| Error::busy())?;
@@ -440,6 +512,17 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn commit_group(
+        store: &Store,
+        first: Write,
+        rx: &mut mpsc::Receiver<Work>,
+        pending: &mut Option<Work>,
+    ) -> Result<()> {
+        for reply in collect_group(store, first, rx, pending)? {
+            reply()
+        }
+        Ok(())
+    }
     #[test]
     fn grouped_writes_preserve_order_and_rollback() {
         use std::sync::{Arc, Mutex};
@@ -460,12 +543,14 @@ mod tests {
         };
         tx.try_send(Work::Write(write(2, false))).unwrap();
         tx.try_send(Work::Write(write(3, true))).unwrap();
-        tx.try_send(Work::Call(Box::new(|_| {}))).unwrap();
+        tx.try_send(Work::Call(Box::new(|_| Box::new(|| {}))))
+            .unwrap();
         let mut pending = None;
         commit_group(&store, write(1, true), &mut rx, &mut pending).unwrap();
         // Slow CI runners can hit the elapsed-time guard before the read.
         while pending.is_none() {
             match rx.try_recv().unwrap() {
+                Work::Close(_) => unreachable!(),
                 Work::Call(f) => {
                     pending = Some(Work::Call(f));
                 }

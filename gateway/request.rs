@@ -43,6 +43,9 @@ pub struct Input {
     pub vector: i64,
 }
 pub fn route(path: &str) -> Option<(&'static str, Option<&str>)> {
+    if crate::jobs::vendors::submit(path).is_some() {
+        return Some(("mj", None));
+    }
     if crate::video::PATHS.contains(&path) {
         return Some(("video", None));
     }
@@ -214,6 +217,19 @@ impl Input {
             }
             alias = Some(name.to_owned());
         }
+        if endpoint == "mj" {
+            match crate::jobs::vendors::submit(path) {
+                Some("IMAGINE") if body["action"].is_null() || body["action"] == "IMAGINE" => {
+                    body["action"] = json!("IMAGINE")
+                }
+                Some("CHANGE") if body["action"] != "IMAGINE" => (),
+                None => (),
+                _ => return Err(Error::invalid("任务动作与路径不匹配")),
+            }
+            if alias.is_none() {
+                alias = Some("midjourney".into())
+            }
+        }
         let alias = alias.ok_or_else(|| Error::invalid("请选择模型"))?;
         if ep == "embedding"
             && url_model.is_some()
@@ -274,6 +290,12 @@ impl Input {
                 return Err(Error::invalid("实时会话仅支持免费或按会话计价"));
             }
             self.stream = true;
+            self.input = 0;
+            self.output = 0;
+            return Ok((String::new(), 1));
+        }
+        if ep == "mj" {
+            crate::jobs::vendors::check_mj(&self.body)?;
             self.input = 0;
             self.output = 0;
             return Ok((String::new(), 1));
@@ -419,6 +441,9 @@ impl Input {
         Ok((String::new(), 1))
     }
     pub fn bind(&mut self, db: &Store, key: &Access, m: &V, lanes: &mut Vec<Lane>) -> Result<()> {
+        if self.endpoint == "mj" {
+            return crate::jobs::vendors::bind_mj(db, key, self, lanes);
+        }
         if !matches!(
             self.endpoint.as_str(),
             "responses" | "countResponses" | "compactResponses"
@@ -631,12 +656,21 @@ impl Input {
                 ep if crate::search_tools::model(ep).is_some() => {
                     crate::search_tools::eligible(ep, l)
                 }
+                "mj" => l.provider == "openai" && l.profile == "mj",
+                "video" => {
+                    l.provider == "openai"
+                        && ((self.body["resolution"] == "native" && l.profile == "fal-kling")
+                            || (self.body["resolution"] != "native" && l.profile.is_empty()))
+                }
                 "embedding" => l.provider == "gemini" || l.provider == "openai",
                 _ => l.provider == "openai",
             };
             let c = &l.constraints;
             let reason = if !ok {
                 "上游协议不兼容"
+            } else if let Err(e) = crate::adapter::external::check(l, self) {
+                issue.get_or_insert(e);
+                "请求无法完整转换"
             } else if l.profile == "openrouter" && !self.body["models"].is_null() {
                 issue.get_or_insert_with(|| {
                     Error::invalid("请移除额外的 models 列表，由网关按当前模型名选择可用线路")

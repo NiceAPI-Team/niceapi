@@ -1,0 +1,107 @@
+.pack-layout {
+  display: grid;
+  grid-template-columns: minmax(225px, 0.88fr) minmax(0, 1.6fr);
+  gap: 20px;
+  align-items: start;
+}
+.pack-list {
+  display: grid;
+  gap: 9px;
+  max-height: min(59vh, 580px);
+  overflow: auto;
+}
+.pack-list button {
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--paper);
+  color: inherit;
+  min-width: 0;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--stroke);
+  cursor: pointer;
+  transition:
+    background var(--tap),
+    border-color var(--tap);
+}
+.pack-list button span {
+  flex: 1;
+}
+.pack-list i {
+  width: 35px;
+  height: 35px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--wash);
+  color: var(--blue);
+  flex: none;
+}
+.pack-list button:hover,
+.pack-list button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--blue) 6%, var(--paper));
+  border-color: color-mix(in srgb, var(--blue) 50%, var(--paper));
+}
+.pack-list button[aria-pressed='true'] i {
+  background: var(--blue);
+  color: white;
+}
+.pack-list small,
+.pack-lines small {
+  display: block;
+  color: var(--quiet);
+  font-size: 12px;
+  margin-top: 4px;
+  line-height: 1.55;
+}
+.pack-scope,
+.pack-lines > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.pack-lines {
+  border-radius: 14px;
+  border: 1px solid var(--stroke);
+}
+.pack-lines > div {
+  padding: 12px 15px;
+  flex-wrap: nowrap;
+}
+.pack-lines > div + div {
+  border-top: 1px solid var(--stroke);
+}
+.pack-detail {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pack-json {
+  width: 100%;
+  font: 13px/1.54 monospace;
+  height: 140px;
+  border-radius: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: var(--wash);
+  color: inherit;
+  resize: vertical;
+}
+@media (max-width: 720px) {
+  .pack-layout {
+    grid-template-columns: 1fr;
+  }
+  .pack-list {
+    display: flex;
+    overflow-x: auto;
+  }
+  .pack-list button {
+    flex: 0 0 180px;
+  }
+  .pack-list small {
+    display: none;
+  }
+}

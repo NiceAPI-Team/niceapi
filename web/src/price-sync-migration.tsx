@@ -53,7 +53,9 @@ export function MigrationSetup({
           <FileInput size={22} />
           <div>
             <strong>{migration.rows.length} 个模型</strong>
-            <small>{fixed} 款按次计价，其余按量或待核对。表达式和插件规则只作提示，不会执行。</small>
+            <small>
+              {fixed} 款按次计价，其余按量或待核对。可识别的 v1 文本阶梯价可独立试算，不执行外部表达式。
+            </small>
           </div>
         </div>
         <div className="quote-quantities">
@@ -69,7 +71,7 @@ export function MigrationSetup({
           <strong>换算口径</strong>
           <span>输入 USD / 百万 = 模型倍率 × 1,000,000 ÷ 每美元额度 × 组倍率</span>
           <span>输出与缓存按各自倍率乘输入价。按次 USD = 每次原价 × 组倍率。</span>
-          <small>500,000 是上游软件默认值，公开文件未声明实际额度。按次单价不受该值影响。</small>
+          <small>500,000 是上游软件默认值，公开文件未声明实际额度。按次与 v1 文本公式不受该值影响。</small>
         </div>
         <Hint tone="orange">
           {pricing

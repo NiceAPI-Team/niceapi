@@ -1,6 +1,7 @@
 export type Role = 'self' | 'team' | 'admin'
 export type AccountRole = 'admin' | 'member' | 'viewer'
 export type User = {
+  delegation?: { id: string; name: string; permissions: string[]; expires: number | null }
   id: string
   name: string
   role: AccountRole
@@ -54,6 +55,7 @@ export type Schedule = {
 export type PriceWindow = 'peak' | 'off_peak'
 export type Agreement = { version: number; label: string; bps: number; expires: number | null }
 export type Rate = {
+  conditions?: import('./condition-data').Branch[]
   agreement?: Agreement | null
   serviceBps?: Record<string, number>
   extraTiers?: (Rate & { above: number })[]
@@ -426,6 +428,7 @@ export type RawState = {
   hasRequests: boolean
   desk: Desk
   maxBody: number
+  database?: { engine: string; relays: number; control: boolean; revision?: number; leaseSeconds?: number }
   channels?: Channel[]
   health?: Record<string, Health>
   users?: User[]
@@ -529,6 +532,7 @@ export const kinds: Record<string, string> = {
   translation: '音频翻译',
   moderation: '内容审核',
   rerank: '重排序',
+  mj: 'MJ 绘图任务',
   video: '视频生成',
 }
 export const policies: Record<string, string> = {

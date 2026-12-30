@@ -100,6 +100,7 @@ const Versions = pricesViews('Versions')
 const calendarViews = screens(() => import('./calendar'))
 const PriceForm = calendarViews('PriceForm')
 const Agreements = lazy(() => import('./agreements'))
+const Authorization = lazy(() => import('./identity-permissions'))
 const Simulator = screens(() => import('./simulator'))('Simulator')
 const Calendar = calendarViews('Calendar')
 const ReleaseDetail = calendarViews('ReleaseDetail')
@@ -132,6 +133,12 @@ function Pane() {
   switch (view) {
     case 'home':
       return inAdmin ? <OpsHome /> : <WorkHome />
+    case 'permissions':
+      if (inAdmin) return <Authorization />
+      break
+    case 'duties':
+      if (!inAdmin && s.user?.delegation) return <Authorization key={target} />
+      break
     case 'profile':
       return <ProfilePage />
     case 'start':

@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import {
+  PackageOpen,
   ArrowRight,
   ChevronUp,
   ChevronDown,
@@ -126,7 +127,9 @@ const starters: [string, string, Kind[], LucideIcon][] = [
   ['隐私优先', '拦截疑似密钥，禁用上游会话续接。', ['secrets', 'stateless'], LockKeyhole],
   ['纯文本助手', '仅接收文本，关闭工具和工具记录。', ['textOnly', 'noTools'], TextCursorInput],
 ]
-type Rule = {
+const PackLibrary = lazy(() => import('./extension-packs').then((m) => ({ default: m.PackLibrary })))
+export type Rule = {
+  package?: { id: string; name: string; version: number }
   name: string
   kind: Kind
   value: number | null
@@ -386,13 +389,24 @@ function RuleEditor({
             />
           )}
         </div>
-        <Scope
-          label="应用项目"
-          all="全部项目"
-          values={options(s.projects)}
-          selected={r.projects}
-          onChange={(projects) => patch({ projects })}
-        />
+        {r.package ? (
+          <div className="pack-scope">
+            <span>
+              {r.package.name} · v{r.package.version} · {s.projects.find((p) => p.id === r.projects[0])?.name}
+            </span>
+            <B size="sm" variant="border" onClick={() => patch({ package: undefined })}>
+              解除关联
+            </B>
+          </div>
+        ) : (
+          <Scope
+            label="应用项目"
+            all="全部项目"
+            values={options(s.projects)}
+            selected={r.projects}
+            onChange={(projects) => patch({ projects })}
+          />
+        )}
         <Scope
           label="应用模型"
           all="全部生成模型"
@@ -840,6 +854,9 @@ function Workbench({ data, refresh }: { data: Snapshot; refresh: () => void }) {
           </p>
         </div>
         <div className="ex-controls">
+          <B variant="border" icon={PackageOpen} onClick={() => overlay('packs')}>
+            规则包库
+          </B>
           <B variant="border" icon={History} onClick={() => overlay('history')}>
             版本历史
           </B>
@@ -974,6 +991,25 @@ function Workbench({ data, refresh }: { data: Snapshot; refresh: () => void }) {
           </B>
         )}
       </div>
+      {modal === 'packs' && (
+        <Suspense fallback={<p role="status">正在载入规则包…</p>}>
+          <PackLibrary
+            rules={rules}
+            version={data.live.version}
+            kinds={kinds}
+            projects={options(s.projects)}
+            initial={targetProject}
+            apply={(next, i, project) => {
+              save(next)
+              select(i)
+              pick(project)
+              overlay('')
+              note('已更新本地草稿，预演并发布后生效')
+            }}
+            close={() => overlay('')}
+          />
+        </Suspense>
+      )}
       {modal === 'new' && (
         <Overlay
           title="添加请求规则"

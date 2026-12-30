@@ -33,6 +33,10 @@ pub use oauth::callback as oauth_callback;
 #[path = "identity_github.rs"]
 mod github;
 pub use github::callback as github_callback;
+#[path = "identity_permissions.rs"]
+mod permissions;
+pub(crate) use permissions::PaymentReview;
+pub(crate) use permissions::invalidate as invalidate_delegation;
 #[path = "identity_passkeys.rs"]
 mod passkeys;
 pub(crate) use passkeys::invalidate as invalidate_passkeys;
@@ -128,6 +132,13 @@ impl Session {
     pub fn project(&self) -> &str {
         self.project.as_deref().unwrap_or("default")
     }
+    pub fn user_info(&self, db: &Store) -> Result<V> {
+        let mut user = self.user();
+        if let Some(grant) = permissions::summary(db, self)? {
+            user["delegation"] = grant;
+        }
+        Ok(user)
+    }
     pub fn user(&self) -> V {
         json!({"id":self.id,"name":self.name,"role":self.role,"project":self.project,"created":self.created})
     }
@@ -161,7 +172,7 @@ pub fn require(db: &Store, hash: &str, csrf: Option<&str>) -> Result<Session> {
     Ok(s)
 }
 pub fn who(db: &Store, s: Option<&Session>, demo: bool) -> Result<V> {
-    let mut data = json!({"version":env!("CARGO_PKG_VERSION"),"engine":"rust","setup":!db.exists("SELECT 1 FROM users",[])?,"zone":db.zone.name(),"demo":demo,"user":s.map(Session::user),"statusPage":db.setting("statusPage")?["enabled"]==true});
+    let mut data = json!({"version":env!("CARGO_PKG_VERSION"),"engine":"rust","setup":!db.exists("SELECT 1 FROM users",[])?,"zone":db.zone.name(),"demo":demo,"user":s.map(|s|s.user_info(db)).transpose()?,"statusPage":db.setting("statusPage")?["enabled"]==true});
     if let Some(s) = s {
         data["csrf"] = json!(s.csrf);
         data["expires"] = json!(s.expires);
@@ -412,6 +423,7 @@ pub async fn account(app: &App, h: &HeaderMap, path: &str, d: V, addr: IpAddr) -
             crate::identity::cancel_reset(db,&s.id)?;
             automation::invalidate(db,&s.id,"password")?;
             passkeys::invalidate(db,&s.id,"password")?;
+            permissions::invalidate(db,&s.id,"password")?;
             db.execute("UPDATE users SET password=? WHERE id=?",params![new_password,s.id])?;
             db.execute("DELETE FROM sessions WHERE user=?",[&s.id])?;
             db.audit(&s.name,"user.password",&s.id,json!({}))?;
@@ -431,6 +443,7 @@ pub async fn account(app: &App, h: &HeaderMap, path: &str, d: V, addr: IpAddr) -
             if admin_password || db.exists("SELECT 1 FROM users WHERE id=? AND (role<>? OR project IS NOT ? OR enabled<>?)",params![id,role,project,enabled])?{
                 automation::invalidate(db,&id,"account")?;
                 passkeys::invalidate(db,&id,"account")?;
+                permissions::invalidate(db,&id,"account")?;
             }
             if db.execute("UPDATE users SET role=?,project=?,enabled=?,password=COALESCE(?,password) WHERE id=?",params![role,project,enabled,new_password,id])?!=1{return Err(Error::missing())}
             db.execute("DELETE FROM sessions WHERE user=?",[&id])?;
@@ -503,6 +516,9 @@ pub async fn identity(
         .to_owned();
     if let Some(action) = path.strip_prefix("automation/") {
         return automation::manage(app, remote, h, action, d, read).await;
+    }
+    if let Some(action) = path.strip_prefix("permissions/") {
+        return permissions::handle(app, remote, h, action, d, read).await;
     }
     if let Some(action) = path.strip_prefix("passkeys/") {
         return passkeys::handle(app, remote, h, action, d, read).await;
@@ -601,7 +617,7 @@ pub async fn identity(
     let csrf = header(h, "x-csrf-token").unwrap_or_default().to_owned();
     let proof = if ops::requires_password(&path) {
         if demo {
-            return Err(Error::new(403, "demo_restricted", "演示环境不签发找回码"));
+            return Err(Error::new(403, "demo_restricted", "演示环境不签发找回码或导入成员"));
         }
         app.auth.attempt(remote)?;
         Some(reauth(app, &hash, &csrf, &d, true).await?)

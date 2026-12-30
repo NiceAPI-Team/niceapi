@@ -14,8 +14,11 @@ use rusqlite::params;
 use serde_json::{Value as V, json};
 use std::time::Duration;
 use zeroize::Zeroizing;
+#[path = "job_vendors.rs"]
+pub mod vendors;
 const HOUR: i64 = 3_600_000;
 struct Poll {
+    driver: String,
     id: String,
     url: String,
     remote: Zeroizing<String>,
@@ -120,6 +123,7 @@ fn prepare(db: &Store, id: String) -> Result<Option<Poll>> {
     );
     let key = Zeroizing::new(db.vault.open(text(&ch, "secret", 16384)?, cid)?);
     Ok(Some(Poll {
+        driver: j["format"]["driver"].as_str().unwrap_or_default().into(),
         id,
         remote,
         url: text(&ch, "url", 500)?.into(),
@@ -132,6 +136,9 @@ enum Progress {
     Done(&'static str, Option<V>),
 }
 async fn get(app: &App, p: &Poll) -> Result<Progress> {
+    if !p.driver.is_empty() {
+        return vendors::poll(app, p).await;
+    }
     let url = format!("{}/contents/generations/tasks/{}", p.url, p.remote.as_str());
     let resp = adapter::authorized(app.net.client(&p.url)?.get(url), "openai", &p.key)
         .timeout(Duration::from_secs(p.timeout))

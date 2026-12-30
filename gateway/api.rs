@@ -136,7 +136,7 @@ fn state(db: &Store, app: &App, s: &Session) -> Result<V> {
     }
     let scope = if root { None } else { s.project.as_deref() };
     let mut v = json!({"clock":now(),"date":date(now(),db.zone),"zone":db.zone.name(),"demo":app.cfg.demo,"maxBody":app.cfg.limit,
-        "viewerId":s.id,"user":s.user(),"profile":profile(db,s)?,"projects":access::projects(db,s)?,"keys":access::keys(db,s)?,"models":catalog,
+        "viewerId":s.id,"user":s.user_info(db)?,"profile":profile(db,s)?,"projects":access::projects(db,s)?,"keys":access::keys(db,s)?,"models":catalog,
         "rewards":rewards::state(db,s)?,"hasReview":db.exists("SELECT 1 FROM requests WHERE status='review' AND (?1 IS NULL OR project=?1)",[scope])?,
         "hasRequests":db.exists("SELECT 1 FROM requests WHERE ?1 IS NULL OR project=?1",[scope])?,"desk":crate::reports::desk(db,scope)?});
     v["bulletins"] = crate::site::inbox(db, s)?;
@@ -144,13 +144,18 @@ fn state(db: &Store, app: &App, s: &Session) -> Result<V> {
         v["reminders"] = crate::site::reminders(db, s, &v)?;
     }
     if root {
+        v["database"] = json!({"engine":"SQLite","relays":0,"control":true});
+        #[cfg(feature = "sql-store")]
+        if !db.database_status.borrow().is_null() {
+            v["database"] = db.database_status.borrow().clone();
+        }
         v["channels"] = json!(catalog::channels(db)?);
         v["health"] = app.routes.health();
         v["users"]=json!(db.all("SELECT id,name,role,project,enabled AS 'enabled:bool',created FROM users ORDER BY created DESC",[])?);
         v["openAlerts"]=json!(db.scalar("SELECT count(*) FROM incidents WHERE resolved IS NULL AND owner IS NULL AND muted IS NULL",[])?);
         v["draftCount"] = json!(db.scalar("SELECT count(*) FROM model_drafts", [])?);
         v["depositQueue"] = json!(db.scalar(
-            "SELECT (SELECT count(*) FROM deposits WHERE status IN ('pending','review'))+(SELECT count(DISTINCT f.deposit) FROM finance_creem_cases f JOIN deposits d ON d.id=f.deposit WHERE f.status='open' AND d.status NOT IN ('pending','review'))",
+            "SELECT (SELECT count(*) FROM deposits WHERE status IN ('pending','review'))+(SELECT count(DISTINCT f.deposit) FROM finance_creem_cases f JOIN deposits d ON d.id=f.deposit WHERE f.status='open' AND d.status NOT IN ('pending','review'))+(SELECT count(*) FROM deposits d JOIN config e ON e.key='epay:order:'||d.id WHERE d.status='settled' AND e.value->>'caseOpen'=1)",
             []
         )?);
         v["site"] = homepage(db)?;
@@ -405,7 +410,8 @@ fn write(db: &Store, app: &App, s: &Session, p: &str, d: &V) -> Result<V> {
         "models/card" => crate::market::publish(db, &s.name, d),
         "finance/policy" | "finance/decide" | "finance/void" => crate::finance::write(db, s, p, d),
         "extensions/balances/configure" => crate::extensions::balances::configure(db, &s.name, d),
-        "extensions/preview"
+        "extensions/packages/preview"
+        | "extensions/preview"
         | "extensions/publish"
         | "extensions/rollback"
         | "extensions/channels/preview"
@@ -451,6 +457,7 @@ fn write(db: &Store, app: &App, s: &Session, p: &str, d: &V) -> Result<V> {
         }
         "models/rollback" => catalog::restore(db, &s.name, d),
         "models/archive" => catalog::archive(db, &s.name, d),
+        "epay/catalog" | "epay/review" => crate::finance::epay::manage(db, app, s, p, d),
         "creem/catalog" | "creem/review" => crate::finance::creem::manage(db, app, s, p, d),
         "commerce" => commerce::save_policy(db, s, d, crate::checkout::mode(app)),
         "homepage" => set_home(db, s, d),
@@ -522,6 +529,16 @@ pub async fn handle(
                 crate::reports::handle(db, &s, &p, &q)
             })
             .await;
+    }
+    if !get && matches!(path, "epay/start" | "epay/sync") {
+        let job = tokio::spawn(crate::finance::epay::resolve(
+            a,
+            key,
+            csrf,
+            d,
+            path == "epay/start",
+        ));
+        return Ok(Json(job.await.map_err(|_| Error::internal())??).into_response());
     }
     if !get && matches!(path, "creem/start" | "creem/sync") {
         let job = tokio::spawn(crate::finance::creem::resolve(

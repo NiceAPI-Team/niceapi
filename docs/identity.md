@@ -1,6 +1,6 @@
 # 账号、项目模板与登录安全
 
-适用于 NiceAPI 0.3 测试版。升级后自助注册、GitHub 登录和团队登录默认关闭。已有的成员邀请、项目和登录方式保持原样。
+适用于 NiceAPI 0.4 测试版。升级后自助注册、GitHub 登录和团队登录默认关闭。已有的成员邀请、项目和登录方式保持原样。
 
 ## 从哪里开始
 
@@ -104,11 +104,34 @@
 | `gitlab` | 参考 [GitLab 授权码和 PKCE](https://docs.gitlab.com/api/oauth2/) 与 [read_user 权限](https://docs.gitlab.com/integration/oauth_provider/)。默认 GitLab.com，自托管可指定 `origin`。 | [当前用户](https://docs.gitlab.com/api/users/#retrieve-the-current-user) 的 `id` |
 | `discord` | 参考 [Discord OAuth2](https://docs.discord.com/developers/topics/oauth2)，申请 `identify`。 | [当前用户](https://docs.discord.com/developers/resources/user#get-current-user) 的 `id` |
 | `google` | 按 [Google Web 应用授权流程](https://developers.google.com/identity/protocols/oauth2/web-server) 注册应用，申请 `openid profile`。 | [Google UserInfo](https://developers.google.com/identity/openid-connect/openid-connect#obtainuserinfo) 的 `sub` |
+| `linuxdo` | [Linux DO Connect](https://wiki.linux.do/Community/LinuxDoConnect)，可设 `minTrustLevel` 为 0–4。只接受活跃、未禁言且信任等级达标的账号 | 数字 `id` |
+| `wechat` | [微信开放平台](https://open.weixin.qq.com/)已审核的网站应用。使用网站扫码授权，密钥只经服务器提交到微信的固定地址 | 应用内 `openid` |
+| `telegram` | [Telegram Login](https://core.telegram.org/bots/telegram-login) 的 Web Login 客户端 ID 与 Secret，声明 `openid`，使用 RS256 | 已验证 ID Token 的 `sub` |
+| `oidc` | 支持授权码、PKCE、nonce 及 RS256 的企业身份源。显式配置授权、令牌、JWKS 路径 | 已验证 ID Token 的 `sub` |
 | `custom` | 适用于可信、自托管并支持 S256 PKCE 的 OAuth 2.0 服务。只配置允许读取基本身份的权限。 | `subjectPath` 指定的稳定用户 ID |
 
 自定义身份源的三个端点均需使用同一公开 HTTPS 域名，并提供以 `/` 开头的路径。地址不接受 IP、非默认端口、查询串、凭据或重定向。请求使用服务端公共网络客户端，私网目标不受上游模型白名单放行。默认使用 `client_secret_post`，自定义源可显式设 `"tokenAuth":"client_secret_basic"`。用户资料接口需要支持 Bearer 认证的 GET 请求并返回 JSON 对象。示例从 `{"data":{"profile":{"uid":"u-42"}}}` 提取 `u-42`。支持最多六层对象，末级用 `id`、`uid`、`sub`、`user_id`、`employee_id` 等稳定标识字段。禁止使用邮箱、用户名或可由用户自行修改的字段。
 
-浏览器授权沿用一次性 `state`、独立 HttpOnly Cookie 和 PKCE。每步外部请求最多 10 秒，响应体最多 64 KiB。授权有效 5 分钟，返回站点后最多再保留 2 分钟，且不能超过原有效期。多实例部署需要会话粘性。令牌只在网关内短暂用于读取资料，绑定记录保存来源、标识摘要、显示提示和版本。这里实现的是 OAuth 2.0 授权码与用户资料核对，不使用 ID Token 作为凭据，未实现通用 OIDC 验证、自动发现或按组织成员关系同步权限。实现参考 [OAuth 安全最佳实践](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.4.2.2)。
+企业与第三方登录配置示例
+
+```json
+[
+  {"id":"corp","template":"oidc","clientId":"app-id","origin":"https://login.example.org","issuerPath":"/realms/office","authorizePath":"/realms/office/protocol/openid-connect/auth","tokenPath":"/realms/office/protocol/openid-connect/token","jwksPath":"/realms/office/protocol/openid-connect/certs"},
+  {"id":"community","template":"linuxdo","clientId":"app-id","minTrustLevel":2},
+  {"id":"tg","template":"telegram","clientId":"bot-id"},
+  {"id":"wx","template":"wechat","clientId":"app-id"}
+]
+```
+
+OIDC 的 `issuerPath` 默认为空。令牌中的发行者需与来源及路径完全相同。按 [OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation) 对照发行者、签名、受众、有效时间和随机数。只接受客户端本身为唯一受众、签发时间在十分钟内、具有唯一密钥编号的 RS256 令牌。默认以 Basic 方式交换授权码，企业源可选 `client_secret_post`。不开启自动发现、隐式登录和组织角色同步。
+
+浏览器授权通过一次性 `state` 和独立 HttpOnly Cookie 绑定。微信按平台网站应用协议扫码，其余模板附带 S256 PKCE。每步外部请求最多 10 秒，响应体最多 64 KiB。授权有效 5 分钟，返回站点后最多再保留 2 分钟，且不能超过原有效期。多实例部署需要会话粘性。令牌只在网关内短暂用于读取资料，绑定记录保存来源、标识摘要、显示提示和版本。只有 OIDC 与 Telegram 模板以签名身份令牌作为身份依据。实现参考 [OAuth 安全最佳实践](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.4.2.2)。
+
+## 按职责授权后台工作
+
+管理员进入「角色与权限」从示例建立角色，分别选择查看和操作。分配前确认成员、项目范围、到期时间、变更理由和登录凭据。成员重新登录，打开「授权工作台」，再次验证身份后使用获授能力。默认的「服务值班」可以查看渠道与模型状态并认领服务告警。成员仍用原身份访问项目。
+
+资金复核可限定项目与单笔金额，不能复核本人提交或本项目的充值。项目范围只约束项目概况及资金复核，服务告警、模型、渠道等全站权限在分配时明确展示。渠道、模型均不允许改写地址、凭据、线路和定价。撤回授权或更改角色会令相关受托会话失效。角色回滚不恢复已撤销的授权。可在变更记录查看具体操作。
 
 ## 快速验证
 

@@ -1,0 +1,52 @@
+.ec-cloud-preview,
+.ec-cloud-file {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  border-radius: 12px;
+  border: 1px solid var(--blue-br);
+  background: var(--blue-low);
+  color: var(--blue);
+  padding: 12px 14px;
+  font-size: 12px;
+}
+.ec-cloud-preview svg,
+.ec-cloud-file svg {
+  flex: none;
+}
+.ec-cloud-preview code {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-top: 4px;
+  font-size: 11px;
+}
+.ec-cloud-file {
+  position: relative;
+  background: var(--paper);
+  border-style: dashed;
+  cursor: pointer;
+  transition:
+    background var(--tap),
+    border-color var(--tap);
+}
+.ec-cloud-file span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ec-cloud-file:hover,
+.ec-cloud-file:focus-within {
+  background: var(--blue-low);
+  border-color: var(--blue);
+}
+.ec-cloud-file input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}

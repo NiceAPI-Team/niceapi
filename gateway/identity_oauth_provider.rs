@@ -1,6 +1,8 @@
 //! Operator-defined authorization servers. Network locations and subject fields
 //! come only from the process configuration, never from an API caller.
 use super::*;
+#[path = "identity_oidc.rs"]
+mod oidc;
 use serde::Deserialize;
 use std::time::Duration;
 use url::Url;
@@ -11,6 +13,10 @@ enum Template {
     Gitlab,
     Discord,
     Google,
+    Linuxdo,
+    Telegram,
+    Wechat,
+    Oidc,
     Custom,
 }
 #[derive(Clone, Copy, Deserialize, Default)]
@@ -36,6 +42,9 @@ struct Entry {
     subject_path: Option<String>,
     scope: Option<String>,
     token_auth: Option<ClientAuth>,
+    issuer_path: Option<String>,
+    jwks_path: Option<String>,
+    min_trust_level: Option<u8>,
 }
 
 pub(super) struct Provider {
@@ -50,6 +59,8 @@ pub(super) struct Provider {
     field: String,
     scope: String,
     auth: ClientAuth,
+    pub issuer: String,
+    min_trust_level: u8,
 }
 
 pub(super) fn slug(id: &str) -> bool {
@@ -142,7 +153,23 @@ impl Entry {
         {
             return None;
         }
-        if self.template != Template::Custom
+        if self
+            .min_trust_level
+            .is_some_and(|n| self.template != Template::Linuxdo || n > 4)
+        {
+            return None;
+        }
+        if self.template != Template::Oidc
+            && (self.issuer_path.is_some() || self.jwks_path.is_some())
+        {
+            return None;
+        }
+        if self.template == Template::Oidc
+            && (self.userinfo_path.is_some() || self.subject_path.is_some() || self.scope.is_some())
+        {
+            return None;
+        }
+        if !matches!(self.template, Template::Custom | Template::Oidc)
             && (self.authorize_path.is_some()
                 || self.token_path.is_some()
                 || self.userinfo_path.is_some()
@@ -152,7 +179,11 @@ impl Entry {
         {
             return None;
         }
-        if matches!(self.template, Template::Discord | Template::Google) && self.origin.is_some() {
+        if !matches!(
+            self.template,
+            Template::Gitlab | Template::Custom | Template::Oidc
+        ) && self.origin.is_some()
+        {
             return None;
         }
         let raw = self.origin.as_deref();
@@ -188,6 +219,45 @@ impl Entry {
                 "sub",
                 "openid profile",
             ),
+            Template::Linuxdo => (
+                "Linux DO",
+                "https://connect.linux.do".into(),
+                "https://connect.linux.do/oauth2/authorize".into(),
+                "https://connect.linux.do/oauth2/token".into(),
+                "https://connect.linux.do/api/user".into(),
+                "id",
+                "",
+            ),
+            Template::Telegram => (
+                "Telegram",
+                "https://oauth.telegram.org".into(),
+                "https://oauth.telegram.org/auth".into(),
+                "https://oauth.telegram.org/token".into(),
+                "https://oauth.telegram.org/.well-known/jwks.json".into(),
+                "sub",
+                "openid",
+            ),
+            Template::Wechat => (
+                "微信",
+                "https://open.weixin.qq.com".into(),
+                "https://open.weixin.qq.com/connect/qrconnect".into(),
+                "https://api.weixin.qq.com/sns/oauth2/access_token".into(),
+                "https://api.weixin.qq.com/sns/auth".into(),
+                "openid",
+                "snsapi_login",
+            ),
+            Template::Oidc => {
+                let base = safe_origin(raw?)?;
+                (
+                    "企业登录",
+                    base.clone(),
+                    endpoint(&base, self.authorize_path.as_deref()?)?,
+                    endpoint(&base, self.token_path.as_deref()?)?,
+                    endpoint(&base, self.jwks_path.as_deref()?)?,
+                    "sub",
+                    "openid",
+                )
+            }
             Template::Custom => {
                 let base = safe_origin(raw?)?;
                 let field = self.subject_path.as_deref()?;
@@ -231,7 +301,11 @@ impl Entry {
         }
         // Reusing a slug with different endpoints, app ID or subject selection
         // cannot inherit earlier bindings. Label edits and secret rotation are safe.
-        let namespace = sha(&json!([
+        let issuer = match self.issuer_path.as_deref() {
+            Some(path) => endpoint(&origin, path)?,
+            None => origin.clone(),
+        };
+        let mut namespace = sha(&json!([
             self.id,
             origin,
             authorize,
@@ -241,6 +315,12 @@ impl Entry {
             self.client_id
         ])
         .to_string());
+        if matches!(
+            self.template,
+            Template::Oidc | Template::Telegram | Template::Wechat | Template::Linuxdo
+        ) {
+            namespace = sha(&json!([namespace, issuer, scope]).to_string());
+        }
         let callback = format!("{app_origin}/auth/oauth/{}/callback", self.id);
         Some(Provider {
             source: Source {
@@ -258,7 +338,18 @@ impl Entry {
             userinfo_url,
             field: field.to_owned(),
             scope: scope.to_owned(),
-            auth: self.token_auth.unwrap_or_default(),
+            auth: self.token_auth.unwrap_or(
+                if matches!(
+                    self.template,
+                    Template::Linuxdo | Template::Telegram | Template::Oidc
+                ) {
+                    ClientAuth::Basic
+                } else {
+                    ClientAuth::Post
+                },
+            ),
+            issuer,
+            min_trust_level: self.min_trust_level.unwrap_or(0),
         })
     }
 }
@@ -293,23 +384,41 @@ impl Provider {
     }
     pub fn url(&self, state: &str, verifier: &str) -> String {
         let challenge = handoff::challenge(verifier);
-        let args = url::form_urlencoded::Serializer::new(String::new())
-            .extend_pairs([
-                ("client_id", self.client.as_str()),
-                ("redirect_uri", self.callback.as_str()),
-                ("response_type", "code"),
-                ("state", state),
-                ("code_challenge", challenge.as_str()),
-                ("code_challenge_method", "S256"),
-                ("scope", self.scope.as_str()),
-            ])
-            .finish();
-        format!("{}?{args}", self.authorize)
+        let mut args = url::form_urlencoded::Serializer::new(String::new());
+        let wechat = self.template == Template::Wechat;
+        args.append_pair(if wechat { "appid" } else { "client_id" }, &self.client)
+            .append_pair("redirect_uri", &self.callback)
+            .append_pair("response_type", "code")
+            .append_pair("state", state);
+        if !wechat {
+            args.append_pair("code_challenge", &challenge)
+                .append_pair("code_challenge_method", "S256");
+        }
+        if !self.scope.is_empty() {
+            args.append_pair("scope", &self.scope);
+        }
+        if matches!(self.template, Template::Oidc | Template::Telegram) {
+            args.append_pair("nonce", &oidc::nonce(verifier));
+        }
+        format!(
+            "{}?{}{}",
+            self.authorize,
+            args.finish(),
+            if wechat { "#wechat_redirect" } else { "" }
+        )
     }
-
     fn subject(&self, raw: &[u8]) -> Option<String> {
         let profile: V = serde_json::from_slice(raw).ok()?;
         if profile.get("error").is_some() || profile.get("errors").is_some() {
+            return None;
+        }
+        if self.template == Template::Linuxdo
+            && (profile["active"] != true
+                || profile["silenced"] != false
+                || profile["trust_level"]
+                    .as_u64()
+                    .is_none_or(|n| n > 4 || n < self.min_trust_level as u64))
+        {
             return None;
         }
         let value = self
@@ -330,11 +439,13 @@ impl Provider {
         {
             return None;
         }
-        if matches!(self.template, Template::Discord | Template::Gitlab)
-            && id
-                .parse::<u64>()
-                .ok()
-                .is_none_or(|v| v == 0 || v.to_string() != id)
+        if matches!(
+            self.template,
+            Template::Discord | Template::Gitlab | Template::Linuxdo
+        ) && id
+            .parse::<u64>()
+            .ok()
+            .is_none_or(|v| v == 0 || v.to_string() != id)
         {
             return None;
         }
@@ -347,6 +458,17 @@ impl Provider {
         code: &str,
         verifier: &str,
     ) -> reqwest::RequestBuilder {
+        if self.template == Template::Wechat {
+            return client
+                .get(&self.token_url)
+                .query(&[
+                    ("appid", self.client.as_str()),
+                    ("secret", self.secret.as_str()),
+                    ("code", code),
+                    ("grant_type", "authorization_code"),
+                ])
+                .timeout(Duration::from_secs(10));
+        }
         let mut form = vec![
             ("grant_type", "authorization_code"),
             ("code", code),
@@ -384,6 +506,24 @@ impl Provider {
     ) -> Option<Identity> {
         let resp = self.request(client, code, verifier).send().await.ok()?;
         let raw = handoff::body(resp).await?;
+        if matches!(self.template, Template::Oidc | Template::Telegram) {
+            let subject = oidc::verify(self, client, &raw, verifier).await?;
+            return Some(Identity::new(self.source.clone(), &subject));
+        }
+        if self.template == Template::Wechat {
+            let grant: V = serde_json::from_slice(&raw).ok()?;
+            if grant.get("errcode").is_some()
+                || grant["access_token"].as_str().is_none_or(str::is_empty)
+                || !grant["scope"]
+                    .as_str()?
+                    .split(',')
+                    .any(|v| v == "snsapi_login")
+            {
+                return None;
+            }
+            let subject = self.subject(&raw)?;
+            return Some(Identity::new(self.source.clone(), &subject));
+        }
         let bearer = bearer(&raw)?;
         let response = client
             .get(&self.userinfo_url)
@@ -393,8 +533,7 @@ impl Provider {
             .send()
             .await
             .ok()?;
-        // Only the fixed UserInfo endpoint supplies the subject. An ID token
-        // in an OAuth response is never decoded or used as an identity proof.
+        // OAuth profile templates rely only on their configured UserInfo endpoint.
         let raw = handoff::body(response).await?;
         let subject = self.subject(&raw)?;
         Some(Identity::new(self.source.clone(), &subject))

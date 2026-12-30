@@ -64,7 +64,7 @@
 | `quota_type = 1` 的 `model_price` | `model_price × G`                   | `each`，单位 USD / 次                   |
 
 - 时长分支遵循源站的[模型名判断](https://github.com/QuantumNous/new-api/blob/06d1b71dee9c73b632ad6082d982b5d2cea1b4ab/model/model_pricing_conversion.go#L133-L148)和[时长系数](https://github.com/QuantumNous/new-api/blob/06d1b71dee9c73b632ad6082d982b5d2cea1b4ab/types/price_data.go#L10-L16)。未提供缓存报价时不推测源站默认价。别名不一定体现实际时长规则，启用缓存同步前请核实。扩展写入可能影响站内已有上下文阶梯时，需要单独调整。
-- 倍率字典缺少 `quota_type`。若同一模型同时列出按次价和模型倍率，与[源站同步逻辑](https://github.com/QuantumNous/new-api/blob/06d1b71dee9c73b632ad6082d982b5d2cea1b4ab/controller/ratio_sync.go#L142-L198)一致，优先使用明确的按次价并提示。存在表达式或插件规则时停止自动套用，不保存或执行脚本。
+- 倍率字典缺少 `quota_type`。若同一模型同时列出按次价和模型倍率，与[源站同步逻辑](https://github.com/QuantumNous/new-api/blob/06d1b71dee9c73b632ad6082d982b5d2cea1b4ab/controller/ratio_sync.go#L142-L198)一致，优先使用明确的按次价并提示。存在表达式或插件规则时停止自动套用。部分规则可在[条件计费](conditional-pricing.md#从-new-api-迁入)中离线识别为 v1 文本阶梯价，供独立试算或手动生成草稿，不保存或执行源脚本。
 - 源价格使用十进制精确计算，必须能无损表示为最多 6 位小数且不超过 1,000,000 USD。缓存单价无法精确转换时，仍可只比较及调整基础价。选择加价或目标毛利时，仅建议售价按选定比例向上保留 6 位。
 - `price_unavailable`、必要字段缺失、计费单位或分组不符的行只能参考。`/api/pricing` 中的 `37.5` 可能为[未配置价格的回退值](https://github.com/QuantumNous/new-api/blob/06d1b71dee9c73b632ad6082d982b5d2cea1b4ab/setting/ratio_setting/model_ratio.go#L385-L391)，也可能是正常报价，因此要求人工核对。固定 0 元及输入输出均为 0 元的报价只可试算。
 - 图片、语音、视频和任务等可能另有数量或时长计费。对出现音频、图片倍率、特殊协议、典型媒体模型名称或插件规则的记录，不按普通文本模型套价。实时会话不能套用普通按次价。
