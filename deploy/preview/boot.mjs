@@ -14,8 +14,8 @@ import { provision, verify } from './provision.mjs'
 
 const random=()=>randomBytes(24).toString('base64url')
 const mode=process.argv[2]||'cloud'
-if (!['check','cloud','init','local'].includes(mode)) throw Error('Unsupported startup mode')
-const check=mode==='check', cloud=mode==='cloud'
+if (!['check','check-site','cloud','init','local'].includes(mode)) throw Error('Unsupported startup mode')
+const check=mode==='check'||mode==='check-site', cloud=mode==='cloud'
 const dir=check ? mkdtempSync(join(tmpdir(),'niceapi-verify-')) : resolve(process.env.NICEAPI_DATA||'.niceapi')
 const exe=resolve(process.env.NICEAPI_BIN||(process.platform==='win32'?'niceapi.exe':'./niceapi'))
 const port=cloud ? Number(process.env.PORT||10000) : 4198
@@ -29,7 +29,7 @@ const secret={
 }
 const checkpoint=decode(unseal(process.env.PREVIEW_IMPORT_V1,process.env.PREVIEW_ADMIN_PASSWORD))
 for(const k of ['PREVIEW_ADMIN_PASSWORD','PREVIEW_MEMBER_PASSWORD','PREVIEW_MEMBER_NAME']) delete process.env[k]
-const llm=cloud||(check&&existsSync('engine/llama-server'))
+const llm=cloud||(mode==='check'&&existsSync('engine/llama-server'))
 delete process.env.PREVIEW_IMPORT_V1
 const mark=join(dir,'.configured-v1'),db=join(dir,'niceapi.sqlite')
 if (existsSync(mark)!==existsSync(db)) throw Error('Incomplete setup. Restore the original data before starting.')
@@ -91,7 +91,7 @@ async function main(){
    verifyStore()
    if(check){
      const isolated=spawnGateway(false,random())
-     try {await verify(await isolated.started,secret,checkpoint,llm)} finally {await isolated.close()}
+     try {await verify(await isolated.started,secret,checkpoint,llm,mode==='check-site')} finally {await isolated.close()}
      verifyStore()
    }
    writeFileSync(mark,'1\n',{flag:'wx',mode:0o600})

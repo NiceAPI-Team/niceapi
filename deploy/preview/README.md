@@ -1,18 +1,20 @@
 # NiceAPI 云端体验部署
 
-这个目录给 [NiceAPI v0.3.0-alpha.4](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.4) 配置两条仅监听本机回环地址的推理线路。界面、登录、路由、账单和 SQLite 存储全部由原版 Rust 网关提供。Node.js 负责初始化、请求校验和进程管理。llama.cpp 在云主机内执行通用模型推理。部署目录独立于常规打包流程。
+这个目录给 [NiceAPI v0.4.0-alpha.1](https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.4.0-alpha.1) 配置两条仅监听本机回环地址的推理线路。界面、登录、路由、账单和 SQLite 存储全部由原版 Rust 网关提供。Node.js 负责初始化、请求校验和进程管理。llama.cpp 在云主机内执行通用模型推理。部署目录独立于常规打包流程。
 
 ## 在站内试用
 
-登录后在工作台复制根地址、模型名或完整调用地址，先做免费的接入检查。在「模型广场」按协议复制配置，支持 Chat Completions、转换后的 Messages 和 Responses 文本子集。两条线路都不支持工具或图像输入。在「钱包与套餐」分别查看余额和项目可用额度。站点的两个模型均免费，管理员可从「定价中心 → 价格试算」选择[厂商模板](https://github.com/NiceAPI-Team/niceapi/blob/v0.3.0-alpha.4/docs/pricing.md)，直接按总输入、命中及输出试算，点击高低峰查看费用明细。试算时可修改单价与附加规则，关闭后即放弃，不会更改共享体验站的售价。
+本次预览开启[临时文档检索](https://github.com/NiceAPI-Team/niceapi/blob/v0.4.0-alpha.1/docs/library.md)。按 Ctrl+K 或 ⌘K 搜索「文档检索」。仅使用不含敏感信息的测试文本，切勿导入真实客户或商户资料。资料库和文档最多保留 24 小时，免费实例重启会提前清除新增内容。后台预置了一份可预览的普通成员策略，注册仍然关闭。
+
+登录后在工作台复制根地址、模型名或完整调用地址，先做免费的接入检查。在「模型广场」按协议复制配置，支持 Chat Completions、转换后的 Messages 和 Responses 文本子集。两条线路都不支持工具或图像输入。在「钱包与套餐」分别查看余额和项目可用额度。站点的两个模型均免费，管理员可从「定价中心 → 价格试算」选择[厂商模板](https://github.com/NiceAPI-Team/niceapi/blob/v0.4.0-alpha.1/docs/pricing.md)，直接按总输入、命中及输出试算，点击高低峰查看费用明细。试算时可修改单价与附加规则，关闭后即放弃，不会更改共享体验站的售价。
 
 从首页「密钥用量」可单独查看当前访问密钥的近七天请求、Tokens 和费用，免费请求也会计数。输入前请先核对域名。管理员可在「定价中心 → 单价换算」比较不同报价单位与毛利率。换算使用手填汇率，不改变体验站的免费定价。
 
-预览站为两个模型开启「学习常用输出长度」。管理后台可在[智能路由](https://github.com/NiceAPI-Team/niceapi/blob/v0.3.0-alpha.4/docs/operations.md#智能选路)中调节输出长度并模拟断线。每个模型在这里各有一条独立线路，断线预演将显示无可用候选。测试自动切换需要为同一模型接入多条可用上游。公开报价由管理员主动读取，默认不改变任何售价。实时语音需要另行接入支持该协议的上游。
+预览站为两个模型开启「学习常用输出长度」。管理后台可在[智能路由](https://github.com/NiceAPI-Team/niceapi/blob/v0.4.0-alpha.1/docs/operations.md#智能选路)中调节输出长度并模拟断线。每个模型在这里各有一条独立线路，断线预演将显示无可用候选。测试自动切换需要为同一模型接入多条可用上游。公开报价由管理员主动读取，默认不改变任何售价。实时语音需要另行接入支持该协议的上游。
 
-在「定价中心 → 导入报价 / 比价」可离线查看 [New API 报价](https://github.com/NiceAPI-Team/niceapi/blob/v0.3.0-alpha.4/docs/price-sync-newapi.md)。请使用脱敏公开报价，先确认源站分组和每美元额度，再核对缓存、按次价格或需手动处理的行。试用时关掉预览即可，请保留两款模型的免费设置。
+在「定价中心 → 导入报价 / 比价」可离线查看 [New API 报价](https://github.com/NiceAPI-Team/niceapi/blob/v0.4.0-alpha.1/docs/price-sync-newapi.md)。请使用脱敏公开报价，先确认源站分组和每美元额度，再核对缓存、按次价格或需手动处理的行。试用时关掉预览即可，请保留两款模型的免费设置。
 
-[通行密钥](https://github.com/NiceAPI-Team/niceapi/blob/v0.3.0-alpha.4/docs/passkeys.md)用于登录本站，不用于调用模型。免费实例重建可能丢失新绑定，保留账号密码。独立搜索、网页提取和原生上下文压缩需要对应的上游服务，在这两款体验模型上不可用。
+[通行密钥](https://github.com/NiceAPI-Team/niceapi/blob/v0.4.0-alpha.1/docs/passkeys.md)用于登录本站，不用于调用模型。免费实例重建可能丢失新绑定，保留账号密码。独立搜索、网页提取和原生上下文压缩需要对应的上游服务，在这两款体验模型上不可用。
 
 ## 体验范围
 
@@ -38,5 +40,7 @@
 ## 复核
 
 `node --test restore.test.mjs snapshot.test.mjs` 可用合成数据检查密钥范围、撤销记录、兼容性与异常快照拦截。`node model/test.mjs` 检查 NiceMini 量化模型。`python model/train.py` 可以从项目内的中文样本重新训练，需 NumPy。推理过程无需 Python、外部大模型服务或网络。
+
+只检查网关、权限、账务和目录时可运行 `node boot.mjs check-site`，不向模型发送推理请求。
 
 本机运行 `node boot.mjs check` 时可用 `NICEAPI_BIN` 指向已核验的对应系统发行包。检查过程使用独立的随机测试凭据和回环端口，依次测试普通用户、管理权限隔离、费用预估、标准回复、流式回复及用量记录，结束后关闭进程。

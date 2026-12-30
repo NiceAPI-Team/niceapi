@@ -52,7 +52,9 @@ export async function provision(url,upstream,setup,secrets,cloud,includeGeneral,
     models.unshift(general)
   }
   await admin('projects/default',{name:'个人体验空间',version:1,prepaid:true,budget:'5',rpm:30,parallel:2,
-    models,protection:{batches:true}})
+    models,protection:{batches:true,documents:true}})
+  // Registration stays closed. The template is for reviewing the migration workflow.
+  await admin('identity/policies/save',{name:'体验成员',models,budget:'5',rpm:20,parallel:2})
   await admin('commerce',{project,version:0,billing:'wallet',plans:false,requests:false})
   const {wallet}=await admin('wallet?project=default')
   await admin('adjust',{project,direction:'credit',version:wallet?.version??0,amount:'5',
@@ -64,18 +66,18 @@ export async function provision(url,upstream,setup,secrets,cloud,includeGeneral,
   for(const spec of specs) ids.push((await admin('keys',spec)).id)
   await admin('homepage',{version:0,published:true,models,name:'NiceAPI',intro:'让每一次调用，都更好',
     description:'在一个工作台接入模型、对比表现、核对用量。让个人开发和团队协作更简单。',
-    links:{help:'https://github.com/NiceAPI-Team/niceapi/blob/v0.3.0-alpha.4/docs/api.md',support:'https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.3.0-alpha.4'},
+    links:{help:'https://github.com/NiceAPI-Team/niceapi/blob/v0.4.0-alpha.1/docs/api.md',support:'https://github.com/NiceAPI-Team/niceapi/releases/tag/v0.4.0-alpha.1'},
     notices:[
-      {scope:'all',title:includeGeneral?'两款文本模型免费试用':'NiceAPI 体验站',action:'help',
-       text:(includeGeneral?'在模型广场复制接入信息、对比回答。首页的密钥用量可查七天请求和 Tokens。':'使用 NiceMini 试试中文问答和简单算术。')+' 测试站休眠后可能回到升级快照，原访问密钥可能失效。请勿输入敏感内容。'},
-      {scope:'admin',title:'新功能 · 路由预演与报价核对',action:'support',
-       text:'打开智能路由，调整输出长度看预计耗时。本站每个模型各有一条线路，自动切换需同一模型有多条可用线路。定价中心可离线迁入旧站报价，先核对分组和每美元额度。预览不会改动原价。'}
+      {scope:'all',title:includeGeneral?'两款文本模型与文档检索':'NiceAPI 体验站',action:'help',
+       text:(includeGeneral?'在模型广场复制接入信息。按 Ctrl+K 或 ⌘K 找到文档检索，使用当前密钥试读公开的 TXT 或 Markdown。':'使用 NiceMini 试试中文问答和简单算术。')+' 测试站休眠后可能回到升级快照，原访问密钥可能失效。请勿输入敏感内容。'},
+      {scope:'admin',title:'新功能 · 计费与团队管理',action:'support',
+       text:'管理后台可试用条件计费、角色与权限、成员迁入和规则包库。两款模型均为免费单线路，建议只做预览，不要导入真实成员或生产数据。'}
     ]})
   await admin('logout',{})
   return ids
 }
 
-export async function verify(url,secrets,checkpoint,testLLM) {
+export async function verify(url,secrets,checkpoint,testLLM,siteOnly=false) {
   const member=client(url)
   const login=await member('login',{name:secrets.user,password:secrets.member})
   assert.ok(login.user.role==='member' && !login.demo)
@@ -99,6 +101,8 @@ export async function verify(url,secrets,checkpoint,testLLM) {
       const all=await admin('state')
       assert.equal(all.profile.version,checkpoint.adminPref.version)
       assert.equal(all.models.length,2)
+      const protection=all.projects.find(x=>x.id===project).rules.protection
+      assert.ok(protection.documents && protection.batches)
       assert.ok(all.models.every(m=>m.rate.mode==='free'))
       assert.equal(all.keys.length,checkpoint.keys.length)
       for(const k of checkpoint.keys){
@@ -114,6 +118,12 @@ export async function verify(url,secrets,checkpoint,testLLM) {
       await admin('logout',{})
     }
     console.log('PASS restored account preferences, key restrictions and revocations, wallet, usage and rewards')
+  }
+  assert.ok(!state.projects[0].rules.protection)
+  if (siteOnly) {
+    await member('logout',{})
+    console.log('PASS gateway, member, scope, ledger and model catalog; no inference sent')
+    return
   }
   const key=state.keys.find(k=>k.enabled&&(!k.expires||k.expires>Date.now())&&k.name==='模型体验')?.id||state.keys.find(k=>k.enabled)?.id
   if(testLLM) {
